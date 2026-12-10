@@ -1,0 +1,41 @@
+name: Quality Gate (Reusable - Python)
+
+on:
+  workflow_call:
+
+jobs:
+  quality-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          allow-prereleases: true
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --all-extras --dev
+
+      - name: Lint & Format Check
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Type check
+        run: uv run mypy .
+
+      # ⬇️ 新增：架构防腐层检查 ⬇️
+      - name: Architecture Check (import-linter)
+        run: uv run lint-imports
+
+      - name: Test with coverage
+        run: uv run pytest --cov=src --cov-report=term-missing --cov-fail-under=80

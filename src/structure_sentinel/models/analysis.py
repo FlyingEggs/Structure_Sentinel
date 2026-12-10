@@ -1,0 +1,116 @@
+"""分析结果模型：五步结论、告警与面板。
+
+所有结论都带 ``reasons`` / ``notes``，用于盘后复盘“系统当时凭什么这么标”。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+from structure_sentinel.models.market import Scenario, ZoneSide
+
+PricingKind = Literal["priced", "partially_priced", "unpriced"]
+FlowLabel = Literal["repayment", "accumulation", "conflict"]
+AlertLevel = Literal["observe", "review"]
+Asymmetry = Literal["symmetric", "up_side_heavy", "down_side_heavy", "unknown"]
+
+
+@dataclass(frozen=True, slots=True)
+class PricingVerdict:
+    """第一步结论：事件被定价到什么程度。"""
+
+    kind: PricingKind
+    implied_probability: float
+    surprise_ratio: float | None
+    reasons: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ZoneView:
+    """清算区的分析视图（距离已折算为绝对百分比）。"""
+
+    price: float
+    side: ZoneSide
+    remaining_usd: float
+    distance_pct: float
+    consumed_ratio: float
+    top_address_share: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class FuelStructure:
+    """第二步结论：燃料堆在哪边、离得多近。"""
+
+    nearest_above: ZoneView | None
+    nearest_below: ZoneView | None
+    zones: tuple[ZoneView, ...]
+    unconsumed_above_usd: float
+    unconsumed_below_usd: float
+    asymmetry_ratio: float | None
+    notes: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class FlowVerdict:
+    """第三步结论：这波涨是还债还是建仓。"""
+
+    label: FlowLabel
+    reasons: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ScenarioVerdict:
+    """第四步结论：基准情景与价格区间。"""
+
+    baseline: Scenario | None
+    range_low: float | None
+    range_high: float | None
+    notes: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ObservationAlert:
+    """观察窗口或人工复核提醒（不含任何交易指令）。"""
+
+    level: AlertLevel
+    trigger: str
+    message: str
+    price_level: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class OddsView:
+    """第五步结论：赔率是否对称、是否需要人工盯盘。"""
+
+    asymmetry: Asymmetry
+    up_side_distance_pct: float | None
+    down_side_distance_pct: float | None
+    alerts: tuple[ObservationAlert, ...]
+    notes: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class OddsInputs:
+    """第五步的输入打包，避免长参数列表。"""
+
+    price: float
+    change_24h_pct: float
+    pricing: PricingVerdict | None
+    fuel: FuelStructure
+    flow: FlowVerdict | None
+    scenarios: ScenarioVerdict
+
+
+@dataclass(frozen=True, slots=True)
+class Panel:
+    """结构化检查清单：五步结论 + 方法论局限。"""
+
+    as_of: str
+    price: float
+    pricing: PricingVerdict | None
+    fuel: FuelStructure
+    flow: FlowVerdict | None
+    scenarios: ScenarioVerdict
+    odds: OddsView
+    disclaimer: tuple[str, ...]

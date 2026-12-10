@@ -1,0 +1,8 @@
+{
+  "strictness": 2,
+  "commentTypes": ["logic", "syntax", "security"],
+  "autoReview": ["open", "push"],
+  "triggerOnDrafts": false,
+  "ignorePatterns": "**/*.md\n**/*.txt\n**/__pycache__/**\n**/.venv/**\nuv.lock\n**/*.lock",
+  "instructions": "This is a Python project using uv, ruff, mypy, and pytest. Focus on cross-file logic consistency, type safety, and potential breaking changes to shared utilities. Ignore style-only nits."
+}

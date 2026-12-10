@@ -1,0 +1,28 @@
+# .coderabbit.yaml
+language: "zh-CN"
+reviews:
+  profile: "chill"                # 平衡模式：chill（平衡）/ quiet（仅重要）/ assertive（严格）
+  request_changes_workflow: false # 初期设为 false，仅评论不拒绝合并
+  high_level_summary: true        # 自动生成 PR 摘要
+  auto_review:
+    enabled: true
+    drafts: false                 # 草稿 PR 不审查
+  path_filters:                   # 跳过不应被审查的文件（重要！）
+    - "!**/*.md"
+    - "!**/*.txt"
+    - "!**/__pycache__/**"
+    - "!**/.venv/**"
+    - "!uv.lock"
+    - "!**/*.lock"
+  path_instructions:              # 针对 Python 文件的额外指令
+    - path: "**/*.py"
+      instructions: |
+        - 检查类型注解是否完整
+        - 检查是否有未处理的异常
+        - 检查是否使用了 print() 而非 logging
+        - 检查圈复杂度是否超过 10
+tools:
+  ruff:
+    enabled: true                 # 与本地 Ruff 门禁联动
+chat:
+  auto_reply: true

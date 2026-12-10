@@ -1,0 +1,19 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-gate:
+    # 复用 templates 提供的统一门禁：ruff / format / mypy / import-linter / pytest
+    uses: ./.github/workflows/quality-gate.yml

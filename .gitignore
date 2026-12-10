@@ -1,0 +1,37 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.eggs/
+
+# ---- 虚拟环境 ----
+.venv/
+venv/
+env/
+
+# ---- 测试与覆盖率 ----
+.pytest_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# ---- Lint / 类型检查缓存 ----
+.ruff_cache/
+.mypy_cache/
+.import_linter_cache/
+
+# ---- 变异测试 (mutmut) ----
+.mutmut-cache/
+mutants/
+
+# ---- 编辑器与操作系统 ----
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# 说明：uv.lock 属于应用项目，必须纳入版本管理，因此不在此忽略。

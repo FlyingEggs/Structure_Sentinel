@@ -1,0 +1,8 @@
+{
+  "code": "0",
+  "msg": "success",
+  "data": {
+    "current_price": 48400.0,
+    "price_change_percent_24h": 2.8
+  }
+}

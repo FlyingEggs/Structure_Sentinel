@@ -1,0 +1,9 @@
+{
+  "code": "0",
+  "msg": "success",
+  "data": {
+    "funding_rate": -0.0035,
+    "short_liquidation_share": 0.67,
+    "cvd": -12000000.0
+  }
+}

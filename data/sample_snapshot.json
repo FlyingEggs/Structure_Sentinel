@@ -1,0 +1,71 @@
+{
+  "as_of": "2025-12-10T20:30:00Z",
+  "price": 48400.0,
+  "change_24h_pct": 2.8,
+  "note": "12/10 CPI 窗口黄金样本：数值取自当日盘面复盘与手工分析，用于端到端回归。",
+  "event": {
+    "event": "CPI 核心环比（共识 0.2%，前三次 0.29%–0.33%）",
+    "consensus_expected": 0.2,
+    "market_implied_probability": 0.94,
+    "consensus_dispersion": 0.02,
+    "actual": null
+  },
+  "funding": {
+    "funding_rate": -0.0035,
+    "short_liquidation_share": 0.67,
+    "cvd": -12000000.0,
+    "etf_net_flow_usd": -350000000.0,
+    "etf_net_flow_positive_days": 0
+  },
+  "zones": [
+    {
+      "price": 46399.0,
+      "notional_usd": 1140000000.0,
+      "side": "long",
+      "consumed_ratio": 0.35,
+      "top_address_share": 0.12
+    },
+    {
+      "price": 48325.0,
+      "notional_usd": 400000000.0,
+      "side": "long",
+      "consumed_ratio": 0.6,
+      "top_address_share": 0.21
+    },
+    {
+      "price": 48500.0,
+      "notional_usd": 320000000.0,
+      "side": "short",
+      "consumed_ratio": 0.0,
+      "top_address_share": 0.18
+    },
+    {
+      "price": 51235.0,
+      "notional_usd": 910000000.0,
+      "side": "short",
+      "consumed_ratio": 0.0,
+      "top_address_share": 0.78
+    }
+  ],
+  "scenarios": [
+    {
+      "label": "hot",
+      "probability": 0.28,
+      "price_low": 44000.0,
+      "price_high": 47000.0
+    },
+    {
+      "label": "inline",
+      "probability": 0.53,
+      "price_low": 48000.0,
+      "price_high": 52000.0
+    },
+    {
+      "label": "cold",
+      "probability": 0.19,
+      "price_low": 52000.0,
+      "price_high": 54000.0
+    }
+  ],
+  "threshold_overrides": null
+}

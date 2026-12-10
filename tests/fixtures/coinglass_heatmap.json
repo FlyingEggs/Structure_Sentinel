@@ -1,0 +1,28 @@
+{
+  "code": "0",
+  "msg": "success",
+  "data": {
+    "liquidation_levels": [
+      {
+        "price": 46399.0,
+        "amount_usd": 1140000000.0,
+        "top_address_share": 0.12
+      },
+      {
+        "price": 48325.0,
+        "amount_usd": 400000000.0,
+        "top_address_share": 0.21
+      },
+      {
+        "price": 48500.0,
+        "amount_usd": 320000000.0,
+        "top_address_share": 0.18
+      },
+      {
+        "price": 51235.0,
+        "amount_usd": 910000000.0,
+        "top_address_share": 0.78
+      }
+    ]
+  }
+}

@@ -1,0 +1,87 @@
+[project]
+name = "structure-sentinel"
+version = "0.1.0"
+description = "Structure Sentinel：结构哨兵（由 engineering-baseline 模板初始化）"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["httpx>=0.27"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+# 标准 src 布局：真正的包是 src/structure_sentinel，src 只是源码根目录
+packages = ["src/structure_sentinel"]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.4.0",
+    "mypy>=1.10.0",
+    "pytest>=8.2.0",
+    "pytest-cov>=5.0.0",
+    "import-linter>=2.0",
+    "mutmut>=3.0",
+    "pre-commit>=3.7.0"
+]
+
+# ==========================================
+# 1. Ruff (极速 Lint 与格式化)
+# ==========================================
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+
+[tool.ruff.lint]
+# 开启常用规则：E/W(PEP8), F(Pyflakes), I(Isort), C90(复杂度), PL(代码异味)
+select = ["E", "W", "F", "I", "C90", "PL"]
+ignore = ["E501"] # 忽略行超长报错，交给格式化处理
+
+# ==========================================
+# 2. Mypy (类型检查)
+# ==========================================
+[tool.mypy]
+python_version = "3.10"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true # 强制所有函数必须有类型注解
+check_untyped_defs = true
+ignore_missing_imports = true
+
+# ==========================================
+# 3. Pytest (测试与覆盖率)
+# ==========================================
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# 标准 src 布局：把 src/ 放进导入路径，包名是 structure_sentinel
+pythonpath = ["src"]
+addopts = "-v --cov=src --cov-report=term-missing --cov-fail-under=80"
+# 强制覆盖率必须达到 80% 以上，否则 CI 失败
+
+# ==========================================
+# 4. Import-Linter (架构防腐层)
+# ==========================================
+[tool.importlinter]
+root_packages = ["structure_sentinel"]
+
+[[tool.importlinter.contracts]]
+name = "API 不能直接调用数据库模型"
+type = "forbidden"
+source_modules = ["structure_sentinel.api"]
+forbidden_modules = ["structure_sentinel.models"]
+# 只禁止「直接」依赖：本项目刻意采用 api -> services -> models 分层，
+# 服务层负责领域模型编排；若把间接链路也算违规，任何“api 只依赖服务层”的架构都无法通过。
+allow_indirect_imports = true
+
+# ==========================================
+# 5. Mutmut (变异测试)
+# ==========================================
+[tool.mutmut]
+# mutmut 3.x：source_paths 取代旧的 paths_to_mutate（旧键会让 CLI 启动即 TypeError）
+source_paths = ["src/structure_sentinel"]
+# mutmut 3.x：用 pytest 测试选择参数取代旧的 tests_dir（必须为列表）
+pytest_add_cli_args_test_selection = ["tests/"]
+# 端到端用例要读 data/ 下的黄金样本，必须一并复制进 mutants 沙箱
+also_copy = ["data/"]
+# 变异沙箱里的覆盖率天然不达标（被测代码已被 mutmut 插桩），统计阶段必须关掉 --cov
+pytest_add_cli_args = ["--no-cov"]
