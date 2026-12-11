@@ -1,0 +1,231 @@
+"""执行层风控闸门：三态判定、检查顺序与可审计理由。"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from typing import Any
+
+import pytest
+
+from structure_sentinel.execution.risk_gate import (
+    APPROVED,
+    BLACKOUT_WINDOW,
+    COMPLIANCE_NOT_FILED,
+    HOLIDAY_EVE,
+    LARGE_POSITION,
+    LEVERAGE_CAPPED,
+    OUTSIDE_TRADING_HOURS,
+    PAPER_BYPASS_COMPLIANCE,
+    RISK_CAPPED,
+    evaluate_gate,
+)
+from structure_sentinel.models.contracts import GateContext, SessionState
+from structure_sentinel.services.adapters.btc import BTC_CONSTRAINTS, BTC_PARAMS
+
+OPEN = SessionState(is_open=True, label="24x7")
+CLOSED = SessionState(is_open=False, label="closed")
+REPORTING = replace(BTC_CONSTRAINTS, compliance_status="REPORT_REQUIRED")
+LARGE_RISK = replace(BTC_PARAMS, max_risk_per_trade_pct=0.10)
+BASE_CONTEXT = GateContext(params=BTC_PARAMS, constraints=BTC_CONSTRAINTS, session=OPEN)
+
+
+def _ctx(**overrides: Any) -> GateContext:
+    """按需覆盖上下文的一两项，其余沿用默认（BTC、7×24、纸交易）。"""
+    return replace(BASE_CONTEXT, **overrides)
+
+
+def test_paper_mode_bypasses_compliance_with_reason(make_trade_plan: Any) -> None:
+    """纸交易放行未报备的合规状态，但必须留下放行理由。"""
+    result = evaluate_gate(make_trade_plan(), _ctx(constraints=REPORTING))
+
+    assert result.status == "APPROVE"
+    assert result.reason == PAPER_BYPASS_COMPLIANCE
+
+
+def test_live_mode_rejects_unfiled_compliance(make_trade_plan: Any) -> None:
+    """实盘 + 未报备 = 一票否决，且不给出可执行计划。"""
+    result = evaluate_gate(make_trade_plan(), _ctx(constraints=REPORTING, live=True))
+
+    assert result.status == "REJECT"
+    assert result.reason == COMPLIANCE_NOT_FILED
+    assert result.adjusted_plan is None
+
+
+def test_filed_compliance_passes_in_live(make_trade_plan: Any) -> None:
+    """已报备的品种在实盘下正常过闸。"""
+    context = _ctx(
+        params=replace(BTC_PARAMS, programmatic_report_filed=True),
+        constraints=REPORTING,
+        live=True,
+    )
+
+    result = evaluate_gate(make_trade_plan(), context)
+
+    assert result.status == "APPROVE"
+
+
+def test_holiday_eve_rejects(make_trade_plan: Any) -> None:
+    """节前夜盘一律拒绝。"""
+    context = _ctx(constraints=replace(BTC_CONSTRAINTS, is_holiday_eve=True))
+
+    result = evaluate_gate(make_trade_plan(), context)
+
+    assert (result.status, result.reason) == ("REJECT", HOLIDAY_EVE)
+
+
+def test_closed_session_rejects(make_trade_plan: Any) -> None:
+    """非交易时段拒绝。"""
+    result = evaluate_gate(make_trade_plan(), _ctx(session=CLOSED))
+
+    assert (result.status, result.reason) == ("REJECT", OUTSIDE_TRADING_HOURS)
+
+
+def test_compliance_beats_everything(make_trade_plan: Any) -> None:
+    """检查顺序即优先级：合规问题先于时段问题暴露。"""
+    context = _ctx(
+        constraints=replace(REPORTING, is_holiday_eve=True), session=CLOSED, live=True
+    )
+
+    result = evaluate_gate(make_trade_plan(), context)
+
+    assert result.reason == COMPLIANCE_NOT_FILED
+
+
+def test_holiday_eve_beats_closed_session(make_trade_plan: Any) -> None:
+    """节前夜盘比「非交易时段」更具体，优先报告。"""
+    context = _ctx(
+        constraints=replace(BTC_CONSTRAINTS, is_holiday_eve=True), session=CLOSED
+    )
+
+    result = evaluate_gate(make_trade_plan(), context)
+
+    assert result.reason == HOLIDAY_EVE
+
+
+def test_leverage_is_capped_and_flagged(make_trade_plan: Any) -> None:
+    """杠杆超限：降到更严上限，并标记为已调整。"""
+    context = _ctx(constraints=replace(BTC_CONSTRAINTS, leverage_cap=2.0))
+
+    result = evaluate_gate(make_trade_plan(leverage=3.0), context)
+
+    assert result.status == "APPROVE"
+    assert result.reason == LEVERAGE_CAPPED
+    assert result.adjusted_plan is not None
+    assert result.adjusted_plan.leverage == pytest.approx(2.0)
+
+
+def test_position_is_scaled_to_risk_budget(make_trade_plan: Any) -> None:
+    """单笔风险超预算：按预算 ÷ 杠杆缩减仓位。"""
+    plan = make_trade_plan(position_size_pct=1.0, leverage=1.0)
+
+    result = evaluate_gate(plan, BASE_CONTEXT)
+
+    assert result.reason == RISK_CAPPED
+    assert result.adjusted_plan is not None
+    assert result.adjusted_plan.position_size_pct == pytest.approx(0.02)
+
+
+def test_blackout_halves_size_and_needs_confirm(make_trade_plan: Any) -> None:
+    """黑天鹅窗口：仓位减半并转为人工确认。"""
+    context = _ctx(params=LARGE_RISK, blackout=True)
+
+    result = evaluate_gate(make_trade_plan(position_size_pct=0.04), context)
+
+    assert result.status == "NEED_CONFIRM"
+    assert result.reason == BLACKOUT_WINDOW
+    assert result.adjusted_plan is not None
+    assert result.adjusted_plan.position_size_pct == pytest.approx(0.02)
+
+
+def test_large_position_needs_confirm(make_trade_plan: Any) -> None:
+    """大仓位（>5% 资金）必须人工确认。"""
+    result = evaluate_gate(
+        make_trade_plan(position_size_pct=0.06), _ctx(params=LARGE_RISK)
+    )
+
+    assert result.status == "NEED_CONFIRM"
+    assert result.reason == LARGE_POSITION
+
+
+def test_clean_plan_is_approved_without_adjustment(make_trade_plan: Any) -> None:
+    """完全合规的小仓位直接放行，且不产生调整副本。"""
+    plan = make_trade_plan()
+
+    result = evaluate_gate(plan, BASE_CONTEXT)
+
+    assert result.status == "APPROVE"
+    assert result.reason == APPROVED
+    assert result.adjusted_plan == plan
+
+
+def test_leverage_equal_to_cap_is_not_flagged(make_trade_plan: Any) -> None:
+    """杠杆恰好等于上限不算超限（严格大于才裁）。"""
+    context = _ctx(constraints=replace(BTC_CONSTRAINTS, leverage_cap=2.0))
+
+    result = evaluate_gate(make_trade_plan(leverage=2.0), context)
+
+    assert result.reason == APPROVED
+
+
+def test_risk_boundary_is_inclusive(make_trade_plan: Any) -> None:
+    """仓位×杠杆恰好等于风险预算时不缩减。"""
+    plan = make_trade_plan(position_size_pct=0.01, leverage=2.0)
+
+    result = evaluate_gate(plan, _ctx(params=LARGE_RISK))
+
+    assert result.reason == APPROVED
+    assert result.adjusted_plan is not None
+    assert result.adjusted_plan.position_size_pct == pytest.approx(0.01)
+
+
+def test_risk_scale_divides_by_leverage(make_trade_plan: Any) -> None:
+    """缩仓公式是「预算 ÷ 杠杆」，不是乘。"""
+    plan = make_trade_plan(position_size_pct=0.02, leverage=2.0)
+
+    result = evaluate_gate(plan, BASE_CONTEXT)
+
+    assert result.reason == RISK_CAPPED
+    assert result.adjusted_plan is not None
+    assert result.adjusted_plan.position_size_pct == pytest.approx(0.01)
+
+
+def test_plan_without_size_is_approved_as_is(make_trade_plan: Any) -> None:
+    """没有仓位的计划（例如仅观察）原样放行，不炸也不改。"""
+    plan = make_trade_plan(position_size_pct=None, leverage=None)
+
+    result = evaluate_gate(plan, BASE_CONTEXT)
+
+    assert result.status == "APPROVE"
+    assert result.reason == APPROVED
+    assert result.adjusted_plan == plan
+
+
+def test_plan_with_leverage_missing_is_passed_through(make_trade_plan: Any) -> None:
+    """杠杆缺失（只观察不下单）时不做风险换算，原样放行。"""
+    plan = make_trade_plan(position_size_pct=0.01, leverage=None)
+
+    result = evaluate_gate(plan, BASE_CONTEXT)
+
+    assert result.status == "APPROVE"
+    assert result.reason == APPROVED
+    assert result.adjusted_plan == plan
+
+
+def test_large_position_boundary_needs_no_confirm(make_trade_plan: Any) -> None:
+    """仓位恰为 5% 不算「大仓位」。"""
+    result = evaluate_gate(
+        make_trade_plan(position_size_pct=0.05), _ctx(params=LARGE_RISK)
+    )
+
+    assert result.status == "APPROVE"
+
+
+def test_large_position_confirm_keeps_adjusted_plan(make_trade_plan: Any) -> None:
+    """需要确认时也必须带上可直接使用的计划，不能只给一个空结论。"""
+    result = evaluate_gate(
+        make_trade_plan(position_size_pct=0.06), _ctx(params=LARGE_RISK)
+    )
+
+    assert result.reason == LARGE_POSITION
+    assert result.adjusted_plan is not None
+    assert result.adjusted_plan.position_size_pct == pytest.approx(0.06)

@@ -77,12 +77,13 @@ allow_indirect_imports = true
 
 # —— 卡 4-2：引擎/适配/数据/服务四层的依赖方向（execution 落地后由卡 4-3 补第 5 条）——
 [[tool.importlinter.contracts]]
-name = "引擎层不得依赖适配层/数据层/接口层"
+name = "引擎层不得依赖适配层/数据层/执行层/接口层"
 type = "forbidden"
 source_modules = ["structure_sentinel.engine"]
 forbidden_modules = [
     "structure_sentinel.services.adapters",
     "structure_sentinel.services.sources",
+    "structure_sentinel.execution",
     "structure_sentinel.api",
 ]
 
@@ -106,6 +107,12 @@ forbidden_modules = [
 name = "判定层不得依赖引擎/接口层"
 type = "forbidden"
 source_modules = ["structure_sentinel.services"]
+forbidden_modules = ["structure_sentinel.engine", "structure_sentinel.api"]
+
+[[tool.importlinter.contracts]]
+name = "执行层不得依赖引擎/接口层"
+type = "forbidden"
+source_modules = ["structure_sentinel.execution"]
 forbidden_modules = ["structure_sentinel.engine", "structure_sentinel.api"]
 
 # ==========================================

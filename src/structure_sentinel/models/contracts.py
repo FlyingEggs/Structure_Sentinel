@@ -249,6 +249,76 @@ class TradePlan:
     reasoning: Mapping[str, str]
 
 
+GateStatus = Literal["APPROVE", "REJECT", "NEED_CONFIRM"]
+FillStatus = Literal["FILLED", "SKIPPED"]
+
+
+@dataclass(frozen=True, slots=True)
+class OrderInstruction:
+    """品种特有的下单指令——只允许出现在执行层。"""
+
+    symbol: str
+    side: Direction
+    quantity: float
+    price: float
+    order_type: OrderType
+    contract_month: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class GateContext:
+    """风控闸门的全部上下文：把「品种/市场/时段/模式」打包，避免长参数表。"""
+
+    params: InstrumentParams
+    constraints: TradingConstraints
+    session: SessionState
+    live: bool = False
+    blackout: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class GateResult:
+    """风控闸门三态结论：放行 / 拒绝 / 需人工确认。"""
+
+    status: GateStatus
+    reason: str
+    adjusted_plan: TradePlan | None
+
+
+@dataclass(frozen=True, slots=True)
+class Fill:
+    """虚拟成交记录（纸交易）。"""
+
+    symbol: str
+    side: Direction
+    quantity: float
+    price: float
+    fee: float
+
+
+@dataclass(frozen=True, slots=True)
+class OrderResult:
+    """指令执行结果：成交或跳过（跳过时必须带原因）。"""
+
+    instruction: OrderInstruction
+    status: FillStatus
+    reason: str
+    fill: Fill | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TradeRecord:
+    """交易日志的一行：计划摘要 + 闸门结论 + 成交价，可回放。"""
+
+    recorded_at: str
+    symbol: str
+    decision: str
+    direction: str
+    position_size_pct: float | None
+    gate_reason: str
+    fill_price: float | None
+
+
 DEFAULT_CONSTRAINTS = TradingConstraints()
 DEFAULT_QUALITY = DataQuality()
 

@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from structure_sentinel.models.contracts import TradePlan
 from structure_sentinel.models.market import LiquidationZone, ZoneSide
 from structure_sentinel.services.sources import DataSourceError
 
@@ -105,3 +107,29 @@ def coinglass_transport(
 def fixed_now() -> datetime:
     """固定时钟，保证 as_of 可断言。"""
     return FIXED_NOW
+
+
+@pytest.fixture
+def make_trade_plan() -> Any:
+    """返回 TradePlan 构造器；默认是一笔合法的小仓位空头计划。"""
+
+    def _make(**overrides: Any) -> TradePlan:
+        base = TradePlan(
+            symbol="BTCUSDT",
+            timestamp="2025-12-10T20:30:00+00:00",
+            direction="SHORT",
+            decision="TRADE",
+            no_trade_reason=None,
+            confidence=0.5,
+            entry_price=100.0,
+            stop_loss=102.0,
+            take_profit=90.0,
+            max_holding_deadline=None,
+            position_size_pct=0.01,
+            leverage=1.0,
+            order_type="LIMIT",
+            reasoning={},
+        )
+        return replace(base, **overrides)
+
+    return _make

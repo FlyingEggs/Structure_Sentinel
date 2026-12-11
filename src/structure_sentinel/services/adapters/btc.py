@@ -16,9 +16,12 @@ from structure_sentinel.models.contracts import (
     EngineInput,
     EventWindow,
     InstrumentParams,
+    OrderInstruction,
     SessionState,
+    TradePlan,
     TradingConstraints,
 )
+from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.models.market import MarketSnapshot
 from structure_sentinel.services.adapters.wiring import (
     SourceFactory,
@@ -108,6 +111,24 @@ class BtcAdapter:
     def anchor_symbols(self) -> tuple[str, ...]:
         """相关性锚定资产来自品种参数。"""
         return self._params.anchor_symbols
+
+    def translate_order(self, plan: TradePlan) -> OrderInstruction:
+        """把计划翻译成指令占位：数量用「资金比例」表示，真实下单前由券商/合约接口换算。
+
+        方向合法性由 ``execution.order_translator`` 负责（单一职责），
+        这里只守住「字段必须齐全」这条自己的边界。
+        """
+        if plan.entry_price is None or plan.position_size_pct is None:
+            raise SnapshotValidationError(
+                "trade_plan", "适配器收到不完整计划：缺少入场价或仓位"
+            )
+        return OrderInstruction(
+            symbol=self._params.symbol,
+            side=plan.direction,
+            quantity=plan.position_size_pct,
+            price=plan.entry_price,
+            order_type=plan.order_type,
+        )
 
     def _source(self) -> MarketDataSource:
         config = CoinGlassConfig(

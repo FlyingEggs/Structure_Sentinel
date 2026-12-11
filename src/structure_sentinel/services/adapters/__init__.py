@@ -19,7 +19,9 @@ from structure_sentinel.models.contracts import (
     EngineInput,
     EventWindow,
     InstrumentParams,
+    OrderInstruction,
     SessionState,
+    TradePlan,
     TradingConstraints,
 )
 from structure_sentinel.models.errors import SnapshotValidationError
@@ -64,6 +66,10 @@ class InstrumentAdapter(Protocol):
 
     def anchor_symbols(self) -> tuple[str, ...]:
         """相关性锚定资产。"""
+        ...
+
+    def translate_order(self, plan: TradePlan) -> OrderInstruction:
+        """把计划翻译成品种特有的下单指令（只有执行层会调用）。"""
         ...
 
 
