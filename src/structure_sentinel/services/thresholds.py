@@ -42,6 +42,8 @@ class Thresholds:
     funding_rate_bearish_below: float = -0.01
     funding_rate_bullish_above: float = 0.01
     etf_flow_consecutive_days: int = 3
+    # —— 第 10 层：黑天鹅窗口仓位乘数 ——
+    blackout_position_multiplier: float = 0.5
 
 
 DEFAULT_THRESHOLDS = Thresholds()

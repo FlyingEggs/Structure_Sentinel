@@ -10,8 +10,10 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from structure_sentinel.engine.layers.confirmation import evaluate_confirmation
+from structure_sentinel.engine.layers.discipline import check_discipline
 from structure_sentinel.engine.layers.exit import build_exit_plan
 from structure_sentinel.engine.layers.position import size_position
+from structure_sentinel.engine.layers.tail_risk import evaluate_tail_risk
 from structure_sentinel.models.analysis import (
     FuelStructure,
     OddsInputs,
@@ -25,6 +27,7 @@ from structure_sentinel.models.contracts import (
     InstrumentParams,
     OrderType,
     TradePlan,
+    TradeState,
 )
 from structure_sentinel.services.event_pricing import classify_event_pricing
 from structure_sentinel.services.fuel_structure import analyze_fuel
@@ -49,8 +52,14 @@ def run_pipeline(
     inp: EngineInput,
     params: InstrumentParams,
     thresholds: Thresholds = DEFAULT_THRESHOLDS,
+    *,
+    trade_state: TradeState | None = None,
+    now: datetime | None = None,
 ) -> TradePlan:
-    """把一份 ``EngineInput`` 跑成 ``TradePlan``（纯函数，可回测复用）。"""
+    """把一份 ``EngineInput`` 跑成 ``TradePlan``（纯函数，可回测复用）。
+
+    ``trade_state`` / ``now`` 未提供时跳过 L9/L10（保持卡 4-2 的纯 L2~L8 行为）。
+    """
     symbol = params.symbol
     timestamp = inp.market.as_of
 
@@ -100,6 +109,21 @@ def run_pipeline(
     if not confirmation.confirmed:
         return _waiting("L6_NOT_CONFIRMED", symbol=symbol, timestamp=timestamp)
 
+    discipline_reason: str | None = None
+    if trade_state is not None and now is not None:
+        discipline = check_discipline(trade_state, params, now=now)
+        if not discipline.allowed:
+            return _blocked(
+                f"L9_{discipline.reason}", symbol=symbol, timestamp=timestamp
+            )
+        discipline_reason = "OK"
+
+    tail = (
+        evaluate_tail_risk(inp.events, params, thresholds, now=now)
+        if now is not None
+        else None
+    )
+
     deadline = _deadline(timestamp, params)
     exits = build_exit_plan(
         direction=direction,
@@ -115,6 +139,7 @@ def run_pipeline(
         params=params,
         constraints=inp.constraints,
     )
+    multiplier = tail.position_multiplier if tail is not None else 1.0
     return TradePlan(
         symbol=symbol,
         timestamp=timestamp,
@@ -126,7 +151,7 @@ def run_pipeline(
         stop_loss=exits.stop_loss,
         take_profit=exits.take_profit,
         max_holding_deadline=exits.deadline,
-        position_size_pct=position.size_pct,
+        position_size_pct=position.size_pct * multiplier,
         leverage=position.leverage,
         order_type=ORDER_TYPE,
         reasoning={
@@ -138,6 +163,10 @@ def run_pipeline(
             "layer_6_confirmation": ",".join(confirmation.signals),
             "layer_7_position": f"size={position.size_pct:.4f}",
             "layer_8_exit": f"stop={exits.stop_loss:.2f}",
+            "layer_9_discipline": discipline_reason or "SKIPPED",
+            "layer_10_tail_risk": (
+                f"multiplier={multiplier:.2f}" if tail is not None else "SKIPPED"
+            ),
         },
     )
 

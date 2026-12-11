@@ -227,6 +227,23 @@ class TradeState:
     trades_today: int = 0
     consecutive_losses: int = 0
     cooldown_until: str | None = None
+    updated_at: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DisciplineResult:
+    """第 9 层结论：是否允许开新仓 + 拒绝原因。"""
+
+    allowed: bool
+    reason: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class TailRiskResult:
+    """第 10 层结论：是否处于黑天鹅窗口 + 仓位乘数。"""
+
+    blackout: bool
+    position_multiplier: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -333,3 +350,4 @@ class EngineInput:
     constraints: TradingConstraints = DEFAULT_CONSTRAINTS
     quality: DataQuality = DEFAULT_QUALITY
     bars: tuple[PriceBar, ...] = ()
+    events: tuple[EventWindow, ...] = ()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -13,8 +14,10 @@ from structure_sentinel.models.contracts import (
     DEFAULT_QUALITY,
     DataQuality,
     EngineInput,
+    EventWindow,
     InstrumentParams,
     PriceBar,
+    TradeState,
 )
 from structure_sentinel.models.market import (
     EventPricing,
@@ -336,3 +339,104 @@ def test_one_day_time_stop_still_has_deadline() -> None:
 
     assert plan.max_holding_deadline is not None
     assert plan.max_holding_deadline.startswith("2025-12-11")
+
+
+NOW = datetime(2025, 12, 10, 20, 30, tzinfo=timezone.utc)
+FOMC_WINDOW = EventWindow(
+    name="FOMC",
+    starts_at=(NOW - timedelta(minutes=5)).isoformat(),
+    ends_at=(NOW + timedelta(minutes=5)).isoformat(),
+)
+
+
+def test_layers_9_and_10_are_skipped_without_context() -> None:
+    """不给状态与时钟时保持纯 L2~L8 行为（可回测复用）。"""
+    plan = run_pipeline(_input(), BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.reasoning["layer_9_discipline"] == "SKIPPED"
+    assert plan.reasoning["layer_10_tail_risk"] == "SKIPPED"
+
+
+def test_discipline_blocks_with_l9_reason() -> None:
+    """L9 拦截时不出计划，原因码带 L9_ 前缀，且身份字段完整。"""
+    plan = run_pipeline(
+        _input(),
+        BTC_PARAMS,
+        DEFAULT_THRESHOLDS,
+        trade_state=TradeState(trades_today=3),
+        now=NOW,
+    )
+
+    assert plan.decision == "NO_TRADE"
+    assert plan.no_trade_reason == "L9_TRADES_LIMIT"
+    assert plan.symbol == BTC_PARAMS.symbol
+    assert plan.timestamp == AS_OF
+
+
+def test_cooldown_blocks_via_pipeline() -> None:
+    """冷却未解除时同样在 L9 被拦住。"""
+    state = TradeState(cooldown_until=(NOW + timedelta(minutes=30)).isoformat())
+
+    plan = run_pipeline(
+        _input(), BTC_PARAMS, DEFAULT_THRESHOLDS, trade_state=state, now=NOW
+    )
+
+    assert plan.no_trade_reason == "L9_COOLDOWN_ACTIVE"
+
+
+def test_clock_without_state_is_tolerated() -> None:
+    """只给时钟、不给状态时不能崩（纪律层按未启用处理）。"""
+    plan = run_pipeline(_input(), BTC_PARAMS, DEFAULT_THRESHOLDS, now=NOW)
+
+    assert plan.decision == "TRADE"
+    assert plan.reasoning["layer_9_discipline"] == "SKIPPED"
+
+
+def test_discipline_allows_and_records_ok() -> None:
+    """L9 通过时要留下 OK 痕迹（审计需要）。"""
+    plan = run_pipeline(
+        _input(), BTC_PARAMS, DEFAULT_THRESHOLDS, trade_state=TradeState(), now=NOW
+    )
+
+    assert plan.decision == "TRADE"
+    assert plan.reasoning["layer_9_discipline"] == "OK"
+
+
+def test_blackout_halves_position_size() -> None:
+    """L10 命中黑名单窗口：仓位按阈值乘数打折，并在理由里留痕。"""
+    inp = replace(_input(), events=(FOMC_WINDOW,))
+
+    plan = run_pipeline(
+        inp, BTC_PARAMS, DEFAULT_THRESHOLDS, trade_state=TradeState(), now=NOW
+    )
+
+    assert plan.decision == "TRADE"
+    assert plan.position_size_pct == pytest.approx(0.5)
+    assert plan.reasoning["layer_10_tail_risk"] == "multiplier=0.50"
+
+
+def test_blackout_multiplier_comes_from_thresholds() -> None:
+    """乘数取引擎口径（阈值覆盖后必须生效，不能回落到默认 0.5）。"""
+    inp = replace(_input(), events=(FOMC_WINDOW,))
+    thresholds = replace(DEFAULT_THRESHOLDS, blackout_position_multiplier=0.25)
+
+    plan = run_pipeline(inp, BTC_PARAMS, thresholds, trade_state=TradeState(), now=NOW)
+
+    assert plan.position_size_pct == pytest.approx(0.25)
+    assert plan.reasoning["layer_10_tail_risk"] == "multiplier=0.25"
+
+
+def test_outside_blackout_keeps_full_size() -> None:
+    """窗口之外仓位不变，乘数记为 1.00。"""
+    inp = replace(_input(), events=(FOMC_WINDOW,))
+
+    plan = run_pipeline(
+        inp,
+        BTC_PARAMS,
+        DEFAULT_THRESHOLDS,
+        trade_state=TradeState(),
+        now=NOW + timedelta(hours=1),
+    )
+
+    assert plan.position_size_pct == pytest.approx(1.0)
+    assert plan.reasoning["layer_10_tail_risk"] == "multiplier=1.00"
