@@ -11,10 +11,10 @@
 
 | 指标 | 现状 |
 |---|---|
-| 测试 | 372 passed，覆盖率 97.83% |
-| 变异 | 2623 个变异体 / killed 2236 / survived 386 / suspicious 1 |
-| 遗留幸存分布 | `snapshot_io` 170、`api/cli` 80、`sources/coinglass` 63、`panel` 49、`sources/http` 8、`sources/__init__` 3、`engine` 10（等价）、`execution` 3（等价） |
-| 已清零 | 核心判定层 98/98；适配层（4-1）、参数外置（4-1b）、`services/gates`、L7/L8、执行层（除 3 个等价）全部清零 |
+| 测试 | 424 passed，覆盖率 97.99% |
+| 变异 | 2838 个变异体 / killed 2450 / survived 387 / suspicious 1 |
+| 遗留幸存分布 | `snapshot_io` 170、`api/cli` 80、`sources/coinglass` 63、`panel` 49、`engine` 10（等价）、`sources/http` 8、`sources/__init__` 3、`execution` 3（等价）、`confirmation` 1（等价） |
+| 已清零 | 核心判定层 98/98；适配层、参数外置、`gates`、L6~L10（除记录在案的等价）、执行层、状态落盘全部清零 |
 | 声明依赖 | 仅 `httpx`（`pyyaml` 只是 dev 侧传递依赖，**不可用于运行时**） |
 | Python 目标 | 3.10（无 `tomllib`，参数只能用 JSON） |
 | 架构门禁 | import-linter：`api -X-> models`；`snapshot_io` 是唯一快照 I/O 边界 |
@@ -653,7 +653,7 @@ def test_adapter_fills_required_contract_fields() -> None:
 | 4-9 | ETH adapter（最小增量验证可插拔性） | 4-5 | P3 | 1d |
 | 4-10 | LiveTrader + 实盘灰度（**需单独批准 + 真实资金评审**） | 4-3、4-6 | P6 | 待评估 |
 | 4-11 | 组合级风控（跨品种总风险、单品种上限、相关性归零保护） | 4-6 | P6 前置 | 3–5d |
-| 卡 5 | 变异债务 386 → 0（分 5 批；`engine` 10 + `execution` 3 等价已记录） | — | 持续 | 10–15d |
+| 卡 5 | 变异债务 387 → 0（分 5 批；`engine` 10 + `execution` 3 等价已记录） | — | 持续 | 10–15d |
 
 **文档交付物**（随卡产出，不单独开卡）：`docs/adapter_guide.md`（加品种 5 步，卡 4-5 交付）、`docs/config_reference.md`（参数全表 + JSON schema，卡 4-1b 交付）。
 
