@@ -1,0 +1,78 @@
+# 品种配置参考（`data/instruments/*.json`）
+
+> 配套方案：`docs/architecture.md` §7。卡 4-1b 交付。
+
+## 1. 为什么是 JSON
+
+- `requires-python >= 3.10` → 没有 `tomllib`；
+- `pyyaml` 只是 dev 侧传递依赖（mutmut 带入），`uv sync --no-dev` 下不可用；
+- JSON 属标准库，且现有 `services/snapshot_io.py` 已有一套"读文件 → 校验 → 领域对象"的成熟范式。
+
+## 2. 位置、命名与优先级
+
+| 项 | 规则 |
+|---|---|
+| 目录 | `data/instruments/`（仓库内、可回放、进版本管理） |
+| 文件名 | `<instrument>.json`，与注册表键一致（如 `btc.json`） |
+| 注册 | 品种必须先出现在 `services/adapters/__init__.py` 的 `_REGISTRY`，否则 `SnapshotValidationError(field="instrument")` |
+| 优先级 | **代码默认值 → JSON 覆盖 → CLI `--instrument` 选择**；文件缺失即用代码默认值（不阻断启动） |
+| 省略语义 | 文件里没写的键**继承代码默认值**（支持只写差异） |
+
+## 3. 字段表（当前生效）
+
+| 字段 | 类型 | 范围 / 枚举 | 默认 | 说明 |
+|---|---|---|---|---|
+| `instrument` | string | 非空 | `btc` | 必须与注册表键一致 |
+| `asset_class` | string | `CRYPTO/US_STOCK/COMMODITY/METAL/FX/INDEX` | `CRYPTO` | 资产类别 |
+| `symbol` | string | 非空 | `BTCUSDT` | 交易所原生标识 |
+| `exchange` | string | 非空 | `Binance` | 交易所/券商 |
+| `timeframe` | string | `INTRADAY/SWING/TREND` | `SWING` | 第 1 层时间框架 |
+| `max_leverage` | number | `(0, 10]` | `3.0` | 风控上限；实际取 `min(该值, constraints.leverage_cap)` |
+| `max_risk_per_trade_pct` | number | `(0, 0.05]` | `0.02` | 单笔最大亏损（占总资金） |
+| `max_position_pct` | number | `(0, 1]` | `0.10` | 单笔最大仓位 |
+| `stop_distance_pct` | number | `(0, 1]` | `0.02` | 止损距离基准 |
+| `time_stop_days` | integer | `>= 0` | `5` | 时间止损天数 |
+| `anchor_symbols` | string[] | 非空字符串 | `["DXY","NDX","US10Y"]` | 第 0 层相关性锚 |
+| `blackout_events` | string[] | 非空字符串 | `["FOMC","CPI","NFP"]` | 第 10 层黑名单事件名 |
+| `discipline` | object | 见 §4 | 见 §4 | 第 9 层纪律参数 |
+
+> **待解锁**（卡 4-2 落地后再写入本文件，届时本表同步扩充）：
+> `currency`、`bars_required`、`reduce_on_high_surprise`、`blackout_minutes_before/after`、
+> `stop_method`、`atr_multiplier`、`target_method`、`fuel_min_strength`、`fuel_max_distance_pct`、
+> `weekly_trend_method`、`dxy_rising_block_long`、`programmatic_report_filed`。
+
+## 4. `discipline` 子结构
+
+| 字段 | 类型 | 范围 | 默认 |
+|---|---|---|---|
+| `max_trades_per_day` | integer | `>= 0` | `3` |
+| `cooldown_after_loss_minutes` | integer | `>= 0` | `60` |
+| `no_trade_after_consecutive_losses` | integer | `>= 0` | `3` |
+
+同样支持部分覆盖，未知键报错。
+
+## 5. 错误契约（`SnapshotValidationError`）
+
+| 情形 | `field` | `detail` 片段 |
+|---|---|---|
+| 文件不存在 | `instrument_params` | `无法读取文件 <path>` |
+| JSON 语法错误 | `instrument_params` | `JSON 解析失败：<msg>（第 N 行）` |
+| 顶层不是对象 | `instrument_params` | `必须是 JSON 对象` |
+| 未知键 | `instrument_params.<key>` | `未知参数键` |
+| 未知子键 | `instrument_params.discipline.<key>` | `未知参数键` |
+| 类型不符 | `instrument_params.<key>` | `必须是数字 / 整数 / 非空字符串 / 字符串数组` |
+| 枚举越界 | `instrument_params.<key>` | `必须是 [...] 之一` |
+| 数值越界 | `instrument_params.<key>` | `必须位于 (low, high]` / `不能为负数` |
+| 品种未注册 | `instrument` | `未知品种：<name>` |
+
+## 6. 新增一个品种（3 步）
+
+1. 在 `services/adapters/` 加适配器（或复用现有）并在 `_REGISTRY` 注册 1 行；
+2. 在 `data/instruments/` 加 `<instrument>.json`（只写差异即可）；
+3. `uv run pytest` + `uv run python -m structure_sentinel.api --instrument <name> --snapshot data/sample_snapshot.json`。
+
+## 7. 修改参数的纪律
+
+- 只改 JSON、不改代码：`max_leverage` 等风控数字改完**立即生效**，无需发版；
+- **禁止**为了让某个测试变绿去改 JSON 里的黄金样本相关值（`data/sample_snapshot.json` 与本目录互不影响）；
+- 每次改参数都要在 PR 描述里写明"为什么改、改了哪个品种、影响哪一层"。

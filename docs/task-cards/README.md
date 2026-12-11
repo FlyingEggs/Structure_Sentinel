@@ -1,0 +1,66 @@
+# 任务卡索引（Structure Sentinel v2.1）
+
+> 方案正文：`docs/architecture.md`（v2.1 冻结版）
+> 通用门禁：`uv run ruff check .` / `uv run ruff format --check .` / `uv run mypy .` / `uv run pytest` / `uv run lint-imports`
+> 变异纪律：每卡**新增模块 survived = 0**；等价变异体只改结构，不写假测试。
+> 批准规则：`AGENTS.md` 硬门禁——未回复「批准」不写业务代码。
+
+## 一、卡片清单
+
+| 卡 | 文件 | 内容 | 前置 | 预估 | 状态 |
+|---|---|---|---|---|---|
+| 4-1 | [card-4-1-instrument-adapter-skeleton.md](card-4-1-instrument-adapter-skeleton.md) | 契约 + 适配端口 + BTC adapter + 架构测试 | — | 1–2d | ✅ 已完成（230 tests / 本卡变异 0 幸存） |
+| 4-1b | [card-4-1b-instrument-params-json.md](card-4-1b-instrument-params-json.md) | 参数外置 JSON + `--instrument` | 4-1 | 1d | ✅ 已完成（268 tests / 本卡变异 0 幸存） |
+| 4-2 | [card-4-2-engine-trade-plan-l6-l7-l8.md](card-4-2-engine-trade-plan-l6-l7-l8.md) | `engine/` + L6/L7/L8 + `TradePlan` + 4 条契约 | 4-1、4-1b | 3–5d | ✅ 已完成（327 tests / 引擎 10 个等价已记录） |
+| 4-3 | [card-4-3-execution-risk-gate-paper.md](card-4-3-execution-risk-gate-paper.md) | RiskGate + PaperTrader + trade_log | 4-2 | 3–5d | 待批准 |
+| 4-4 | [card-4-4-discipline-tail-risk-state.md](card-4-4-discipline-tail-risk-state.md) | L9/L10 + `data/state` 落盘 | 4-3 | 2–3d | 待批准 |
+| 4-5 | [card-4-5-us-stock-adapter.md](card-4-5-us-stock-adapter.md) | 美股 adapter（GEX） | 4-1b、4-2 | 3–5d | 待批准 |
+| 4-6 | [card-4-6-metal-commodity-adapter.md](card-4-6-metal-commodity-adapter.md) | 黄金 + 商品期货 adapter（夜盘/涨跌停/合规） | 4-3、4-5 | 5–8d | 待批准 |
+| 4-7 | [card-4-7-backtest-infrastructure.md](card-4-7-backtest-infrastructure.md) | 回测基建 + 指标报表 | 4-3 | 5–10d | 待批准 |
+| 4-8 | [card-4-8-macro-market-state.md](card-4-8-macro-market-state.md) | L0/L0.5（macro + ADX/结构） | 4-2 | 2–3d | 待批准 |
+| 4-9 | [card-4-9-eth-adapter.md](card-4-9-eth-adapter.md) | ETH adapter（可插拔性最小验证） | 4-5 | 1d | 待批准 |
+| 4-10 | [card-4-10-live-trader-gated.md](card-4-10-live-trader-gated.md) | LiveTrader + 实盘灰度 | 4-3/4-4/4-6/4-7 | 待评估 | **禁止开工（需二次批准）** |
+| 4-11 | [card-4-11-combined-risk.md](card-4-11-combined-risk.md) | 组合级风控（跨品种总风险/单品种上限/相关性归零保护） | 4-6 | 3–5d | 待批准 |
+| 5 | [card-5-mutation-debt.md](card-5-mutation-debt.md) | 变异债务 383 → 0（5 批；engine 10 个等价已记录） | — | 10–15d | 待批准 |
+
+## 二、依赖图与关键路径
+
+```
+4-1 ──> 4-1b ──> 4-2 ──> 4-3 ──> 4-4 ──┐
+                    │        │           ├──> 4-11 ──> 4-10（需二次批准）
+                    │        └──> 4-7 ───┤
+                    ├──> 4-8              │
+                    └──> 4-5 ──> 4-6 ─────┘
+                              └──> 4-9
+
+卡 5（变异债务）可与任意卡并行，建议先做批 1（http/sources，11 个）
+```
+
+**关键路径**：`4-1 → 4-1b → 4-2 → 4-3 → 4-4 → 4-6 → 4-11 → 4-10`
+**最短可用增量**：`4-1 → 4-1b → 4-2`（此时十层中缺失 L0/L0.5/L9/L10，但可产出 `TradePlan`）
+**文档交付物**：`docs/config_reference.md`（卡 4-1b）、`docs/adapter_guide.md`（卡 4-5）
+
+## 三、每卡通用完成定义（DoD）
+
+1. `uv run pytest` 全绿，覆盖率不低于上一卡（当前基线 97.57%）
+2. `uv run ruff check .` / `uv run ruff format --check .` / `uv run mypy .` 全绿
+3. `uv run lint-imports` 通过（分层契约不被破坏）
+4. 新增模块 `uv run mutmut run <新增变异体>` → survived = 0
+5. `git diff --stat` 与卡片「修改范围」一致，无越界文件
+6. 未新增 `skip` / `xfail` / 裸 `mock.patch` / `print`
+7. 未新增依赖（`pyproject.toml` 的 dependencies 不变）
+
+## 四、跨卡通用禁止清单
+
+- 禁止在 `engine/` 出现任何品种名（由 `tests/test_architecture.py` 强制）
+- 禁止面板出现仓位/止损/买卖/开平仓字段或文案（现有测试保留）
+- 禁止 `api` 直接 import `models`（import-linter 强制）
+- 禁止用 YAML/TOML/Pydantic/pandas（依赖与 3.10 兼容性）
+- 禁止把 `MarketSnapshot` 改成字典或重写字段（会炸 170 变异体基线）
+- 禁止在无批准情况下触碰 `pyproject.toml` 依赖与 mutmut 配置
+- 禁止实盘代码（`LiveTrader` 仅卡 4-10，且需二次批准）
+
+## 五、状态维护
+
+- 每张卡完成后，把本表的「状态」改为 `✅ 已完成 (YYYY-MM-DD, PR #n)`。
+- 若卡片范围在实现中被证伪（如接口不可行），**先改卡再改代码**，并在卡内追加「修订记录」小节。
