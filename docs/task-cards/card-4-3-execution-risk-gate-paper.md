@@ -1,6 +1,6 @@
 # 卡 4-3 · 执行层：RiskGate + PaperTrader + trade_log
 
-- **状态**：待批准
+- **状态**：✅ 已完成（2026-10-12）
 - **前置**：4-2（需要 `TradePlan`）
 - **解锁**：4-4（L9 需要 trade_log）、4-6（合规闸门验收）
 - **方案依据**：`docs/architecture.md` §4 §5.3 §9
@@ -60,3 +60,26 @@
 
 ## 6. 回退方案
 执行层未被 CLI 调用；回退 = 删除 `execution/` 与 `data/state/`，`TradePlan` 仍可独立使用（只读分析）。
+
+## 7. 修订记录与验收数据（实现期）
+
+| # | 偏差/决策 | 原因 |
+|---|---|---|
+| 1 | 新增 `GateContext`（params/constraints/session/live/blackout）取代 6 个关键字参数 | `evaluate_gate` 超 5 参数触发 ruff PLR0913；打包后签名稳定，卡 4-4 加 `trade_state` 不用再改签名 |
+| 2 | 黑天鹅判定以 `blackout: bool` 入参，不在闸门里算事件窗口 | 事件窗口属 L10（卡 4-4）；闸门保持纯函数、可单测 |
+| 3 | 方向合法性只在 `order_translator` 校验；适配器只守「字段齐全」 | 两处都校验会让变异体互相掩盖（同一句错误文案），改成单一职责后两边都可测 |
+| 4 | 交易日志 I/O 用 `read_bytes` / `write_bytes` + `json.loads(bytes)` | 传 `encoding` 会引入"编码别名/平台默认"两个不可杀等价变异（与卡 4-1b 同因） |
+| 5 | 日志写入采用「读旧 + 追加 + 临时文件 + `os.replace`」 | 追加语义下 `open(..., "a")` 无法做原子替换；交易日尾量很小，读旧成本可接受 |
+| 6 | 未实现 `LiveTrader`（按卡片红线） | 实盘属卡 4-10，需二次批准 + 真实资金评审 |
+
+**验收数据**：`uv run pytest` → **372 passed / 覆盖率 97.83%**；`ruff check` 0；`ruff format --check` 通过；
+`mypy` 66 文件 0 issue；`lint-imports` **6 条契约 KEPT**；清缓存全量变异 **2623 变异体 / killed 2236 / survived 386**。
+
+**执行层残余 3 个等价变异体（已逐条确认）**：
+
+| 变异体 | 等价原因 |
+|---|---|
+| `_risk_adjusted_size__mutmut_7`（`leverage <= 0` → `< 0`） | `leverage == 0` 时 `size * 0 = 0 ≤ 预算`，两条路径都原样返回 `size` |
+| `_risk_adjusted_size__mutmut_10`（`<=` → `<`） | 边界等值时 `max_risk / leverage` 恰好等于原 `size`，数值不变（`size != adjusted.position_size_pct` 为假） |
+| `trade_log.append__mutmut_16`（`ensure_ascii=False` → `None`） | `None` 为假值，`json.dumps` 视同 `False`，中文同样不转义 |
+

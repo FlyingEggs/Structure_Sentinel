@@ -12,7 +12,7 @@
 | 4-1 | [card-4-1-instrument-adapter-skeleton.md](card-4-1-instrument-adapter-skeleton.md) | 契约 + 适配端口 + BTC adapter + 架构测试 | — | 1–2d | ✅ 已完成（230 tests / 本卡变异 0 幸存） |
 | 4-1b | [card-4-1b-instrument-params-json.md](card-4-1b-instrument-params-json.md) | 参数外置 JSON + `--instrument` | 4-1 | 1d | ✅ 已完成（268 tests / 本卡变异 0 幸存） |
 | 4-2 | [card-4-2-engine-trade-plan-l6-l7-l8.md](card-4-2-engine-trade-plan-l6-l7-l8.md) | `engine/` + L6/L7/L8 + `TradePlan` + 4 条契约 | 4-1、4-1b | 3–5d | ✅ 已完成（327 tests / 引擎 10 个等价已记录） |
-| 4-3 | [card-4-3-execution-risk-gate-paper.md](card-4-3-execution-risk-gate-paper.md) | RiskGate + PaperTrader + trade_log | 4-2 | 3–5d | 待批准 |
+| 4-3 | [card-4-3-execution-risk-gate-paper.md](card-4-3-execution-risk-gate-paper.md) | RiskGate + PaperTrader + trade_log | 4-2 | 3–5d | ✅ 已完成（372 tests / 执行层 3 个等价已记录） |
 | 4-4 | [card-4-4-discipline-tail-risk-state.md](card-4-4-discipline-tail-risk-state.md) | L9/L10 + `data/state` 落盘 | 4-3 | 2–3d | 待批准 |
 | 4-5 | [card-4-5-us-stock-adapter.md](card-4-5-us-stock-adapter.md) | 美股 adapter（GEX） | 4-1b、4-2 | 3–5d | 待批准 |
 | 4-6 | [card-4-6-metal-commodity-adapter.md](card-4-6-metal-commodity-adapter.md) | 黄金 + 商品期货 adapter（夜盘/涨跌停/合规） | 4-3、4-5 | 5–8d | 待批准 |
@@ -21,7 +21,7 @@
 | 4-9 | [card-4-9-eth-adapter.md](card-4-9-eth-adapter.md) | ETH adapter（可插拔性最小验证） | 4-5 | 1d | 待批准 |
 | 4-10 | [card-4-10-live-trader-gated.md](card-4-10-live-trader-gated.md) | LiveTrader + 实盘灰度 | 4-3/4-4/4-6/4-7 | 待评估 | **禁止开工（需二次批准）** |
 | 4-11 | [card-4-11-combined-risk.md](card-4-11-combined-risk.md) | 组合级风控（跨品种总风险/单品种上限/相关性归零保护） | 4-6 | 3–5d | 待批准 |
-| 5 | [card-5-mutation-debt.md](card-5-mutation-debt.md) | 变异债务 383 → 0（5 批；engine 10 个等价已记录） | — | 10–15d | 待批准 |
+| 5 | [card-5-mutation-debt.md](card-5-mutation-debt.md) | 变异债务 386 → 0（5 批；engine 10 + execution 3 等价已记录） | — | 10–15d | 待批准 |
 
 ## 二、依赖图与关键路径
 
@@ -42,7 +42,7 @@
 
 ## 三、每卡通用完成定义（DoD）
 
-1. `uv run pytest` 全绿，覆盖率不低于上一卡（当前基线 97.57%）
+1. `uv run pytest` 全绿，覆盖率不低于上一卡（当前基线 97.83%）
 2. `uv run ruff check .` / `uv run ruff format --check .` / `uv run mypy .` 全绿
 3. `uv run lint-imports` 通过（分层契约不被破坏）
 4. 新增模块 `uv run mutmut run <新增变异体>` → survived = 0
