@@ -106,3 +106,21 @@ def test_zero_consensus_does_not_divide_by_zero() -> None:
     verdict = classify_event_pricing(event)
 
     assert verdict.surprise_ratio is None
+
+
+def test_surprise_note_is_appended_after_kind_reasons() -> None:
+    """有实际值时只在原有定价理由之后追偏离说明，不能把定价理由整体丢掉。"""
+    event = EventPricing(
+        event="CPI",
+        consensus_expected=0.2,
+        market_implied_probability=0.94,
+        actual=0.3,
+    )
+
+    verdict = classify_event_pricing(event)
+
+    assert verdict.reasons == (
+        "事件动作本身已被市场充分定价，落地时冲击趋近于零。",
+        "真正的波动源是预期差：盯住点阵图/前瞻指引相对共识的偏离，而不是动作本身。",
+        "实际值 0.3 相对共识 0.2 偏离 50.0%。",
+    )

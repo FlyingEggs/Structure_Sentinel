@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, fields, replace
+from typing import Any
 
 from structure_sentinel.models.errors import SnapshotValidationError
 
@@ -21,6 +22,26 @@ class Thresholds:
     baseline_probability: float = 0.50
     funding_neutral_band: float = 0.00005
     asymmetry_tolerance: float = 0.05
+    # —— 引擎口径（卡 4-2）——
+    odds_threshold: float = 1.5
+    adx_trend_threshold: float = 25.0
+    atr_pct_min: float = 1.0
+    atr_pct_max: float = 5.0
+    volume_multiplier: float = 1.5
+    retest_tolerance_pct: float = 0.3
+    bars_confirmation: int = 2
+    # —— 数据质量闸门 ——
+    max_staleness_s: float = 60.0
+    min_completeness: float = 0.80
+    # —— L4/L5 口径（v2.2 补充）——
+    base_rate_up: float = 0.45
+    base_rate_down: float = 0.45
+    base_rate_range: float = 0.10
+    min_sustainable_signals: int = 2
+    cvd_bearish_below: float = -1e8
+    funding_rate_bearish_below: float = -0.01
+    funding_rate_bullish_above: float = 0.01
+    etf_flow_consecutive_days: int = 3
 
 
 DEFAULT_THRESHOLDS = Thresholds()
@@ -37,5 +58,5 @@ def resolve_thresholds(overrides: Mapping[str, float] | None) -> Thresholds:
         raise SnapshotValidationError(
             "threshold_overrides", f"未知阈值键：{', '.join(unknown)}"
         )
-    changes = {key: float(value) for key, value in overrides.items()}
+    changes: dict[str, Any] = {key: float(value) for key, value in overrides.items()}
     return replace(DEFAULT_THRESHOLDS, **changes)

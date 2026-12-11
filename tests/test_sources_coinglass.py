@@ -59,6 +59,38 @@ def test_map_zones_rejects_malformed_payload(payload: Mapping[str, Any]) -> None
         map_zones(payload, PRICE)
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"data": {"price_change_percent_24h": 1.0}},
+        {"data": {"current_price": "not-a-number", "price_change_percent_24h": 1.0}},
+        {"code": "0"},
+    ],
+)
+def test_map_price_rejects_malformed_payload(payload: Mapping[str, Any]) -> None:
+    """价格响应缺字段或类型不对时必须报错。"""
+    with pytest.raises(DataSourceError):
+        map_price(payload)
+
+
+def test_map_zones_rejects_boolean_amount() -> None:
+    """布尔值不是金额，必须拒绝（Python 里 True 是 int 的坑）。"""
+    payload = {"data": {"liquidation_levels": [{"price": 1.0, "amount_usd": True}]}}
+
+    with pytest.raises(DataSourceError):
+        map_zones(payload, PRICE)
+
+
+def test_map_funding_rejects_negative_positive_days(
+    coinglass_payloads: Payloads,
+) -> None:
+    """ETF 连续净流入天数不能为负。"""
+    etf = {"data": {"net_flow_usd": 1.0, "positive_days": -1}}
+
+    with pytest.raises(DataSourceError):
+        map_funding(coinglass_payloads("coinglass_funding.json"), etf)
+
+
 def test_map_funding_merges_funding_and_etf(coinglass_payloads: Payloads) -> None:
     funding = map_funding(
         coinglass_payloads("coinglass_funding.json"),
@@ -116,3 +148,5 @@ def test_merge_live_keeps_human_inputs(
     assert merged.as_of == fixed_now.isoformat()
     assert merged.price == pytest.approx(live.price)
     assert merged.zones == live.zones
+    assert merged.change_24h_pct == pytest.approx(live.change_24h_pct)
+    assert merged.funding == live.funding

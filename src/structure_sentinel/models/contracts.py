@@ -1,0 +1,265 @@
+"""跨层契约：引擎输入、品种参数与交易约束。
+
+约定：
+- 内部模型一律 ``@dataclass(frozen=True, slots=True)``，避免被下游意外改写；
+- 本模块只描述"数据形状"，不含任何判定逻辑（判定归 ``engine/`` 与 ``services/``）；
+- ``TradePlan`` / ``OrderInstruction`` 由卡 4-2 / 4-3 追加，这里只放输入侧契约。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Literal
+
+from structure_sentinel.models.market import MarketSnapshot
+
+AssetClass = Literal["CRYPTO", "US_STOCK", "COMMODITY", "METAL", "FX", "INDEX"]
+TrendState = Literal["UP", "DOWN", "RANGE"]
+Direction = Literal["LONG", "SHORT", "NONE"]
+PolicyStance = Literal["HAWKISH", "NEUTRAL", "DOVISH"]
+ComplianceStatus = Literal["FREE", "REPORT_REQUIRED", "RESTRICTED"]
+Timeframe = Literal["INTRADAY", "SWING", "TREND"]
+
+
+@dataclass(frozen=True, slots=True)
+class SessionState:
+    """交易时段状态：是否可交易 + 便于审计的时段标签。"""
+
+    is_open: bool
+    label: str
+
+
+@dataclass(frozen=True, slots=True)
+class EventWindow:
+    """事件黑名单窗口（UTC ISO8601）。"""
+
+    name: str
+    starts_at: str
+    ends_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class MacroState:
+    """第 0 层输入：宏观锚；缺数据用 None 表达，禁止填 0 冒充。"""
+
+    dxy: float | None = None
+    us10y_yield: float | None = None
+    real_yield: float | None = None
+    nasdaq_futures_change_pct: float | None = None
+    policy_stance: PolicyStance = "NEUTRAL"
+    weekly_trend: TrendState = "RANGE"
+
+
+@dataclass(frozen=True, slots=True)
+class MarketState:
+    """第 0.5 层输入：趋势/波动状态（由 OHLC 序列算出）。"""
+
+    adx_14: float
+    trend_direction: TrendState
+    volatility_percentile: float
+    atr_pct: float
+
+
+@dataclass(frozen=True, slots=True)
+class TradingConstraints:
+    """执行可行性约束：由适配器提供，配置不得放宽。"""
+
+    trading_hours: tuple[tuple[str, str], ...] = (("00:00", "24:00"),)
+    is_holiday_eve: bool = False
+    t_plus: int = 0
+    price_limit_pct: float | None = None
+    margin_ratio: float | None = None
+    leverage_cap: float = 1.0
+    min_order_size: float = 0.0
+    tick_size: float = 0.01
+    compliance_status: ComplianceStatus = "FREE"
+    next_rollover_date: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DataQuality:
+    """数据质量：审计来源 + 新鲜度 + 必填字段完整度。"""
+
+    sources: tuple[str, ...] = ()
+    staleness_seconds: float = 0.0
+    completeness: float = 1.0
+
+
+@dataclass(frozen=True, slots=True)
+class DisciplineParams:
+    """第 9 层纪律参数（卡 4-4 使用；外置到品种 JSON 的 discipline 子结构）。"""
+
+    max_trades_per_day: int = 3
+    cooldown_after_loss_minutes: int = 60
+    no_trade_after_consecutive_losses: int = 3
+
+
+@dataclass(frozen=True, slots=True)
+class InstrumentParams:
+    """品种参数（风控层）：与引擎口径 ``Thresholds`` 严格分离。"""
+
+    instrument: str
+    asset_class: AssetClass
+    symbol: str
+    exchange: str
+    timeframe: Timeframe
+    max_leverage: float
+    max_risk_per_trade_pct: float
+    max_position_pct: float
+    stop_distance_pct: float
+    time_stop_days: int
+    anchor_symbols: tuple[str, ...] = ()
+    blackout_events: tuple[str, ...] = ()
+    discipline: DisciplineParams = DisciplineParams()
+    # —— v2.2 补充（全部带默认值，向后兼容）——
+    currency: str = "USD"
+    bars_required: int = 100
+    reduce_on_high_surprise: bool = True
+    blackout_minutes_before: int = 30
+    blackout_minutes_after: int = 15
+    stop_method: Literal["TECHNICAL", "ATR", "FIXED"] = "TECHNICAL"
+    atr_multiplier: float = 2.0
+    target_method: Literal["NEXT_FUEL"] = "NEXT_FUEL"
+    fuel_min_strength: float = 0.0
+    fuel_max_distance_pct: float = 5.0
+    weekly_trend_method: Literal["MA60", "MA200"] = "MA200"
+    dxy_rising_block_long: bool = True
+    programmatic_report_filed: bool = False
+
+
+FuelQuality = Literal["HIGH", "MEDIUM", "LOW"]
+SurpriseRisk = Literal["LOW", "MEDIUM", "HIGH"]
+TermStructure = Literal["BACKWARDATION", "CONTANGO", "FLAT"]
+SeatConsensus = Literal["BULLISH", "BEARISH", "SPLIT"]
+Decision = Literal["TRADE", "NO_TRADE", "WAIT_CONFIRMATION"]
+OrderType = Literal["LIMIT", "MARKET"]
+
+# 燃料质量权重（模块常量，避免 dataclass 可变默认值）
+FUEL_QUALITY_WEIGHT: dict[FuelQuality, float] = {"HIGH": 1.0, "MEDIUM": 0.7, "LOW": 0.4}
+
+
+@dataclass(frozen=True, slots=True)
+class MarketEvent:
+    """第 2 层输入：一个快照可含多个事件。"""
+
+    name: str
+    time: str
+    priced_in_prob: float
+    consensus: str
+    surprise_potential: SurpriseRisk
+
+
+@dataclass(frozen=True, slots=True)
+class FuelSide:
+    """第 3 层每侧燃料：quality/source 供加权与审计。"""
+
+    level: float
+    strength: float
+    distance_pct: float
+    quality: FuelQuality
+    consumed_ratio: float
+    source: str
+
+
+@dataclass(frozen=True, slots=True)
+class CapitalFlow:
+    """第 4 层统一抽象：按资产类别填可选字段，缺数据用 None。"""
+
+    net_buy_ratio: float | None = None
+    volume_change_pct: float | None = None
+    funding_rate: float | None = None
+    basis: float | None = None
+    cvd: float | None = None
+    open_interest_change_pct: float | None = None
+    liquidation_long_pct: float | None = None
+    etf_flow: float | None = None
+    put_call_ratio: float | None = None
+    gex_flip_level: float | None = None
+    iv_percentile: float | None = None
+    roll_yield: float | None = None
+    term_structure: TermStructure | None = None
+    seat_net_long_change: float | None = None
+    seat_consensus: SeatConsensus | None = None
+    cftc_net_long: float | None = None
+    etf_gold_flow: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PriceBar:
+    """最小价格行为输入（L6 用；后续 L0.5 会扩展 high/low）。"""
+
+    close: float
+    volume: float
+
+
+@dataclass(frozen=True, slots=True)
+class ConfirmationResult:
+    """第 6 层结论：是否确认 + 命中的信号名。"""
+
+    confirmed: bool
+    signals: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PositionPlan:
+    """第 7 层结论：仓位比例、杠杆与风险额（全部为占总资金比例）。"""
+
+    size_pct: float
+    leverage: float
+    risk_amount: float
+    reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ExitPlan:
+    """第 8 层结论：止损、止盈与时间止损截止。"""
+
+    stop_loss: float
+    take_profit: float | None
+    deadline: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class TradeState:
+    """第 9 层输入：当日次数 / 连亏 / 冷却截止（卡 4-4 落盘）。"""
+
+    trades_today: int = 0
+    consecutive_losses: int = 0
+    cooldown_until: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TradePlan:
+    """引擎唯一出口：纯数字 + 可审计理由，不含任何指令动词。"""
+
+    symbol: str
+    timestamp: str
+    direction: Direction
+    decision: Decision
+    no_trade_reason: str | None
+    confidence: float
+    entry_price: float | None
+    stop_loss: float | None
+    take_profit: float | None
+    max_holding_deadline: str | None
+    position_size_pct: float | None
+    leverage: float | None
+    order_type: OrderType
+    reasoning: Mapping[str, str]
+
+
+DEFAULT_CONSTRAINTS = TradingConstraints()
+DEFAULT_QUALITY = DataQuality()
+
+
+@dataclass(frozen=True, slots=True)
+class EngineInput:
+    """引擎唯一输入：现有 ``MarketSnapshot`` + 新增上下文（组合式扩展）。"""
+
+    market: MarketSnapshot
+    macro: MacroState | None = None
+    state: MarketState | None = None
+    constraints: TradingConstraints = DEFAULT_CONSTRAINTS
+    quality: DataQuality = DEFAULT_QUALITY
+    bars: tuple[PriceBar, ...] = ()

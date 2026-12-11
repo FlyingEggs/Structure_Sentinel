@@ -42,6 +42,8 @@ ignore = ["E501"] # 忽略行超长报错，交给格式化处理
 # ==========================================
 [tool.mypy]
 python_version = "3.10"
+# mutmut 的沙箱目录里有整包副本，必须排除，否则报 Duplicate module
+exclude = ["^mutants/"]
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true # 强制所有函数必须有类型注解
@@ -73,6 +75,39 @@ forbidden_modules = ["structure_sentinel.models"]
 # 服务层负责领域模型编排；若把间接链路也算违规，任何“api 只依赖服务层”的架构都无法通过。
 allow_indirect_imports = true
 
+# —— 卡 4-2：引擎/适配/数据/服务四层的依赖方向（execution 落地后由卡 4-3 补第 5 条）——
+[[tool.importlinter.contracts]]
+name = "引擎层不得依赖适配层/数据层/接口层"
+type = "forbidden"
+source_modules = ["structure_sentinel.engine"]
+forbidden_modules = [
+    "structure_sentinel.services.adapters",
+    "structure_sentinel.services.sources",
+    "structure_sentinel.api",
+]
+
+[[tool.importlinter.contracts]]
+name = "适配层不得依赖引擎/接口层"
+type = "forbidden"
+source_modules = ["structure_sentinel.services.adapters"]
+forbidden_modules = ["structure_sentinel.engine", "structure_sentinel.api"]
+
+[[tool.importlinter.contracts]]
+name = "数据层不得依赖适配层/引擎/接口层"
+type = "forbidden"
+source_modules = ["structure_sentinel.services.sources"]
+forbidden_modules = [
+    "structure_sentinel.engine",
+    "structure_sentinel.services.adapters",
+    "structure_sentinel.api",
+]
+
+[[tool.importlinter.contracts]]
+name = "判定层不得依赖引擎/接口层"
+type = "forbidden"
+source_modules = ["structure_sentinel.services"]
+forbidden_modules = ["structure_sentinel.engine", "structure_sentinel.api"]
+
 # ==========================================
 # 5. Mutmut (变异测试)
 # ==========================================
@@ -83,5 +118,6 @@ source_paths = ["src/structure_sentinel"]
 pytest_add_cli_args_test_selection = ["tests/"]
 # 端到端用例要读 data/ 下的黄金样本，必须一并复制进 mutants 沙箱
 also_copy = ["data/"]
-# 变异沙箱里的覆盖率天然不达标（被测代码已被 mutmut 插桩），统计阶段必须关掉 --cov
-pytest_add_cli_args = ["--no-cov"]
+# 变异沙箱里的覆盖率天然不达标（被测代码已被 mutmut 插桩），统计阶段必须关掉 --cov；
+# -x + -q 让“被杀死”的变异体在第一个失败处立刻结束，整体速度提升数倍
+pytest_add_cli_args = ["--no-cov", "-x", "-q"]

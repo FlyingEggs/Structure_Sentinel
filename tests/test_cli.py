@@ -114,3 +114,64 @@ def test_cli_out_writes_replayable_snapshot(
     assert code == EXIT_OK
     assert target.is_file()
     assert replay == EXIT_OK
+
+
+@pytest.mark.parametrize("raw", ["no-equals", "=1.0", "key="])
+def test_cli_malformed_threshold_returns_two(
+    sample_snapshot_path: Path, capsys: pytest.CaptureFixture[str], raw: str
+) -> None:
+    """阈值必须是 KEY=VALUE，格式不对要报错而不是忽略。"""
+    code = main(["--snapshot", str(sample_snapshot_path), "--threshold", raw])
+
+    assert code == EXIT_INPUT_ERROR
+    assert capsys.readouterr().err
+
+
+def test_cli_instrument_btc_matches_default(
+    sample_snapshot_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """显式 --instrument btc 与省略参数输出一致。"""
+    default = main(["--snapshot", str(sample_snapshot_path), "--format", "json"])
+    default_out = capsys.readouterr().out
+
+    explicit = main(
+        [
+            "--snapshot",
+            str(sample_snapshot_path),
+            "--format",
+            "json",
+            "--instrument",
+            "btc",
+        ]
+    )
+
+    assert explicit == default
+    assert capsys.readouterr().out == default_out
+
+
+def test_cli_unknown_instrument_exits_two(
+    sample_snapshot_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """品种不在注册表里时由 argparse 以退出码 2 拒绝，并指出参数名。"""
+    with pytest.raises(SystemExit) as error:
+        main(["--snapshot", str(sample_snapshot_path), "--instrument", "nvda"])
+
+    assert error.value.code == EXIT_INPUT_ERROR
+    assert "instrument" in capsys.readouterr().err
+
+
+def test_cli_non_numeric_threshold_returns_two(
+    sample_snapshot_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """阈值取值必须是数字，并指出是哪个键。"""
+    code = main(
+        [
+            "--snapshot",
+            str(sample_snapshot_path),
+            "--threshold",
+            "zone_window_pct=abc",
+        ]
+    )
+
+    assert code == EXIT_INPUT_ERROR
+    assert "zone_window_pct" in capsys.readouterr().err

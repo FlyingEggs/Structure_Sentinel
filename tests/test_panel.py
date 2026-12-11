@@ -93,13 +93,21 @@ def test_panel_carries_methodology_disclaimer(panel: Panel) -> None:
 
 
 def test_render_text_reports_all_five_steps(panel: Panel) -> None:
-    """文本面板要覆盖五步结论。"""
+    """文本面板要覆盖五步结论，并且带上关键数值（防止渲染被静默改坏）。"""
     text = render_text(panel)
 
     assert "已被定价" in text
     assert "还债" in text
     assert "观察窗口已打开" in text
     assert "赔率" in text
+    assert "$48,500" in text
+    assert "0.21%" in text
+    assert "剩余燃料 $320,000,000" in text
+    assert "1,230,000,000" in text
+    assert "基准情景：符合" in text
+    assert "$48,000–$52,000" in text
+    assert "[observe]" in text
+    assert "上行风险更近" in text
 
 
 @pytest.mark.parametrize("renderer", [render_text, render_json])

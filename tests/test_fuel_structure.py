@@ -6,7 +6,12 @@ from typing import Any
 
 import pytest
 
-from structure_sentinel.services.fuel_structure import analyze_fuel
+from structure_sentinel.models.analysis import ZoneView
+from structure_sentinel.services.fuel_structure import (
+    _asymmetry_ratio,
+    _to_view,
+    analyze_fuel,
+)
 
 PRICE = 100.0
 
@@ -117,3 +122,162 @@ def test_zone_on_wrong_side_is_ignored_and_noted(make_zone: Any) -> None:
     assert fuel.nearest_above is None
     assert fuel.unconsumed_above_usd == 0.0
     assert any("方向与现价位置不一致" in note for note in fuel.notes)
+
+
+def test_tiny_remaining_fuel_still_counts(make_zone: Any) -> None:
+    """只要还剩一点燃料（不足 1 美元）也必须计入结构，不能被当成已耗尽。"""
+    zones = (make_zone(95.0, notional_usd=10.0, consumed_ratio=0.95),)
+
+    fuel = analyze_fuel(zones, price=PRICE)
+
+    assert fuel.nearest_below is not None
+    assert fuel.nearest_below.remaining_usd == pytest.approx(0.5)
+    assert fuel.unconsumed_below_usd == pytest.approx(0.5)
+
+
+def test_zone_exactly_at_price_is_not_counted_as_fuel(make_zone: Any) -> None:
+    """清算区正好压在现价上时既不算上方也不算下方，但必须留痕。"""
+    zones = (make_zone(PRICE, side="short"), make_zone(PRICE, side="long"))
+
+    fuel = analyze_fuel(zones, price=PRICE)
+
+    assert fuel.nearest_above is None
+    assert fuel.nearest_below is None
+    assert fuel.unconsumed_above_usd == 0.0
+    assert fuel.unconsumed_below_usd == 0.0
+    stale_notes = [note for note in fuel.notes if "方向与现价位置不一致" in note]
+    assert len(stale_notes) == len(zones)
+
+
+def test_wrong_side_long_zone_is_ignored_and_noted(make_zone: Any) -> None:
+    """位于现价上方的多单清算区方向矛盾，不参与统计但必须留痕。"""
+    zones = (make_zone(110.0, side="long"),)
+
+    fuel = analyze_fuel(zones, price=PRICE)
+
+    assert fuel.nearest_below is None
+    assert fuel.unconsumed_below_usd == 0.0
+    assert any("方向与现价位置不一致" in note for note in fuel.notes)
+
+
+def test_correctly_placed_zones_are_not_flagged_stale(make_zone: Any) -> None:
+    """方向与现价位置一致的清算区不得被误标为“已忽略”。"""
+    zones = (make_zone(110.0, side="short"), make_zone(90.0, side="long"))
+
+    fuel = analyze_fuel(zones, price=PRICE)
+
+    assert not any("方向与现价位置不一致" in note for note in fuel.notes)
+
+
+def test_nearest_zone_on_each_side_respects_direction(make_zone: Any) -> None:
+    """下方取价格最高的多单区（最近），不能取最低价，也不能套用上方的排序键。"""
+    zones = (
+        make_zone(95.0, side="long"),
+        make_zone(98.0, side="long"),
+        make_zone(105.0, side="short"),
+        make_zone(110.0, side="short"),
+    )
+
+    fuel = analyze_fuel(zones, price=PRICE)
+
+    assert fuel.nearest_above is not None
+    assert fuel.nearest_above.price == pytest.approx(105.0)
+    assert fuel.nearest_below is not None
+    assert fuel.nearest_below.price == pytest.approx(98.0)
+
+
+def test_zone_view_keeps_consumption_and_concentration(make_zone: Any) -> None:
+    """分析视图必须原样带上消耗比例与集中度，下游渲染依赖这两个字段。"""
+    zone = make_zone(
+        95.0,
+        notional_usd=1_000_000_000.0,
+        consumed_ratio=0.35,
+        top_address_share=0.42,
+    )
+
+    view = _to_view(zone, PRICE)
+
+    assert view.consumed_ratio == pytest.approx(0.35)
+    assert view.top_address_share == pytest.approx(0.42)
+    assert view.remaining_usd == pytest.approx(650_000_000.0)
+    assert view.distance_pct == pytest.approx(5.0)
+
+
+def _pull_view(distance_pct: float) -> ZoneView:
+    """构造只用于不对称比的视图：燃料总量由调用方单独传入。"""
+    return ZoneView(
+        price=PRICE,
+        side="short",
+        remaining_usd=1.0,
+        distance_pct=distance_pct,
+        consumed_ratio=0.0,
+        top_address_share=None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("above_total", "above_distance", "below_total", "below_distance"),
+    [(100.0, 1.0, 200.0, 2.0), (200.0, 2.0, 100.0, 1.0)],
+)
+def test_asymmetry_ratio_accepts_one_percent_distance(
+    above_total: float,
+    above_distance: float,
+    below_total: float,
+    below_distance: float,
+) -> None:
+    """距离恰好为 1% 仍然可以比较：只有距离 <= 0 才是除零风险。"""
+    ratio = _asymmetry_ratio(
+        above_total,
+        below_total,
+        _pull_view(above_distance),
+        _pull_view(below_distance),
+    )
+
+    assert ratio == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("at_price_side", ["above", "below"])
+def test_asymmetry_ratio_returns_none_when_a_side_is_at_price(
+    at_price_side: str,
+) -> None:
+    """任意一侧距离为 0（清算区贴在现价上）就无法比较，返回 None 而不是除零。"""
+    above_distance = 0.0 if at_price_side == "above" else 2.0
+    below_distance = 0.0 if at_price_side == "below" else 2.0
+
+    ratio = _asymmetry_ratio(
+        100.0, 200.0, _pull_view(above_distance), _pull_view(below_distance)
+    )
+
+    assert ratio is None
+
+
+def test_asymmetry_ratio_keeps_ratio_of_one() -> None:
+    """下方推力恰好为 1.0 是合法输入，不能当成除零或未知。"""
+    ratio = _asymmetry_ratio(5.0, 10.0, _pull_view(1.0), _pull_view(10.0))
+
+    assert ratio == pytest.approx(5.0)
+
+
+def test_consumed_zone_note_reports_actual_ratio(make_zone: Any) -> None:
+    """只有真正被消耗过的区域才写“已消耗”note，并带真实比例与剩余燃料。"""
+    zones = (
+        make_zone(95.0, notional_usd=1_000_000_000.0, consumed_ratio=0.35),
+        make_zone(105.0, side="short", notional_usd=1_000_000_000.0),
+    )
+
+    fuel = analyze_fuel(zones, price=PRICE)
+
+    assert [note for note in fuel.notes if "已消耗" in note] == [
+        "$95 的多单清算区已消耗 35%，仅剩 $650,000,000 计入燃料。"
+    ]
+
+
+def test_concentration_note_is_exact(make_zone: Any) -> None:
+    """大户集中度提示必须完整成句，避免下游日志里出现被拼接坏的文本。"""
+    zones = (make_zone(103.0, side="short", top_address_share=0.78),)
+
+    fuel = analyze_fuel(zones, price=PRICE)
+
+    assert [note for note in fuel.notes if "大户单一头寸" in note] == [
+        "$103 的空单清算区有 78% 名义额集中于单一地址，属大户单一头寸，不是散户拥挤。"
+    ]

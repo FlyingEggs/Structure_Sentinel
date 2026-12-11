@@ -18,6 +18,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from structure_sentinel.services import DataSourceError, SnapshotValidationError
+from structure_sentinel.services.adapters import available_instruments
 from structure_sentinel.services.panel import build_panel, render_json, render_text
 from structure_sentinel.services.pipeline import collect_snapshot
 from structure_sentinel.services.snapshot_io import (
@@ -48,6 +49,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 snapshot_path=Path(args.snapshot),
                 source=args.source,
                 api_key=api_key,
+                instrument=args.instrument,
             ),
             _parse_threshold_pairs(args.threshold),
         )
@@ -94,6 +96,12 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=("text", "json"),
         default="text",
         help="输出格式，默认 text",
+    )
+    parser.add_argument(
+        "--instrument",
+        choices=available_instruments(),
+        default="btc",
+        help="品种标识（当前支持 btc），对应 data/instruments/<instrument>.json",
     )
     parser.add_argument(
         "--threshold",

@@ -11,38 +11,43 @@ from datetime import datetime
 from pathlib import Path
 
 from structure_sentinel.models.market import MarketSnapshot
+from structure_sentinel.services.adapters import adapter_for
+from structure_sentinel.services.adapters.wiring import SourceFactory, build_source
 from structure_sentinel.services.snapshot_io import load_snapshot
 from structure_sentinel.services.sources import SourceMode, merge_live
-from structure_sentinel.services.sources.coinglass import CoinGlassSource, utc_now
-from structure_sentinel.services.sources.http import HttpTransport, HttpxTransport
+from structure_sentinel.services.sources.coinglass import CoinGlassSource
+from structure_sentinel.services.sources.http import HttpTransport
 
 
-def collect_snapshot(
+def collect_snapshot(  # noqa: PLR0913  # reason: 公开入口，6 个关键字参数=路径/模式/3 个可注入依赖/品种
     *,
     snapshot_path: Path,
     source: SourceMode = "file",
     api_key: str | None = None,
     transport: HttpTransport | None = None,
     clock: Callable[[], datetime] | None = None,
+    instrument: str = "btc",
 ) -> MarketSnapshot:
-    """按来源模式取回一份快照。"""
+    """按来源模式取回一份快照；live 模式由品种适配器供数。
+
+    品种校验发生在任何分支之前：未知品种必须显式报错，不允许静默回退到默认品种。
+    """
+    adapter = adapter_for(instrument, api_key=api_key, transport=transport, clock=clock)
     base = load_snapshot(snapshot_path)
     if source == "file":
         return base
-    return merge_live(base, _fetch_live(api_key, transport, clock))
+    return merge_live(base, adapter.fetch_engine_input().market)
 
 
 def _fetch_live(
     api_key: str | None,
     transport: HttpTransport | None,
     clock: Callable[[], datetime] | None,
+    *,
+    factory: SourceFactory = CoinGlassSource,
 ) -> MarketSnapshot:
-    live = CoinGlassSource(
-        api_key or "",
-        transport or HttpxTransport(),
-        clock=clock or utc_now,
-    )
-    return live.fetch()
+    """组装实时数据源并拉取；接线细节统一由 adapters.wiring 实现（factory 可注入）。"""
+    return build_source(api_key, transport, clock, factory=factory).fetch()
 
 
 __all__ = ["collect_snapshot"]

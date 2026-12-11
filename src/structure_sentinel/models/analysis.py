@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from structure_sentinel.models.contracts import FuelQuality
 from structure_sentinel.models.market import Scenario, ZoneSide
 
 PricingKind = Literal["priced", "partially_priced", "unpriced"]
@@ -36,6 +37,9 @@ class ZoneView:
     distance_pct: float
     consumed_ratio: float
     top_address_share: float | None
+    # v2.2：燃料质量与数据来源（审计用），带默认值保持既有调用不变
+    quality: FuelQuality = "MEDIUM"
+    source: str = "unknown"
 
 
 @dataclass(frozen=True, slots=True)

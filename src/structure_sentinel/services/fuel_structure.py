@@ -6,13 +6,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import Literal
 
 from structure_sentinel.models.analysis import FuelStructure, ZoneView
 from structure_sentinel.models.market import LiquidationZone, ZoneSide
 from structure_sentinel.services.thresholds import DEFAULT_THRESHOLDS, Thresholds
 
 PERCENT_SCALE = 100.0
+
+# 明确的方向枚举：用字符串而不是 bool，避免「None / False 行为等价」这类不可测变异
+Direction = Literal["above", "below"]
 
 _CONSUMED_CAVEAT = (
     "燃料是消耗品：已被扫过的区域不再计入推力，追的是“还没被消耗的那部分”。"
@@ -22,6 +26,12 @@ _STATISTICAL_CAVEAT = (
     "燃料结构只回答“到了那里可能发生什么”，不能预测“价格一定会去那里”。"
 )
 _SIDE_TEXT: dict[ZoneSide, str] = {"long": "多单", "short": "空单"}
+
+# 方向 → 排序键：用查表而不是 if/else，非法方向会直接 KeyError，不会静默走另一支
+_NEAREST_KEY: dict[Direction, Callable[[LiquidationZone], float]] = {
+    "above": lambda zone: zone.price,
+    "below": lambda zone: -zone.price,
+}
 
 
 def analyze_fuel(
@@ -40,8 +50,8 @@ def analyze_fuel(
         or (zone.side == "long" and zone.price >= price)
     ]
 
-    nearest_above = _nearest(above, price, above_side=True)
-    nearest_below = _nearest(below, price, above_side=False)
+    nearest_above = _nearest(above, price, direction="above")
+    nearest_below = _nearest(below, price, direction="below")
     above_total = sum(zone.remaining_usd for zone in above)
     below_total = sum(zone.remaining_usd for zone in below)
 
@@ -59,11 +69,12 @@ def analyze_fuel(
 
 
 def _nearest(
-    zones: Sequence[LiquidationZone], price: float, *, above_side: bool
+    zones: Sequence[LiquidationZone], price: float, *, direction: Direction
 ) -> ZoneView | None:
+    """按方向取最近的一档：上方取最低价，下方取最高价。"""
     if not zones:
         return None
-    target = min(zones, key=lambda zone: zone.price if above_side else -zone.price)
+    target = min(zones, key=_NEAREST_KEY[direction])
     return _to_view(target, price)
 
 
