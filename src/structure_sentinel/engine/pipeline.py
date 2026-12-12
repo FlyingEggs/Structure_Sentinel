@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 from structure_sentinel.engine.layers.confirmation import evaluate_confirmation
@@ -16,6 +17,10 @@ from structure_sentinel.engine.layers.market_state import (
     ADX_PERIOD,
     classify_regime,
     evaluate_market_state,
+)
+from structure_sentinel.engine.layers.portfolio import (
+    apply_portfolio_limits,
+    evaluate_portfolio,
 )
 from structure_sentinel.engine.layers.position import size_position
 from structure_sentinel.engine.layers.tail_risk import evaluate_tail_risk
@@ -33,6 +38,7 @@ from structure_sentinel.models.contracts import (
     InstrumentParams,
     MarketState,
     OrderType,
+    PortfolioContext,
     TradePlan,
     TradeState,
     TrendResult,
@@ -148,7 +154,7 @@ def run_pipeline(
         constraints=inp.constraints,
     )
     multiplier = tail.position_multiplier if tail is not None else 1.0
-    return TradePlan(
+    plan = TradePlan(
         symbol=symbol,
         timestamp=timestamp,
         direction=direction,
@@ -177,8 +183,10 @@ def run_pipeline(
             "layer_10_tail_risk": (
                 f"multiplier={multiplier:.2f}" if tail is not None else "SKIPPED"
             ),
+            "layer_11_portfolio": "SKIPPED",
         },
     )
+    return _with_portfolio(plan, inp.portfolio)
 
 
 def _resolve_direction(
@@ -203,6 +211,18 @@ def _resolve_direction(
     if odds_ratio < thresholds.odds_threshold:
         return "L5_ODDS_BELOW_THRESHOLD"
     return direction, odds_ratio
+
+
+def _with_portfolio(plan: TradePlan, context: PortfolioContext | None) -> TradePlan:
+    """L11 组合层：未注入上下文时原样返回（单品种行为不变）。"""
+    if context is None:
+        return plan
+    verdict = evaluate_portfolio((plan,), context.params, context.state)[0]
+    adjusted = apply_portfolio_limits((plan,), context.params, context.state)[0]
+    label = f"scale={verdict.scale:.2f}|{verdict.reason}"
+    return replace(
+        adjusted, reasoning={**adjusted.reasoning, "layer_11_portfolio": label}
+    )
 
 
 def _precheck(inp: EngineInput, thresholds: Thresholds) -> str | None:

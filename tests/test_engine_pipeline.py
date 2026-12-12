@@ -18,6 +18,9 @@ from structure_sentinel.models.contracts import (
     EventWindow,
     InstrumentParams,
     MacroState,
+    PortfolioContext,
+    PortfolioParams,
+    PortfolioState,
     PriceBar,
     TradeState,
 )
@@ -147,6 +150,52 @@ def test_market_state_is_reported_for_long_series() -> None:
     )
 
     assert plan.reasoning["layer_0_5_state"] == f"UP|ADX={RISING_ADX:.1f}|TREND"
+
+
+def test_portfolio_layer_is_skipped_without_context() -> None:
+    """未注入组合上下文时 L11 记 SKIPPED（单品种行为完全不变）。"""
+    plan = run_pipeline(_input(), BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.reasoning["layer_11_portfolio"] == "SKIPPED"
+    assert plan.position_size_pct == pytest.approx(1.0)
+
+
+def test_portfolio_layer_rejects_oversized_single_instrument() -> None:
+    """注入默认组合参数后，单品种 100% 仓位被拒（>10%）。"""
+    ctx = PortfolioContext()
+    plan = run_pipeline(
+        replace(_input(), portfolio=ctx), BTC_PARAMS, DEFAULT_THRESHOLDS
+    )
+
+    assert plan.decision == "NO_TRADE"
+    assert plan.no_trade_reason == "SINGLE_INSTRUMENT_EXPOSURE"
+
+
+RELAXED = PortfolioParams(
+    max_total_risk_pct=2.0, max_single_instrument_pct=2.0, max_correlated_pct=2.0
+)
+
+
+def test_portfolio_layer_scales_within_limits() -> None:
+    """放宽三条上限后放行，并把裁决写进 reasoning。"""
+    ctx = PortfolioContext(params=RELAXED)
+    plan = run_pipeline(
+        replace(_input(), portfolio=ctx), BTC_PARAMS, DEFAULT_THRESHOLDS
+    )
+
+    assert plan.decision == "TRADE"
+    assert plan.reasoning["layer_11_portfolio"] == "scale=1.00|WITHIN_LIMITS"
+
+
+def test_portfolio_layer_applies_correlation_zero() -> None:
+    """相关性归零时仓位再打对折（1.0 → 0.5）。"""
+    ctx = PortfolioContext(params=RELAXED, state=PortfolioState(correlation_zero=True))
+    plan = run_pipeline(
+        replace(_input(), portfolio=ctx), BTC_PARAMS, DEFAULT_THRESHOLDS
+    )
+
+    assert plan.position_size_pct == pytest.approx(0.5)
+    assert "CORRELATION_ZERO" in plan.reasoning["layer_11_portfolio"]
 
 
 def test_macro_blocks_long_direction() -> None:

@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from structure_sentinel.models.market import FuelQuality, MarketSnapshot
@@ -421,6 +421,43 @@ class Metrics:
 
 
 @dataclass(frozen=True, slots=True)
+class PortfolioParams:
+    """组合级风控参数（卡 4-11）；全部为"占总资金比例"或倍数。"""
+
+    max_total_risk_pct: float = 0.06
+    max_single_instrument_pct: float = 0.10
+    max_correlated_pct: float = 0.15
+    correlation_zero_multiplier: float = 0.5
+    max_open_positions: int = 4
+
+
+@dataclass(frozen=True, slots=True)
+class PortfolioState:
+    """组合快照：已持仓敞口 + 相关组映射 + 相关性归零标记（由 L10 置位）。"""
+
+    open_risks: tuple[tuple[str, float], ...] = ()
+    correlation_group: Mapping[str, str] = field(default_factory=dict)
+    correlation_zero: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class PortfolioContext:
+    """组合层输入：参数 + 当前组合快照（由调用方注入，引擎不读文件）。"""
+
+    params: PortfolioParams = PortfolioParams()
+    state: PortfolioState = PortfolioState()
+
+
+@dataclass(frozen=True, slots=True)
+class PortfolioVerdict:
+    """组合层对单个计划的裁决：是否放行 + 缩减系数 + 稳定原因常量。"""
+
+    allowed: bool
+    reason: str
+    scale: float
+
+
+@dataclass(frozen=True, slots=True)
 class Manifest:
     """回测审计清单：由 ``backtest_id`` 可校验"这份报表是哪次回测"。"""
 
@@ -453,3 +490,4 @@ class EngineInput:
     bars: tuple[PriceBar, ...] = ()
     events: tuple[EventWindow, ...] = ()
     capital: CapitalFlow | None = None
+    portfolio: PortfolioContext | None = None

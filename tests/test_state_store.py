@@ -8,11 +8,18 @@ from pathlib import Path
 
 import pytest
 
-from structure_sentinel.models.contracts import TradeState
+from structure_sentinel.models.contracts import (
+    PortfolioParams,
+    PortfolioState,
+    TradeState,
+)
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.services.state_store import (
     EMPTY_STATE,
+    load_portfolio_params,
+    load_portfolio_state,
     load_state,
+    save_portfolio_state,
     save_state,
     state_path,
 )
@@ -214,3 +221,164 @@ def test_timestamp_fields_are_validated(
 
     assert error.value.field == f"state.{field_name}"
     assert error.value.detail == "必须是非空字符串或 null"
+
+
+# —— 卡 4-11：组合参数与组合快照 ——
+
+PARAMS = {
+    "max_total_risk_pct": 0.06,
+    "max_single_instrument_pct": 0.1,
+    "max_correlated_pct": 0.15,
+    "correlation_zero_multiplier": 0.5,
+    "max_open_positions": 4,
+}
+
+
+def test_portfolio_params_load_from_repo(project_root: Path) -> None:
+    """仓库里的 data/portfolio.json 必须能读成默认参数（防止文件与代码漂移）。"""
+    params = load_portfolio_params(project_root / "data" / "portfolio.json")
+
+    assert params == PortfolioParams()
+
+
+def test_portfolio_state_round_trip(tmp_path: Path) -> None:
+    """组合快照写出去再读回来必须逐字段相等。"""
+    state = PortfolioState(
+        open_risks=(("BTCUSDT", 0.02), ("RB", 0.01)),
+        correlation_group={"BTCUSDT": "crypto", "ETHUSDT": "crypto"},
+        correlation_zero=True,
+    )
+
+    save_portfolio_state(tmp_path, state)
+
+    assert load_portfolio_state(tmp_path) == state
+
+
+def test_missing_portfolio_state_is_empty(tmp_path: Path) -> None:
+    """没有快照文件时返回空态（不阻断启动）。"""
+    assert load_portfolio_state(tmp_path) == PortfolioState()
+
+
+@pytest.mark.parametrize(
+    ("payload", "field"),
+    [
+        ("not-json", "portfolio.state"),
+        ("[]", "portfolio.state"),
+        ({"open_risks": [], "correlation_group": {}}, "portfolio.state"),
+        (
+            {
+                "open_risks": [],
+                "correlation_group": {},
+                "correlation_zero": False,
+                "x": 1,
+            },
+            "portfolio.state.x",
+        ),
+        (
+            {
+                "open_risks": {"a": 1},
+                "correlation_group": {},
+                "correlation_zero": False,
+            },
+            "portfolio.state.open_risks",
+        ),
+        (
+            {
+                "open_risks": [["a"]],
+                "correlation_group": {},
+                "correlation_zero": False,
+            },
+            "portfolio.state.open_risks[0]",
+        ),
+        (
+            {
+                "open_risks": [["", 0.1]],
+                "correlation_group": {},
+                "correlation_zero": False,
+            },
+            "portfolio.state.open_risks[0]",
+        ),
+        (
+            {
+                "open_risks": [["a", -0.1]],
+                "correlation_group": {},
+                "correlation_zero": False,
+            },
+            "portfolio.state.open_risks[0]",
+        ),
+        (
+            {"open_risks": [], "correlation_group": [], "correlation_zero": False},
+            "portfolio.state.correlation_group",
+        ),
+        (
+            {
+                "open_risks": [],
+                "correlation_group": {"a": ""},
+                "correlation_zero": False,
+            },
+            "portfolio.state.correlation_group",
+        ),
+        (
+            {
+                "open_risks": [],
+                "correlation_group": {},
+                "correlation_zero": "yes",
+            },
+            "portfolio.state.correlation_zero",
+        ),
+    ],
+)
+def test_bad_portfolio_state_is_rejected(
+    tmp_path: Path, payload: object, field: str
+) -> None:
+    """坏快照必须报错并指出字段路径（组合状态失真比报错更危险）。"""
+    text = payload if isinstance(payload, str) else json.dumps(payload)
+    (tmp_path / "portfolio.json").write_text(text, encoding="utf-8")
+
+    with pytest.raises(SnapshotValidationError) as error:
+        load_portfolio_state(tmp_path)
+
+    assert error.value.field == field
+
+
+def test_missing_portfolio_params_file_is_rejected(tmp_path: Path) -> None:
+    """参数文件缺失要报错（不许悄悄用默认值）。"""
+    with pytest.raises(SnapshotValidationError) as error:
+        load_portfolio_params(tmp_path / "nope.json")
+
+    assert error.value.field == "portfolio.path"
+
+
+def test_broken_portfolio_params_json_is_rejected(tmp_path: Path) -> None:
+    """参数文件 JSON 损坏要报错并给出行号。"""
+    path = tmp_path / "portfolio.json"
+    path.write_text("{not json", encoding="utf-8")
+
+    with pytest.raises(SnapshotValidationError) as error:
+        load_portfolio_params(path)
+
+    assert error.value.field == "portfolio"
+
+
+@pytest.mark.parametrize(
+    ("payload", "field"),
+    [
+        ({"max_total_risk_pct": 0.06}, "portfolio"),
+        ({**PARAMS, "extra": 1}, "portfolio.extra"),
+        ({**PARAMS, "max_total_risk_pct": "x"}, "portfolio.max_total_risk_pct"),
+        ({**PARAMS, "max_correlated_pct": -0.1}, "portfolio.max_correlated_pct"),
+        ({**PARAMS, "max_open_positions": 1.5}, "portfolio.max_open_positions"),
+        ({**PARAMS, "max_open_positions": -1}, "portfolio.max_open_positions"),
+    ],
+)
+def test_bad_portfolio_params_are_rejected(
+    tmp_path: Path, payload: object, field: str
+) -> None:
+    """参数坏掉必须报错（不许悄悄用默认值兜底）。"""
+    path = tmp_path / "portfolio.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(SnapshotValidationError) as error:
+        load_portfolio_params(path)
+
+    assert error.value.field == field
