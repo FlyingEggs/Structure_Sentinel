@@ -1,0 +1,53 @@
+# 历史数据目录约定（卡 4-7）
+
+本目录存放**你自己准备好的**历史行情，回测链路只读不抓。
+
+## 1. 文件与命令
+
+```bash
+uv run python scripts/run_backtest.py --data tests/fixtures/history/btc_bars_sample.csv
+uv run python scripts/run_backtest.py --data tests/fixtures/history/btc_bars_sample.csv \
+    --zones tests/fixtures/history/btc_zones_sample.json --spread-bps 2 --commission-bps 4
+```
+
+不给 `--zones` 时清算区为空 → 引擎在 L3 判「无方向偏好」→ 报表输出 `trades=0` 与 `null` 指标。
+这是**正确行为**：没有燃料结构就不该有交易。
+
+## 2. CSV schema
+
+| 列 | 必填 | 说明 |
+|---|---|---|
+| `timestamp` | ✅ | UTC ISO8601（如 `2026-01-01T00:00:00+00:00`）；解析后必须**严格递增** |
+| `open/high/low/close/volume` | ✅ | 浮点数；缺失或非数字直接报错（不补 0） |
+| `factor` | 复权时必填 | 复权因子（> 0）；`--adjustment back` 时价格 × factor |
+| `contract` | 拼接时必填 | 合约代码；`--continuous` 时按此列消除换月跳空 |
+
+## 3. 两种口径
+
+- **后复权（`adjustment="back"`）**：价格 × `factor`，成交量不变。**要求 `factor` 列**，缺列报错——绝不假装复权过。
+- **主力拼接（`continuous=True`）**：换月处把**历史价格**整体抬到新合约价位（因子 = 新合约开盘 / 前一根收盘），
+  消除跳空；顺序是「先拼接、后复权」。
+
+两者都可以跑同一份策略并输出对比；差异必须能解释，解释不了就是数据有问题。
+
+## 4. 指标定义（实现与本文必须一致）
+
+| 指标 | 定义 |
+|---|---|
+| 胜率 | 盈利笔数 / 总笔数 |
+| 盈亏比 | 平均盈利 / 平均亏损（没有亏损单时返回 `None`，不是 `inf`） |
+| 期望 | 每笔盈亏的算术均值（按 `size_pct` 参与的账户货币） |
+| 最大回撤 | 含成本净值曲线的峰值到谷值最大跌幅（0-1） |
+| 无交易 | 全部指标为 `None`，`final_equity` 保持初始值 |
+
+## 5. 成交语义（卡 4-12 会复核）
+
+1. 第 `i` 根出信号 → 第 `i+1` 根**开盘价**成交（禁止同 bar 成交）；
+2. 同一根 bar 同时触及止损与目标 → **按止损计**（悲观假设）；
+3. 越过计划的时间止损截止 → 按该 bar 开盘价平仓，原因 `TIME_STOP`；
+4. 数据跑完仍未平仓 → 最后一根开盘价平仓，原因 `END_OF_DATA`。
+
+## 6. 成本声明
+
+`CostModel` 的四个分量（价差 / 滑点 / 手续费 / 资金费）**全部必须显式声明**（可以为零），
+`declared=False` 时卡 4-12 会判 `NOT VERIFIED`——零成本 ≠ 成本已核验。

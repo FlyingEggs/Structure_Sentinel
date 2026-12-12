@@ -99,3 +99,32 @@ def test_engine_scan_is_not_empty() -> None:
     """自检：engine 目录必须有层文件，否则上面那条会空转。"""
     assert (ENGINE_DIR / "layers").is_dir()
     assert (ENGINE_DIR / "pipeline.py").is_file()
+
+
+BACKTEST_DIR = PACKAGE_ROOT / "backtest"
+# 回测只能复用引擎判定，禁止把阈值/判定逻辑复制一份（否则回测与实盘分叉）
+FORBIDDEN_BACKTEST_TOKENS = (
+    "asymmetry_tolerance",
+    "adx_trend_threshold",
+    "odds_threshold",
+    "priced_probability",
+)
+
+
+def test_backtest_reuses_engine_instead_of_copying_thresholds() -> None:
+    """回测子包不得出现任何判定阈值名。"""
+    offenders = []
+    for path in sorted(BACKTEST_DIR.rglob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        leaked = [token for token in FORBIDDEN_BACKTEST_TOKENS if token in text]
+        if leaked:
+            offenders.append(f"{path.name}: {leaked}")
+
+    assert offenders == []
+
+
+def test_backtest_calls_run_pipeline() -> None:
+    """自检：runner 必须真的调用引擎，否则上面的断言会空转。"""
+    runner = BACKTEST_DIR / "runner.py"
+    assert runner.is_file()
+    assert "run_pipeline" in runner.read_text(encoding="utf-8")

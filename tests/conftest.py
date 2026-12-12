@@ -118,6 +118,38 @@ def fred_payloads() -> Callable[[str], Mapping[str, Any]]:
 
 
 @pytest.fixture(scope="session")
+def sample_bars_path(project_root: Path) -> Path:
+    """回测用的 34 根合成小时线。"""
+    return project_root / "tests" / "fixtures" / "history" / "btc_bars_sample.csv"
+
+
+@pytest.fixture(scope="session")
+def zones_payload() -> list[dict[str, float | str]]:
+    """静态清算区样本（与脚本演示共用）。"""
+    path = FIXTURES_DIR / "history" / "btc_zones_sample.json"
+    payload: Any = json.loads(path.read_text(encoding="utf-8"))
+    zones = payload["zones"]
+    if not isinstance(zones, list):
+        raise TypeError("zones 必须是数组")
+    return zones
+
+
+@pytest.fixture
+def write_bars_factory() -> Any:
+    """按需写出 CSV（可带 factor/contract 额外列）。"""
+
+    def _write(tmp_path: Path, *, rows: list[str], extra: str | None = None) -> Path:
+        header = "timestamp,open,high,low,close,volume"
+        if extra:
+            header = f"{header},{extra}"
+        path = tmp_path / "bars.csv"
+        path.write_text(header + "\n" + "\n".join(rows) + "\n", encoding="utf-8")
+        return path
+
+    return _write
+
+
+@pytest.fixture(scope="session")
 def fixed_now() -> datetime:
     """固定时钟，保证 as_of 可断言。"""
     return FIXED_NOW

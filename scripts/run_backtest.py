@@ -1,0 +1,106 @@
+"""回测入口：历史 CSV → 逐 bar 回放（复用现有引擎）→ 文本/JSON 报表。
+
+用法：
+    uv run python scripts/run_backtest.py --data tests/fixtures/history/btc_bars_sample.csv
+    uv run python scripts/run_backtest.py --data ... --zones tests/fixtures/history/btc_zones_sample.json --json
+
+说明：不给 ``--zones`` 时清算区为空，引擎会在 L3 判定"无方向偏好"，
+报表如实输出 ``trades=0`` 与 ``null`` 指标——这是正确行为，不是 bug。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from structure_sentinel.backtest.loader import load_bars
+from structure_sentinel.backtest.report import render_json, render_text
+from structure_sentinel.backtest.runner import run_backtest
+from structure_sentinel.models.contracts import (
+    Bar,
+    CostModel,
+    EngineInput,
+    PriceBar,
+)
+from structure_sentinel.models.market import LiquidationZone, MarketSnapshot
+from structure_sentinel.services.adapters import get_params
+
+EXIT_OK = 0
+EXIT_INPUT_ERROR = 2
+
+
+def _parse(argv: Sequence[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="回测：复用引擎回放历史 K 线")
+    parser.add_argument("--data", required=True, type=Path, help="历史 CSV 路径")
+    parser.add_argument(
+        "--instrument", default="btc", help="品种（决定参数，默认 btc）"
+    )
+    parser.add_argument("--zones", type=Path, help="静态清算区 JSON（可选）")
+    parser.add_argument("--json", action="store_true", help="输出 JSON 报表")
+    parser.add_argument(
+        "--spread-bps", type=float, default=0.0, help="价差（bps）；显式声明成本"
+    )
+    parser.add_argument(
+        "--commission-bps", type=float, default=0.0, help="手续费（bps，开平各一次）"
+    )
+    parser.add_argument("--adverse-fill", action="store_true", help="按最坏价成交")
+    return parser.parse_args(argv)
+
+
+def _zones(path: Path | None) -> tuple[LiquidationZone, ...]:
+    if path is None:
+        return ()
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    return tuple(
+        LiquidationZone(
+            price=float(item["price"]),
+            notional_usd=float(item["notional_usd"]),
+            side=item["side"],
+        )
+        for item in payload["zones"]
+    )
+
+
+def _inputs(
+    bars: Sequence[Bar], zones: tuple[LiquidationZone, ...]
+) -> tuple[EngineInput, ...]:
+    return tuple(
+        EngineInput(
+            market=MarketSnapshot(as_of=bar.timestamp, price=bar.close, zones=zones),
+            bars=tuple(
+                PriceBar(
+                    close=item.close, volume=item.volume, high=item.high, low=item.low
+                )
+                for item in bars[: index + 1]
+            ),
+        )
+        for index, bar in enumerate(bars)
+    )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _parse(sys.argv[1:] if argv is None else argv)
+    try:
+        bars = load_bars(args.data)
+        params = get_params(args.instrument)
+        model = CostModel(
+            spread_bps=args.spread_bps,
+            commission_bps=args.commission_bps,
+            adverse_fill=args.adverse_fill,
+            declared=True,
+        )
+        result = run_backtest(
+            bars, _inputs(bars, _zones(args.zones)), params, model=model
+        )
+    except (OSError, ValueError, KeyError) as exc:
+        sys.stderr.write(f"{exc}\n")
+        return EXIT_INPUT_ERROR
+    sys.stdout.write((render_json(result) if args.json else render_text(result)) + "\n")
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,7 @@
+{
+  "note": "静态清算区快照：仅用于脚本演示与单测（时间序列清算图不在本卡范围）",
+  "zones": [
+    { "price": 110.0, "notional_usd": 100000000.0, "side": "short" },
+    { "price": 90.0, "notional_usd": 400000000.0, "side": "long" }
+  ]
+}

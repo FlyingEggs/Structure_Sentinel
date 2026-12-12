@@ -357,6 +357,91 @@ DEFAULT_QUALITY = DataQuality()
 
 
 @dataclass(frozen=True, slots=True)
+class Bar:
+    """回测用 OHLCV：与 ``PriceBar`` 的区别是**必须有开高低**（成交价与止损都靠它）。"""
+
+    timestamp: str
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+
+
+@dataclass(frozen=True, slots=True)
+class CostModel:
+    """回测成本假设（单位 bps = 万分之一）。
+
+    ``declared=False`` 表示"没有显式声明成本"，卡 4-12 会据此判 ``NOT VERIFIED``；
+    绝不允许"零成本且当作已经核验过"。
+    """
+
+    spread_bps: float = 0.0
+    slippage_bps: float = 0.0
+    commission_bps: float = 0.0
+    financing_bps_per_day: float = 0.0
+    adverse_fill: bool = False
+    declared: bool = False
+
+    @property
+    def round_trip_bps(self) -> float:
+        """开平两侧的价差+滑点合计（单边各一半，见 ``backtest.costs``）。"""
+        return self.spread_bps + self.slippage_bps
+
+
+@dataclass(frozen=True, slots=True)
+class TradeOutcome:
+    """一笔回测成交的完整生命周期：入场、出场、成本后收益与原因。"""
+
+    symbol: str
+    direction: Direction
+    entry_time: str
+    entry_price: float
+    exit_time: str | None
+    exit_price: float | None
+    stop_loss: float | None
+    take_profit: float | None
+    size_pct: float
+    gross_return: float
+    net_return: float
+    exit_reason: str
+    holding_days: float
+
+
+@dataclass(frozen=True, slots=True)
+class Metrics:
+    """回测指标；**无交易时全部为 None**，绝不用 0 冒充"完美策略"。"""
+
+    trades: int
+    win_rate: float | None
+    profit_factor: float | None
+    expectancy: float | None
+    max_drawdown: float | None
+    final_equity: float
+
+
+@dataclass(frozen=True, slots=True)
+class Manifest:
+    """回测审计清单：由 ``backtest_id`` 可校验"这份报表是哪次回测"。"""
+
+    backtest_id: str
+    data_hash: str
+    params_hash: str
+    thresholds_hash: str
+    engine_version: str
+
+
+@dataclass(frozen=True, slots=True)
+class BacktestResult:
+    """回测产物：成交明细 + 指标 + 清单（卡 4-12 的输入）。"""
+
+    outcomes: tuple[TradeOutcome, ...]
+    metrics: Metrics
+    manifest: Manifest
+    bars: int
+
+
+@dataclass(frozen=True, slots=True)
 class EngineInput:
     """引擎唯一输入：现有 ``MarketSnapshot`` + 新增上下文（组合式扩展）。"""
 
