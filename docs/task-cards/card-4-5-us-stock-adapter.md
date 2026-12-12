@@ -1,6 +1,6 @@
 # 卡 4-5 · 美股适配器（GEX / 期权链）
 
-- **状态**：待批准
+- **状态**：✅ 已完成（2026-10-12）
 - **前置**：4-1b（参数外置）、4-2（`EngineInput` 与引擎）
 - **解锁**：4-6（复用同一套 GEX/日历客户端风格）、4-9
 - **方案依据**：`docs/architecture.md` §3.1 §3.3 §8
@@ -62,3 +62,22 @@
 
 ## 6. 回退方案
 删除 `us_stock.py` 与注册表 4 行即可回退；`engine/` 与 BTC 链路完全不受影响（零 diff 已证明）。
+
+## 7. 修订记录与验收数据（实现期）
+
+| # | 偏差/决策 | 原因 |
+|---|---|---|
+| 1 | **美股时段不用 `zoneinfo`**，改为零依赖的美国 DST 规则（3 月第 2 个周日 ~ 11 月第 1 个周日） | 实测本机 `zoneinfo.ZoneInfo("America/New_York")` 抛 `ZoneInfoNotFoundError: No module named 'tzdata'`；补 `tzdata` 属新增依赖（AGENTS 明令禁止） |
+| 2 | `LiquidationZone` 增 `quality`/`source`，`_to_view` 透传 | 卡片要求适配器填 `FuelSide.quality/source`；不改这一层就只能丢弃 GEX 的集中度信息 |
+| 3 | `FuelQuality` 定义下沉到 `models/market.py`（`contracts` re-export） | `market` 不能反向依赖 `contracts`（后者 import 前者），否则循环导入 |
+| 4 | `EngineInput` 增 `capital: CapitalFlow | None` | GEX/ETF 的资金口径与加密 `FundingFlowSnapshot` 不同；引擎侧读取留后续卡，本卡只保证"翻译成型" |
+| 5 | 数据层新增 `DataSourceBase`（重试 3 + TTL 30s，时钟可注入） | 卡片 v2.2 要求统一重试/限流/缓存；零依赖实现，`monotonic` 注入才能测过期 |
+| 6 | 适配器不接收 `gex_factory`/`etf_factory` 注入 | 7 个参数触发 ruff PLR0913；测试只需注入 `HttpTransport` 即可（客户端只做取数） |
+| 7 | `--instrument nvda` 的 CLI 用例改为 `xau`（未知品种）+ 新增 nvda 可接受用例 | nvda 注册后不再是"未知品种"，原用例失效 |
+
+**验收数据**：`uv run pytest` → **501 passed / 覆盖率 98.11%**；`ruff check` 0；`ruff format --check` 通过；
+`mypy` 78 文件 0 issue；`lint-imports` 6 条契约 KEPT。
+**变异**：本卡 6 个新模块（`us_stock` / `sources.base` / `sources.gex` / `sources.etf_flow` / `fuel_structure` 增量 / 注册表）**survived = 0**
+（定向重跑 `x__require_ratio__mutmut_11-13`、`x__require_str__mutmut_3` 全部 killed）。
+**可插拔性证据**：`git diff --stat src/structure_sentinel/engine/` 为空（引擎零改动）。
+

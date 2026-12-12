@@ -14,7 +14,7 @@
 | 4-2 | [card-4-2-engine-trade-plan-l6-l7-l8.md](card-4-2-engine-trade-plan-l6-l7-l8.md) | `engine/` + L6/L7/L8 + `TradePlan` + 4 条契约 | 4-1、4-1b | 3–5d | ✅ 已完成（327 tests / 引擎 10 个等价已记录） |
 | 4-3 | [card-4-3-execution-risk-gate-paper.md](card-4-3-execution-risk-gate-paper.md) | RiskGate + PaperTrader + trade_log | 4-2 | 3–5d | ✅ 已完成（372 tests / 执行层 3 个等价已记录） |
 | 4-4 | [card-4-4-discipline-tail-risk-state.md](card-4-4-discipline-tail-risk-state.md) | L9/L10 + `data/state` 落盘 | 4-3 | 2–3d | ✅ 已完成（424 tests / 三个新模块变异 0 幸存） |
-| 4-5 | [card-4-5-us-stock-adapter.md](card-4-5-us-stock-adapter.md) | 美股 adapter（GEX） | 4-1b、4-2 | 3–5d | 待批准 |
+| 4-5 | [card-4-5-us-stock-adapter.md](card-4-5-us-stock-adapter.md) | 美股 adapter（GEX） | 4-1b、4-2 | 3–5d | ✅ 已完成（501 tests / 本卡 6 模块变异 0 幸存 / 引擎零 diff） |
 | 4-6 | [card-4-6-metal-commodity-adapter.md](card-4-6-metal-commodity-adapter.md) | 黄金 + 商品期货 adapter（夜盘/涨跌停/合规） | 4-3、4-5 | 5–8d | 待批准 |
 | 4-7 | [card-4-7-backtest-infrastructure.md](card-4-7-backtest-infrastructure.md) | 回测基建 + 指标报表 | 4-3 | 5–10d | 待批准 |
 | 4-8 | [card-4-8-macro-market-state.md](card-4-8-macro-market-state.md) | L0/L0.5（macro + ADX/结构） | 4-2 | 2–3d | 待批准 |
