@@ -125,3 +125,33 @@
 `params.programmatic_report_filed` 判定：实盘未报备 → `REJECT("COMPLIANCE_NOT_FILED")`；
 纸交易放行但 `reason="PAPER_BYPASS_COMPLIANCE"`（写进日志，便于复盘）。
 品种 JSON 里把 `programmatic_report_filed` 改成 `true` 才会放行实盘。
+
+## 10. 组合级风控（卡 4-11）
+
+### 10.1 参数文件 `data/portfolio.json`
+
+| 字段 | 默认 | 含义 |
+|---|---|---|
+| `max_total_risk_pct` | 0.06 | 组合总敞口上限（= Σ 新开仓 + 已持仓） |
+| `max_single_instrument_pct` | 0.10 | 单品种敞口上限（含已持仓） |
+| `max_correlated_pct` | 0.15 | 同相关组合计上限 |
+| `correlation_zero_multiplier` | 0.5 | 相关性归零时在已缩放结果上**再乘**的系数 |
+| `max_open_positions` | 4 | 同时持仓笔数上限（只拦新开仓） |
+
+**敞口口径** = `position_size_pct × leverage`（2 倍杠杆的小仓位同样占风险预算）。
+
+### 10.2 行为约定
+
+- 组合层**只缩不放**：`scale ∈ [0, 1]`，永远不会因为"组合优化"而加杠杆；
+- 拒绝 = 该计划变为 `decision="NO_TRADE"` + `no_trade_reason`（不是把仓位写成 0）；
+- 多个约束同时命中时取**最严者**（`min` 链），原因常量按固定优先级报告；
+- 未注入 `EngineInput.portfolio` 时整层跳过，`reasoning["layer_11_portfolio"] == "SKIPPED"`。
+
+### 10.3 状态文件 `data/state/portfolio.json`
+
+```json
+{"open_risks": [["BTCUSDT", 0.02]], "correlation_group": {"BTCUSDT": "crypto"}, "correlation_zero": false}
+```
+
+读写入口：`state_store.load_portfolio_state(data_dir)` / `save_portfolio_state(data_dir, state)`；
+文件缺失 = 空态，坏数据一律结构化报错（含字段路径）。

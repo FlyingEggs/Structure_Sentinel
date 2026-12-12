@@ -1,6 +1,6 @@
 # 卡 4-11 · 组合级风控（跨品种总风险）
 
-- **状态**：待批准
+- **状态**：✅ 已完成（2026-10-13；857 tests / 98.53%）
 - **前置**：4-6（至少 3 个品种 + 各自 constraints 就绪）
 - **解锁**：4-10（实盘前必须有组合级约束）
 - **方案依据**：`docs/architecture.md` §7.3 §9 §12、附录 E 第 11 条
@@ -56,3 +56,31 @@
 ## 6. 回退方案
 组合层是引擎流水线的最后一层，可用 `PortfolioParams.max_total_risk_pct=1.0` + `max_open_positions=99` 关闭；
 回退 = 删除该层调用与 `data/portfolio.json`。
+
+## 7. 实现记录与验收数据（实现期）
+
+| # | 偏差/决策 | 原因 |
+|---|---|---|
+| 1 | 组合输入走 **`EngineInput.portfolio: PortfolioContext`**，不给 `run_pipeline` 加参数 | 加两个关键字参数会触发 ruff `PLR0913`（>5），且会破坏既有 30+ 处调用；放进 `EngineInput` 与 macro/state/bars 的既有做法一致，**未注入时行为逐字段不变** |
+| 2 | 额外暴露 `evaluate_portfolio(...) -> tuple[PortfolioVerdict, ...]` | 卡只列了 `apply_portfolio_limits`；但"scale 与 reason"是裁决本体，单独可测比从 `TradePlan` 反推更可靠 |
+| 3 | 拒绝表达为 `decision="NO_TRADE"` + `no_trade_reason`（不是仓位写 0） | 写 0 会被下游当成"合法但极小的仓位"，而 `NO_TRADE` 语义明确且带原因 |
+| 4 | **敞口 = `position_size_pct × leverage`** | 2 倍杠杆的小仓位同样占风险预算；口径写进模块 docstring 与 §4 |
+| 5 | `correlation_zero` 是**乘**在已缩放的 scale 上 | 卡 §2 原文 `scale ×= multiplier`；初版写成 `min(scale, multiplier)` 被 `test_correlation_zero_combines_with_total_cap` 抓到后修正 |
+| 6 | `max_open_positions` 只拦**新开仓**，不重算已持仓 | 组合层只做"少做"，不回溯削减已有仓位（那是风控闸门/人工的职责） |
+| 7 | 参数与状态都放在 `services/state_store.py` | 卡指定；顺带复用既有原子写与"缺文件=空态"约定，坏数据一律结构化报错 |
+
+**验收数据**：`uv run pytest` → **857 passed / 覆盖率 98.53%**（`engine/layers/portfolio.py` **100%**）；
+`ruff check` 0；`ruff format --check` 通过；`mypy` 130 文件 0 issue；`lint-imports` 6 条契约 KEPT；
+引擎零品种名（架构测试仍通过）。
+
+**验收项对照**：
+| 卡 §5 要求 | 结果 |
+|---|---|
+| 组合总风险 8% > 6% → `scale ≈ 0.75` | ✅ `test_total_risk_scales_proportionally` |
+| 单品种 12% > 10% → `scale == 0` + `SINGLE_INSTRUMENT_EXPOSURE` | ✅ 并断言落成 `NO_TRADE` |
+| 相关组 3 个合计 18% > 15% → 组内缩减、组外不受影响 | ✅ 组外 `scale == 1.0` |
+| `correlation_zero=True` → 全体 ×0.5 | ✅ 且与总风险上限**同时**生效时取乘积后仍 ≤1 |
+| 开仓数 = 4 → 新开仓拒绝 `MAX_OPEN_POSITIONS` | ✅ |
+| 单品种回归：未注入 → 返回原计划 | ✅ `layer_11_portfolio == "SKIPPED"` 且 `position_size_pct` 不变 |
+
+**未覆盖**：`state_store.py` 4 行（组合参数/状态的防御分支，已由参数化坏数据用例覆盖同类路径）。

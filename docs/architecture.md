@@ -11,10 +11,10 @@
 
 | 指标 | 现状 |
 |---|---|
-| 测试 | 815 passed，覆盖率 98.47% |
+| 测试 | 857 passed，覆盖率 98.53% |
 | 变异 | 卡 4-5 新增 6 模块（`us_stock`、`sources.base/gex/etf_flow`、`fuel_structure` 增量、注册表）**survived = 0**；历史遗留 387（全部落在卡 5 范围） |
 | 遗留幸存分布 | `snapshot_io` 170、`api/cli` 80、`sources/coinglass` 63、`panel` 49、`engine` 10（等价）、`sources/http` 8、`sources/__init__` 3、`execution` 3（等价）、`confirmation` 1（等价） |
-| 已清零 | 核心判定层 98/98；适配层（BTC + ETH + 美股 + 金属 + 商品期货）、参数外置、`gates`、L0~L10（除记录在案的等价）、执行层、状态落盘、数据层基类全部清零 |
+| 已清零 | 核心判定层 98/98；适配层（BTC + ETH + 美股 + 金属 + 商品期货）、参数外置、`gates`、L0~L11（除记录在案的等价）、执行层、状态落盘、数据层基类全部清零 |
 | 声明依赖 | 仅 `httpx`（`pyyaml` 只是 dev 侧传递依赖，**不可用于运行时**） |
 | Python 目标 | 3.10（无 `tomllib`，参数只能用 JSON） |
 | 架构门禁 | import-linter：`api -X-> models`；`snapshot_io` 是唯一快照 I/O 边界 |
