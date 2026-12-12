@@ -1,6 +1,6 @@
-# 卡 5 · 变异债务清零（377 → 0）
+# 卡 5 · 变异债务清零（387 → 0）
 
-- **状态**：待批准（可与 4-1~4-9 并行推进）
+- **状态**：🚧 进行中（批 6 / 批 11 已清零；批 1+3 已测量待修）
 - **前置**：无（但建议在 4-2 之前先做批次 1，先把小模块清干净）
 - **方案依据**：`docs/architecture.md` §10.4
 - **纪律**：禁止 `pytest.skip` / `xfail` / 删断言 / mock 被测逻辑；等价变异体只能**改实现结构**，不能写假测试。
@@ -19,32 +19,48 @@
 | `execution/**`（3 个等价，见卡 4-3 §7） | 3 | 记录，不追 |
 | `engine.pipeline` 剩余 | 10 | 等价，见卡 4-2 §7 |
 | `adapters/eth.py` + `adapters/btc.py`（`CryptoAdapter` 重构） | 待测（eth 仅 1 个 default-arg 变异体） | 批 6 |
+| `adapters/eth/btc 注册表` | 待测 | 批 6 |
+| `engine/layers/trend.py`、`engine/layers/market_state.py`、`services/sources/fred.py` | 435 生成 / 15 待复核 | 批 7 |
+| `backtest/`（loader/costs/metrics/manifest/export/report/runner） | 待测 | 批 8 |
+| `backtest/audit/`（types/stats/七项检验/report） | 待测 | 批 9 |
+| `adapters/{metal,commodity,parsing}`、`session_rules`、`sources/{cftc,eastmoney,exchange}` | 待测 | 批 10 |
+| `engine/layers/portfolio.py`、`services/state_store.py`（组合部分） | 待测 | 批 11 |
 | 合计 | **387 + 待测** | — |
 
 ## 1. 批次与目标
 
-| 批次 | 范围 | 目标 | 说明 |
+| 批次 | 范围 | 目标 | 实测进度 |
 |---|---|---|---|
-| 批 1 | `http.py` + `sources/__init__.py` | 11 → 0 | `HttpxTransport.__init__/get_json/close` 的客户端归属、`merge_live` 字段覆盖 |
-| 批 2 | `panel.py` | 49 → 0 | 渲染缺省分支与文案精确断言 |
-| 批 3 | `coinglass.py` | 72 → 0 | `_get` 的 URL/header/params 接线、`map_*` 的字段映射与错误路径 |
-| 批 4 | `snapshot_io.py` | 170 → 0 | 校验族：`_as_* / _require_* / _parse_*` 的边界与错误字段路径 |
-| 批 5 | `api/cli.py` | 75 → 0 | 按裁决：**argparse 类变异体全部杀死**（不豁免） |
-| 批 6 | `adapters/eth.py` + `adapters/btc.py`（`CryptoAdapter`） | 待测 → 0 | 卡 4-9 遗留：本机 `mutmut run <名称>` 在 GBK 控制台下名称过滤失效（`nothing matches`），需在统一全量跑里复核；跑前先 `chcp 65001` 或改用 UTF-8 PowerShell 7 |
-| 批 7 | `engine/layers/trend.py`、`engine/layers/market_state.py`、`services/sources/fred.py` | 435 个 → 0 | 卡 4-8 遗留：已跑出 15 个幸存者并逐条补测（见卡 4-8 §8），但全量复跑需 ~1h/本机。**收窄配方**：临时把 `source_paths` 设为本批 3 个文件、`also_copy = ["data/", "src/"]`（否则 sandbox 缺模块无法 import）、`pytest_add_cli_args_test_selection` 设为本批 3 个测试文件；跑完 `git checkout -- pyproject.toml` |
-| 批 8 | `backtest/`（loader/costs/metrics/manifest/export/report/runner） | 待测 → 0 | 卡 4-7 遗留：本机跑不动全量，按批 7 的收窄配方（`source_paths` 指向 `src/structure_sentinel/backtest`，测试选择指向 `tests/test_backtest_*.py`）在 CI 复跑 |
-| 批 9 | `backtest/audit/`（types/stats/七项检验/report） | 待测 → 0 | 卡 4-12 遗留：同批 8 配方；`source_paths` 指向 `src/structure_sentinel/backtest/audit`，测试选择指向 `tests/test_backtest_audit_*.py` |
-| 批 10 | `adapters/metal.py`、`adapters/commodity.py`、`adapters/parsing.py`、`services/session_rules.py`、`sources/{cftc,eastmoney,exchange}.py` | 待测 → 0 | 卡 4-6 遗留：`source_paths` 指向这批 7 个文件，测试选择指向 `tests/test_adapters_{metal,commodity,parsing}.py` + `tests/test_session_rules.py`；`also_copy` 仍需带 `src/` |
-| 批 11 | `engine/layers/portfolio.py`、`services/state_store.py`（组合部分） | 待测 → 0 | 卡 4-11 遗留：`source_paths` 指向这两个文件，测试选择指向 `tests/test_engine_portfolio.py` + `tests/test_state_store.py` |
+| 批 1 | `http.py` + `sources/__init__.py` + `coinglass.py` | 47 → 0 | **已测：298 个变异体 / 47 存活**（http 8、`_merge_live` 3、coinglass 36；函数级：`_get` 12、`_map_zones` 7、`_map_price` 6、`_zone_of` 6、`__init__` 4、`_optional_number` 1） |
+| 批 2 | `panel.py` | 49 → 0 | 待跑 |
+| 批 4 | `snapshot_io.py` | 170 → 0 | 待跑 |
+| 批 5 | `api/cli.py` | 75 → 0 | 待跑（argparse 类变异体全部杀死，不豁免） |
+| 批 6 | `adapters/{btc,eth,__init__}.py` | → 0 | ✅ **129 个 / 0 存活**（42s） |
+| 批 7 | `trend.py` + `market_state.py` + `fred.py` | 435 → 0 | 已跑出 15 个并补测；复跑待做 |
+| 批 8 | `backtest/` 核心 7 模块 | → 0 | 待跑 |
+| 批 9 | `backtest/audit/` 11 模块 | → 0 | 待跑 |
+| 批 10 | `metal`/`commodity`/`parsing`/`session_rules`/三客户端 | → 0 | 待跑 |
+| 批 11 | `engine/layers/portfolio.py` | → 0 | ✅ **261 个 / 0 存活**（78s；补了 33 例"内部契约"测试） |
 
-## 2. 每批的固定动作
-- [ ] `uv run mutmut show <mutant>` 逐条看清"变异改了什么"
-- [ ] 在对应 `tests/test_*.py` 追加**行为断言**（不写"为了变绿"的断言）
-- [ ] 定向验证：`uv run mutmut run <本批变异体名...>`
-- [ ] 记录等价变异体：若确认行为等价，**改实现结构**（参考卡 1：`bool` 参数 → `Literal` + 字典查表）
-- [ ] 批次结束做一次**清 `mutants/` 的全量跑**，确认没有因缓存导致的假清零
+## 2. 收窄配方（已验证可用，实测 3–5 分钟/批）
 
-## 3. 非任务范围（Out-of-Scope）
+全量跑在本机不可行（7387 个变异体、~0.34/s ≈ 6 小时），**必须收窄**：
+
+1. `pyproject.toml` 里把 `source_paths` 改成本批涉及的文件列表（不要写目录）；
+2. `also_copy = ["data/", "src/"]` —— **必须带 `src/`**，否则 sandbox 只有被变异的那几个文件，测试连 import 都失败；
+3. `pytest_add_cli_args_test_selection` 设成本批对应的测试文件（通常 1–2 个）；
+4. 用 detached 脚本跑 `uv run mutmut run`，结束后 `git checkout -- pyproject.toml`；
+5. 用 `uv run mutmut results` 看 `survived`，再用"导出变异体实现"的临时脚本逐条看改动，补**行为断言**（不要改断言迁就实现）。
+
+## 3. 每批的固定动作
+- [ ] 按 §2 收窄并跑
+- [ ] `mutmut results` 列幸存者 → 按函数分组
+- [ ] 逐条看变异体实现，在对应 `tests/test_*.py` 追加**行为断言**
+- [ ] 复跑本批 → 确认 `survived == 0`
+- [ ] 记录等价变异体（若行为确实等价，**改实现结构**而不是豁免）
+- [ ] 恢复 `pyproject.toml` 并复查全量门禁
+
+## 4. 非任务范围（Out-of-Scope）
 - [ ] 不改 `pyproject.toml` 的 mutmut 配置（`do_not_mutate` / `pytest_add_cli_args`）
 - [ ] 不在 `src/` 加 `# pragma: no mutate`（如确需，单独立卡批准）
 - [ ] 不重构被测模块的公开接口

@@ -22,7 +22,7 @@
 | 4-9 | [card-4-9-eth-adapter.md](card-4-9-eth-adapter.md) | ETH adapter（可插拔性最小验证） | 4-5 | 1d | ✅ 已完成（516 tests / 引擎+执行层零 diff；变异复核挂卡 5） |
 | 4-10 | [card-4-10-live-trader-gated.md](card-4-10-live-trader-gated.md) | LiveTrader + 实盘灰度 | 4-3/4-4/4-6/4-7 | 待评估 | **禁止开工（需二次批准）** |
 | 4-11 | [card-4-11-combined-risk.md](card-4-11-combined-risk.md) | 组合级风控（跨品种总风险/单品种上限/相关性归零保护） | 4-6 | 3–5d | ✅ 已完成（857 tests / 98.53%） |
-| 5 | [card-5-mutation-debt.md](card-5-mutation-debt.md) | 变异债务 387 → 0（5 批；engine 10 + execution 3 等价已记录） | — | 10–15d | 待批准 |
+| 5 | [card-5-mutation-debt.md](card-5-mutation-debt.md) | 变异债务 387 → 0（11 批；批 6/11 已清零） | — | 10–15d | 🚧 进行中（批 6、11 = 0；批 1+3 待修 47） |
 
 ## 二、依赖图与关键路径
 
