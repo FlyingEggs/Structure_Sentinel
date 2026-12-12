@@ -175,8 +175,12 @@ commodity `constraints` 13、`_seat_totals` 12、commodity `fetch_engine_input` 
 
 | 文件 | 作用 |
 |---|---|
-| `.github/workflows/mutation.yml` | 定时（每周日 18:00 UTC）+ `workflow_dispatch`（可选批次） |
-| `scripts/mutmut_scope.py` | 按批次改 `pyproject.toml` 的三个键 → 跑 → 汇总 → **无论成败都还原** |
+| `.github/workflows/mutation.yml` | `plan` job 算矩阵 → `mutate` job **每批一个 job 并行**（`max-parallel: 4`、每 job `timeout 60`）；定时每周日 18:00 UTC + 手动 dispatch（可留空跑默认清单） |
+| `scripts/mutmut_scope.py` | 按批次改 `pyproject.toml` 三个键 → 跑 → 汇总 → **无论成败都还原**；并发数按 CPU 自适应（封顶 8） |
+
+**为什么用 matrix 而不是单 job 串行**：GitHub 托管 runner 只有 2–4 vCPU，
+串行跑 7 个批次必然撞 `timeout`；拆成 matrix 后总耗时 ≈ **最慢那一批**（约 30–45 分钟），
+且 `fail-fast: false` 让单批失败只红一个 job，定位快。
 
 本地等价命令：
 
@@ -213,14 +217,17 @@ uv run python scripts/mutmut_scope.py --restore           # 兜底还原
 2. **`fetch-depth: 0`**：`--restore` 用 `git checkout`，浅克隆会失败；
 3. **`if: always()` 的还原校验**：`git diff --exit-code -- pyproject.toml`，防止"跑完忘了还原"污染后续提交；
 4. **失败即红**：`run_batch` 在有存活者时返回非 0，流水线不会把"有幸存者"当成功；
-5. **Linux 上无需 `chcp`**：Windows 控制台编码问题（mutmut 特殊分隔符被打乱）不会出现。
+5. **并发数要按核数 + 封顶 8**：mutmut 默认 8 个 pytest 子进程在 2–4 vCPU 的 runner 上会互相抢核；
+   本机 16 核若按"核数-1"给到 15 反而变慢（I/O 竞争），所以 `min(8, cpu-1)`；
+6. **Linux 上无需 `chcp`**：Windows 控制台编码问题（mutmut 特殊分隔符被打乱）不会出现。
 
 ### 6.4 验收
 
-- [x] `--list` 输出 11 个批次；
+- [x] `--list` 输出 11 个批次 + `max_children`（本机 16 核 → 8）；
 - [x] `--batch batch2` 后 `pyproject.toml` 仍可被 `tomllib` 解析（三键值正确）；
 - [x] `--restore` 后 `git diff -- pyproject.toml` 为空；
-- [x] `ruff` / `mypy` 对 `scripts/mutmut_scope.py` 0 error。
+- [x] `ruff` / `mypy` 对 `scripts/mutmut_scope.py` 0 error；
+- [x] workflow 的 `plan` 输出与脚本 `DEFAULT_BATCHES` 一致（7 批），手动可覆盖为单批。
 
 ## 7. 非任务范围（Out-of-Scope）
 - [ ] 不改 `pyproject.toml` 的 mutmut 配置（`do_not_mutate` / `pytest_add_cli_args`）

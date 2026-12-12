@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 from dataclasses import dataclass
@@ -219,12 +220,30 @@ def _survivors(output: str) -> list[str]:
     return [line.strip() for line in output.splitlines() if ": survived" in line]
 
 
-def run_batch(batch_name: str) -> int:
+MAX_CHILDREN = 8
+
+
+def default_children() -> int:
+    """按可用核数留一个核给系统，并封顶 8。
+
+    为什么封顶：pytest 进程是 I/O + CPU 混合型，超过 8 个并发在 Windows/共享 runner 上
+    反而变慢（本机 16 核实测）；CI 的 4 vCPU runner 会得到 3，2 vCPU 会得到 1。
+    """
+    return max(1, min(MAX_CHILDREN, (os.cpu_count() or 2) - 1))
+
+
+def run_batch(batch_name: str, *, children: int | None = None) -> int:
     """收窄 → 跑 mutmut → 汇总存活数（返回退出码，供 CI 判断）。"""
+    workers = default_children() if children is None else children
     patch(batch_name)
     stdout = ""
     try:
-        run = subprocess.run(["uv", "run", "mutmut", "run"], cwd=ROOT, check=False)
+        print(f"[{batch_name}] mutmut run --max-children {workers}")
+        run = subprocess.run(
+            ["uv", "run", "mutmut", "run", "--max-children", str(workers)],
+            cwd=ROOT,
+            check=False,
+        )
         if run.returncode != 0:
             print(f"[{batch_name}] mutmut run 失败，退出码 {run.returncode}")
             return EXIT_FAIL
@@ -252,12 +271,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run", choices=sorted(BATCHES), help="改配置并跑一个批次")
     parser.add_argument("--run-all", action="store_true", help="按默认清单依次跑")
     parser.add_argument("--restore", action="store_true", help="还原 pyproject.toml")
+    parser.add_argument(
+        "--max-children",
+        type=int,
+        default=None,
+        help="mutmut 并发数；缺省按 CPU 核数自适应（核数-1）",
+    )
     args = parser.parse_args(argv)
 
     if args.list:
         for name in sorted(BATCHES):
             batch = BATCHES[name]
             print(f"{name:<10} sources={len(batch.sources)} tests={len(batch.tests)}")
+        print(f"max_children={default_children()} (cpu={os.cpu_count()})")
         return EXIT_OK
     if args.restore:
         restore()
@@ -274,9 +300,13 @@ def main(argv: list[str] | None = None) -> int:
 def _run(args: argparse.Namespace) -> int:
     """跑单个批次或默认清单；两者都没给时打印帮助。"""
     if args.run:
-        return run_batch(args.run)
+        return run_batch(args.run, children=args.max_children)
     if args.run_all:
-        failed = [name for name in DEFAULT_BATCHES if run_batch(name) != EXIT_OK]
+        failed = [
+            name
+            for name in DEFAULT_BATCHES
+            if run_batch(name, children=args.max_children) != EXIT_OK
+        ]
         if failed:
             print(f"批次仍有幸存者：{', '.join(failed)}")
             return EXIT_FAIL
