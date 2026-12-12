@@ -13,6 +13,7 @@ from typing import Literal
 
 ZoneSide = Literal["long", "short"]
 ScenarioLabel = Literal["hot", "inline", "cold"]
+FuelQuality = Literal["HIGH", "MEDIUM", "LOW"]
 
 ZONE_SIDES: tuple[ZoneSide, ...] = ("long", "short")
 SCENARIO_LABELS: tuple[ScenarioLabel, ...] = ("hot", "inline", "cold")
@@ -30,6 +31,9 @@ class LiquidationZone:
     side: ZoneSide
     consumed_ratio: float = RATIO_MIN
     top_address_share: float | None = None
+    # 燃料质量与来源（v2.2）：GEX/席位等异构数据源填写，供加权与审计
+    quality: FuelQuality = "MEDIUM"
+    source: str = "unknown"
 
     @property
     def remaining_usd(self) -> float:

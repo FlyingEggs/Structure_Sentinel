@@ -1,0 +1,25 @@
+{
+  "data": {
+    "symbol": "NVDA",
+    "price": 141.0,
+    "levels": [
+      {
+        "kind": "call_wall",
+        "level": 150.0,
+        "notional_usd": 900000000.0,
+        "open_interest_share": 0.62
+      },
+      {
+        "kind": "put_wall",
+        "level": 120.0,
+        "notional_usd": 700000000.0,
+        "open_interest_share": 0.41
+      }
+    ],
+    "gamma_flip": 132.5,
+    "put_call_ratio": 0.29,
+    "iv_percentile": 98.0,
+    "net_buy_ratio": 0.92,
+    "volume_change_pct": -23.3
+  }
+}

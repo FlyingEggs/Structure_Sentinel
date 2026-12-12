@@ -87,18 +87,18 @@ def _payloads(coinglass_payloads: Any) -> dict[str, Mapping[str, Any]]:
     }
 
 
-def test_registry_exposes_btc_only() -> None:
-    """品种清单必须显式暴露（当前只有 btc）。"""
-    assert available_instruments() == ("btc",)
+def test_registry_exposes_supported_instruments() -> None:
+    """品种清单必须显式暴露（BTC + 四个美股标的）。"""
+    assert available_instruments() == ("btc", "googl", "msft", "nvda", "tsla")
 
 
 def test_unknown_instrument_is_rejected() -> None:
-    """未知品种必须报错，禁止静默回退到 BTC。"""
+    """未知品种必须报错，禁止静默回退到默认品种。"""
     with pytest.raises(SnapshotValidationError) as error:
-        get_params("nvda")
+        get_params("xau")
 
     assert error.value.field == "instrument"
-    assert "nvda" in error.value.detail
+    assert "xau" in error.value.detail
 
 
 def test_adapter_for_unknown_instrument_is_rejected() -> None:

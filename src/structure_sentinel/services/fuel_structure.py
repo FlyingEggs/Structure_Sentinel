@@ -86,6 +86,8 @@ def _to_view(zone: LiquidationZone, price: float) -> ZoneView:
         distance_pct=abs(zone.price - price) / price * PERCENT_SCALE,
         consumed_ratio=zone.consumed_ratio,
         top_address_share=zone.top_address_share,
+        quality=zone.quality,
+        source=zone.source,
     )
 
 

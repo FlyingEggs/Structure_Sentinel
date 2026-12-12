@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
-from structure_sentinel.models.market import MarketSnapshot
+from structure_sentinel.models.market import FuelQuality, MarketSnapshot
 
 AssetClass = Literal["CRYPTO", "US_STOCK", "COMMODITY", "METAL", "FX", "INDEX"]
 TrendState = Literal["UP", "DOWN", "RANGE"]
@@ -128,7 +128,6 @@ class InstrumentParams:
     programmatic_report_filed: bool = False
 
 
-FuelQuality = Literal["HIGH", "MEDIUM", "LOW"]
 SurpriseRisk = Literal["LOW", "MEDIUM", "HIGH"]
 TermStructure = Literal["BACKWARDATION", "CONTANGO", "FLAT"]
 SeatConsensus = Literal["BULLISH", "BEARISH", "SPLIT"]
@@ -351,3 +350,4 @@ class EngineInput:
     quality: DataQuality = DEFAULT_QUALITY
     bars: tuple[PriceBar, ...] = ()
     events: tuple[EventWindow, ...] = ()
+    capital: CapitalFlow | None = None

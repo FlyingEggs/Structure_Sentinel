@@ -142,6 +142,6 @@ def test_unknown_instrument_raises_even_in_file_mode(
 ) -> None:
     """未知品种必须在入口报错，file 模式也不能静默当成 BTC。"""
     with pytest.raises(SnapshotValidationError) as error:
-        collect_snapshot(snapshot_path=sample_snapshot_path, instrument="nvda")
+        collect_snapshot(snapshot_path=sample_snapshot_path, instrument="xau")
 
     assert error.value.field == "instrument"

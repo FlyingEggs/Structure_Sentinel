@@ -154,10 +154,29 @@ def test_cli_unknown_instrument_exits_two(
 ) -> None:
     """品种不在注册表里时由 argparse 以退出码 2 拒绝，并指出参数名。"""
     with pytest.raises(SystemExit) as error:
-        main(["--snapshot", str(sample_snapshot_path), "--instrument", "nvda"])
+        main(["--snapshot", str(sample_snapshot_path), "--instrument", "xau"])
 
     assert error.value.code == EXIT_INPUT_ERROR
     assert "instrument" in capsys.readouterr().err
+
+
+def test_cli_us_instrument_is_accepted(
+    sample_snapshot_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """美股标的在注册表里，--instrument nvda 必须被接受（file 模式不联网）。"""
+    code = main(
+        [
+            "--snapshot",
+            str(sample_snapshot_path),
+            "--format",
+            "json",
+            "--instrument",
+            "nvda",
+        ]
+    )
+
+    assert code == EXIT_OK
+    assert json.loads(capsys.readouterr().out)["price"] == pytest.approx(48_400.0)
 
 
 def test_cli_non_numeric_threshold_returns_two(

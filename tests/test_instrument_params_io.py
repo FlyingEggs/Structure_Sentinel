@@ -225,7 +225,7 @@ def test_get_params_applies_json_overlay(tmp_path: Path) -> None:
 def test_get_params_rejects_unknown_instrument(tmp_path: Path) -> None:
     """未知品种仍必须在读取参数前就报错。"""
     with pytest.raises(SnapshotValidationError) as error:
-        get_params("nvda", params_dir=tmp_path)
+        get_params("xau", params_dir=tmp_path)
 
     assert error.value.field == "instrument"
 
