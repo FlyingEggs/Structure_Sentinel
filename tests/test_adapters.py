@@ -88,8 +88,19 @@ def _payloads(coinglass_payloads: Any) -> dict[str, Mapping[str, Any]]:
 
 
 def test_registry_exposes_supported_instruments() -> None:
-    """品种清单必须显式暴露（BTC + ETH + 四个美股标的）。"""
-    assert available_instruments() == ("btc", "eth", "googl", "msft", "nvda", "tsla")
+    """品种清单必须显式暴露（BTC + ETH + 美股 + 金属 + 商品，共 10 个）。"""
+    assert available_instruments() == (
+        "btc",
+        "eth",
+        "gold",
+        "googl",
+        "msft",
+        "nvda",
+        "rebar",
+        "soybean_meal",
+        "tsla",
+        "xag",
+    )
 
 
 def test_unknown_instrument_is_rejected() -> None:
@@ -104,7 +115,7 @@ def test_unknown_instrument_is_rejected() -> None:
 def test_adapter_for_unknown_instrument_is_rejected() -> None:
     """装配适配器时同样不允许未知品种。"""
     with pytest.raises(SnapshotValidationError) as error:
-        adapter_for("gold")
+        adapter_for("wheat")
 
     assert error.value.field == "instrument"
 

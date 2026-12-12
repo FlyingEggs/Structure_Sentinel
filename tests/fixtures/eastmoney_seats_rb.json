@@ -1,0 +1,11 @@
+{
+  "data": {
+    "symbol": "RB",
+    "trade_date": "2026-01-06",
+    "seats": [
+      { "name": "seat-a", "net_long_change": 9000, "net_short_change": 1000, "top_share": 0.55 },
+      { "name": "seat-b", "net_long_change": 6000, "net_short_change": 2000, "top_share": 0.35 },
+      { "name": "seat-c", "net_long_change": 1000, "net_short_change": 5000, "top_share": 0.20 }
+    ]
+  }
+}

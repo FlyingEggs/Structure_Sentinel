@@ -26,7 +26,12 @@ from structure_sentinel.models.contracts import (
 )
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.services.adapters.btc import BTC_PARAMS, BtcAdapter
+from structure_sentinel.services.adapters.commodity import (
+    COMMODITY_INSTRUMENTS,
+    CommodityAdapter,
+)
 from structure_sentinel.services.adapters.eth import ETH_PARAMS, EthAdapter
+from structure_sentinel.services.adapters.metal import METAL_INSTRUMENTS, MetalAdapter
 from structure_sentinel.services.adapters.params_io import load_instrument_params
 from structure_sentinel.services.adapters.us_stock import US_INSTRUMENTS, UsStockAdapter
 from structure_sentinel.services.gates import (
@@ -92,6 +97,14 @@ _REGISTRY: dict[str, _Registration] = {
     **{
         name: _Registration(params=params, factory=UsStockAdapter)
         for name, params in US_INSTRUMENTS.items()
+    },
+    **{
+        name: _Registration(params=params, factory=MetalAdapter)
+        for name, params in METAL_INSTRUMENTS.items()
+    },
+    **{
+        name: _Registration(params=params, factory=CommodityAdapter)
+        for name, params in COMMODITY_INSTRUMENTS.items()
     },
 }
 

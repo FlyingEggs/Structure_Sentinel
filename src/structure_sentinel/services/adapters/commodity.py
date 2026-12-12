@@ -1,0 +1,322 @@
+"""商品期货适配器（螺纹钢/豆粕）：席位 + 期限结构 + 交易所规则 → 标准 ``EngineInput``。
+
+口径：
+- 价位来自交易所报价（``high``/``low``），强度来自 **龙虎榜席位净持仓变化（手）**：
+  净多增加 → 上方"多头获利/止损抛压"（``side="long"``，来源 ``eastmoney_seat``）；
+  净空增加 → 下方"空头回补推力"（``side="short"``，来源 ``eastmoney_seat``）；
+  名义额 = |净变化手数| × 合约乘数 × 最新价（乘数表见 ``CONTRACT_MULTIPLIERS``）。
+- 时段：日盘 09:00–15:00 CST（01:00–07:00 UTC）+ 夜盘 21:00–23:00 CST（13:00–15:00 UTC）；
+  **节前夜盘关闭**（``is_holiday_eve`` 命中时不认夜盘）。
+- 约束：涨跌停/保证金/换月日透传交易所规则，``compliance_status="REPORT_REQUIRED"``；
+  是否放行由 ``RiskGate`` 依 ``params.programmatic_report_filed`` 判定。
+- 本适配器只做翻译，不做拦截，也不下单。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from datetime import datetime
+from typing import Any
+
+from structure_sentinel.models.contracts import (
+    CapitalFlow,
+    ComplianceStatus,
+    DataQuality,
+    EngineInput,
+    EventWindow,
+    InstrumentParams,
+    OrderInstruction,
+    SeatConsensus,
+    SessionState,
+    TermStructure,
+    TradePlan,
+    TradingConstraints,
+)
+from structure_sentinel.models.errors import SnapshotValidationError
+from structure_sentinel.models.market import LiquidationZone, MarketSnapshot
+from structure_sentinel.services.adapters.parsing import (
+    as_mapping,
+    optional_number,
+    require_number,
+    require_str,
+    seat_zone,
+)
+from structure_sentinel.services.session_rules import in_trading_hours
+from structure_sentinel.services.sources.coinglass import utc_now
+from structure_sentinel.services.sources.eastmoney import EastmoneyClient
+from structure_sentinel.services.sources.exchange import ExchangeClient
+from structure_sentinel.services.sources.http import HttpTransport, HttpxTransport
+
+SESSION_HOURS: tuple[tuple[str, str], ...] = (("01:00", "07:00"), ("13:00", "15:00"))
+SESSION_LABEL = "CN_DAY_NIGHT"
+LEVERAGE_CAP = 2.0
+CACHE_TTL_S = 30.0
+ATTEMPTS = 3
+DATA_SOURCES = ("exchange", "eastmoney")
+ZONE_SOURCE = "eastmoney_seat"
+COMPLIANCE: ComplianceStatus = "REPORT_REQUIRED"
+TERM_TYPES: tuple[TermStructure, ...] = ("BACKWARDATION", "CONTANGO", "FLAT")
+CAUTION_RATIO = 0.1
+WHERE = "commodity"
+
+# 合约乘数（每手对应的标的数量/吨数）：改这里即可，不许在适配器里散落
+CONTRACT_MULTIPLIERS: dict[str, float] = {"rebar": 10.0, "soybean_meal": 10.0}
+
+
+def _commodity_params(instrument: str, symbol: str) -> InstrumentParams:
+    """商品期货参数模板（可被 ``data/instruments/<instrument>.json`` 覆盖）。"""
+    return InstrumentParams(
+        instrument=instrument,
+        asset_class="COMMODITY",
+        symbol=symbol,
+        exchange="SHFE",
+        timeframe="SWING",
+        max_leverage=LEVERAGE_CAP,
+        max_risk_per_trade_pct=0.02,
+        max_position_pct=0.08,
+        stop_distance_pct=0.02,
+        time_stop_days=10,
+        anchor_symbols=("DXY",),
+        blackout_events=("USDA", "OPEC"),
+        stop_method="ATR",
+        atr_multiplier=2.5,
+        fuel_min_strength=5000.0,
+        blackout_minutes_before=30,
+        blackout_minutes_after=30,
+    )
+
+
+COMMODITY_INSTRUMENTS: dict[str, InstrumentParams] = {
+    "rebar": _commodity_params("rebar", "RB"),
+    "soybean_meal": _commodity_params("soybean_meal", "M"),
+}
+
+
+class CommodityAdapter:
+    """商品期货适配器：行情/席位/规则都可注入，测试不发真实请求。"""
+
+    def __init__(
+        self,
+        params: InstrumentParams,
+        *,
+        api_key: str | None = None,
+        transport: HttpTransport | None = None,
+        clock: Callable[[], datetime] = utc_now,
+        events: tuple[EventWindow, ...] = (),
+    ) -> None:
+        self._params = params
+        self._api_key = api_key
+        self._transport = transport
+        self._clock = clock
+        self._events = events
+        self._rules: Mapping[str, Any] | None = None
+
+    @property
+    def params(self) -> InstrumentParams:
+        """本适配器负责的品种参数。"""
+        return self._params
+
+    def fetch_engine_input(self) -> EngineInput:
+        """取行情/席位/规则并翻译成引擎输入。"""
+        quote = self._quote()
+        seats = EastmoneyClient(
+            self._transport or HttpxTransport(),
+            attempts=ATTEMPTS,
+            cache_ttl_s=CACHE_TTL_S,
+        ).fetch(self._params.symbol)
+        price = require_number(quote, "last", "exchange")
+        return EngineInput(
+            market=MarketSnapshot(
+                as_of=self._clock().isoformat(),
+                price=price,
+                zones=_zones(
+                    quote=quote, seats=seats, price=price, params=self._params
+                ),
+            ),
+            capital=_capital(quote=quote, seats=seats),
+            constraints=self.constraints(),
+            quality=_quality(quote=quote, seats=seats),
+        )
+
+    def session_state(self, now: datetime) -> SessionState:
+        """日盘/夜盘可交易；节前夜盘关闭。"""
+        is_open = in_trading_hours(
+            now, SESSION_HOURS, is_holiday_eve=self.holiday_eve()
+        )
+        return SessionState(is_open=is_open, label=SESSION_LABEL)
+
+    def event_windows(self) -> tuple[EventWindow, ...]:
+        """事件黑名单窗口由调用方注入（日历接入前不伪造）。"""
+        return self._events
+
+    def anchor_symbols(self) -> tuple[str, ...]:
+        """相关性锚定资产来自品种参数。"""
+        return self._params.anchor_symbols
+
+    def constraints(self) -> TradingConstraints:
+        """交易约束：涨跌停/保证金/换月日/合规状态，全部透传交易所规则。"""
+        rules = self.rules()
+        return TradingConstraints(
+            trading_hours=SESSION_HOURS,
+            is_holiday_eve=_flag(rules, "is_holiday_eve"),
+            t_plus=0,
+            price_limit_pct=optional_number(rules, "price_limit_pct", "exchange.rules"),
+            margin_ratio=optional_number(rules, "margin_ratio", "exchange.rules"),
+            leverage_cap=LEVERAGE_CAP,
+            min_order_size=require_number(rules, "min_order_size", "exchange.rules"),
+            tick_size=require_number(rules, "tick_size", "exchange.rules"),
+            compliance_status=COMPLIANCE,
+            next_rollover_date=_text_or_none(rules, "next_rollover_date"),
+        )
+
+    def rules(self) -> Mapping[str, Any]:
+        """交易所规则段（首次调用取一次并缓存，避免反复打网络）。"""
+        if self._rules is None:
+            self._rules = as_mapping(self._quote().get("rules"), "exchange.rules")
+        return self._rules
+
+    def holiday_eve(self) -> bool:
+        """是否节前夜盘关闭日。"""
+        return _flag(self.rules(), "is_holiday_eve")
+
+    def main_contract(self) -> str:
+        """当前主力合约（换月提示；下单需要合约月份）。"""
+        return require_str(self.rules(), "main_contract", "exchange.rules")
+
+    def translate_order(
+        self, plan: TradePlan, *, main_contract: str | None = None
+    ) -> OrderInstruction:
+        """翻译成带合约月份的商品期货指令（数量单位＝手，由执行层换算）。"""
+        if plan.entry_price is None or plan.position_size_pct is None:
+            raise SnapshotValidationError(
+                "trade_plan", "适配器收到不完整计划：缺少入场价或仓位"
+            )
+        return OrderInstruction(
+            symbol=self._params.symbol,
+            side=plan.direction,
+            quantity=plan.position_size_pct,
+            price=plan.entry_price,
+            order_type=plan.order_type,
+            contract_month=main_contract or self.main_contract(),
+        )
+
+    def _quote(self) -> Mapping[str, Any]:
+        return ExchangeClient(
+            self._transport or HttpxTransport(),
+            attempts=ATTEMPTS,
+            cache_ttl_s=CACHE_TTL_S,
+        ).fetch(self._params.symbol)
+
+
+def _zones(
+    *,
+    quote: Mapping[str, Any],
+    seats: Mapping[str, Any],
+    price: float,
+    params: InstrumentParams,
+) -> tuple[LiquidationZone, ...]:
+    """席位净持仓变化决定方向：净多 → 上方抛压；净空 → 下方回补。"""
+    net_long, net_short, share = _seat_totals(seats)
+    multiplier = _multiplier(params.instrument)
+    change = net_long - net_short
+    notional = abs(change) * multiplier * price
+    if notional <= 0.0:
+        return ()
+    level = (
+        require_number(quote, "high", "exchange")
+        if change > 0
+        else require_number(quote, "low", "exchange")
+    )
+    return (
+        seat_zone(
+            price=level,
+            notional_usd=notional,
+            side="long" if change > 0 else "short",
+            concentration=share,
+            source=ZONE_SOURCE,
+        ),
+    )
+
+
+def _seat_totals(seats: Mapping[str, Any]) -> tuple[float, float, float | None]:
+    """汇总席位净多/净空与最大集中度；缺字段直接报错（不填 0）。"""
+    rows = seats.get("seats")
+    if not isinstance(rows, list) or not rows:
+        raise SnapshotValidationError(f"{WHERE}.seats", "席位数据为空")
+    net_long = 0.0
+    net_short = 0.0
+    shares: list[float] = []
+    for index, item in enumerate(rows):
+        row = as_mapping(item, f"{WHERE}.seats[{index}]")
+        net_long += require_number(row, "net_long_change", f"{WHERE}.seats[{index}]")
+        net_short += require_number(row, "net_short_change", f"{WHERE}.seats[{index}]")
+        share = optional_number(row, "top_share", f"{WHERE}.seats[{index}]")
+        if share is not None:
+            shares.append(share)
+    return net_long, net_short, (max(shares) if shares else None)
+
+
+def _multiplier(instrument: str) -> float:
+    try:
+        return CONTRACT_MULTIPLIERS[instrument]
+    except KeyError:
+        raise SnapshotValidationError(
+            f"{WHERE}.contract_multiplier", f"品种 {instrument} 没有配置合约乘数"
+        ) from None
+
+
+def _capital(*, quote: Mapping[str, Any], seats: Mapping[str, Any]) -> CapitalFlow:
+    """资金面：展期收益/期限结构/席位净多/一致度/主动买盘/放量。"""
+    term = as_mapping(quote.get("term_structure"), "exchange.term_structure")
+    net_long, net_short, _ = _seat_totals(seats)
+    return CapitalFlow(
+        roll_yield=optional_number(term, "annualized_roll_yield", "exchange"),
+        term_structure=_term_type(term),
+        seat_net_long_change=net_long - net_short,
+        seat_consensus=_consensus(net_long, net_short),
+        net_buy_ratio=optional_number(quote, "taker_buy_ratio", "exchange"),
+        volume_change_pct=optional_number(quote, "volume_change_pct", "exchange"),
+    )
+
+
+def _term_type(term: Mapping[str, Any]) -> TermStructure | None:
+    """期限结构类型：只接受三个合法值，其它一律 None（不猜）。"""
+    value = term.get("type")
+    if not isinstance(value, str):
+        return None
+    for candidate in TERM_TYPES:
+        if value == candidate:
+            return candidate
+    return None
+
+
+def _consensus(net_long: float, net_short: float) -> SeatConsensus | None:
+    """席位一致度：净多为 BULLISH、净空为 BEARISH，两侧接近为 SPLIT。"""
+    if net_long == 0.0 and net_short == 0.0:
+        return None
+    if abs(net_long - net_short) <= (net_long + net_short) * CAUTION_RATIO:
+        return "SPLIT"
+    consensus: SeatConsensus = "BULLISH" if net_long > net_short else "BEARISH"
+    return consensus
+
+
+def _quality(*, quote: Mapping[str, Any], seats: Mapping[str, Any]) -> DataQuality:
+    """完整度 = 两路数据是否都到位（缺一路降级，由 quality_gate 决定）。"""
+    filled = sum(1 for item in (quote, seats) if item)
+    return DataQuality(
+        sources=DATA_SOURCES,
+        staleness_seconds=0.0,
+        completeness=filled / len(DATA_SOURCES),
+    )
+
+
+def _flag(mapping: Mapping[str, Any], name: str) -> bool:
+    value = mapping.get(name)
+    if not isinstance(value, bool):
+        raise SnapshotValidationError(f"{WHERE}.{name}", f"必须是布尔值：{value!r}")
+    return value
+
+
+def _text_or_none(mapping: Mapping[str, Any], name: str) -> str | None:
+    value = mapping.get(name)
+    return value if isinstance(value, str) and value else None

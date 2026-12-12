@@ -64,8 +64,8 @@ def _adapter(
 
 
 def test_registry_lists_eth_alongside_btc() -> None:
-    """注册表必须同时暴露加密与美股品种（ETH 与 BTC 并列）。"""
-    assert available_instruments() == ("btc", "eth", "googl", "msft", "nvda", "tsla")
+    """注册表必须同时暴露加密品种（ETH 与 BTC 并列，其它类别不影响本断言）。"""
+    assert {"btc", "eth"} <= set(available_instruments())
 
 
 def test_eth_params_are_exact() -> None:

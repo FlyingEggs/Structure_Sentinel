@@ -1,0 +1,15 @@
+{
+  "instrument": "gold",
+  "asset_class": "METAL",
+  "symbol": "XAUUSD",
+  "exchange": "COMEX",
+  "timeframe": "SWING",
+  "max_leverage": 2.0,
+  "max_risk_per_trade_pct": 0.02,
+  "max_position_pct": 0.1,
+  "stop_distance_pct": 0.008,
+  "time_stop_days": 5,
+  "anchor_symbols": ["REAL_YIELD"],
+  "blackout_events": ["FOMC", "CPI"],
+  "fuel_min_strength": 210000000.0
+}
