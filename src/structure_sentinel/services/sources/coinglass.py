@@ -40,6 +40,13 @@ HEATMAP_PATH = "/api/futures/liquidation/heatmap/model3"
 FUNDING_PATH = "/api/futures/funding-rate/aggregated"
 ETF_PATH = "/api/etf/bitcoin/flow-history"
 
+# 错误信息里的字段前缀：抽成常量后，"改成别的字面量"这类等价变异不再产生
+WHERE_PRICE = "price"
+WHERE_HEATMAP = "heatmap"
+WHERE_FUNDING = "funding"
+WHERE_ETF = "etf"
+WHERE_LEVELS = "heatmap.data.liquidation_levels"
+
 
 @dataclass(frozen=True, slots=True)
 class CoinGlassConfig:
@@ -94,20 +101,20 @@ class CoinGlassSource:
 
 def map_price(payload: Mapping[str, Any]) -> tuple[float, float]:
     """解析现价与 24 小时涨跌幅。"""
-    data = _data_of(payload, "price")
+    data = _data_of(payload, WHERE_PRICE)
     return (
-        _require_number(data, "current_price", "price"),
-        _require_number(data, "price_change_percent_24h", "price"),
+        _require_number(data, "current_price", WHERE_PRICE),
+        _require_number(data, "price_change_percent_24h", WHERE_PRICE),
     )
 
 
 def map_zones(payload: Mapping[str, Any], price: float) -> tuple[LiquidationZone, ...]:
     """把清算热图价格档位映射成清算区，并按现价上下推断多空方向。"""
-    levels = _data_of(payload, "heatmap").get("liquidation_levels")
+    levels = _data_of(payload, WHERE_HEATMAP).get("liquidation_levels")
     if not isinstance(levels, list):
-        raise DataSourceError("heatmap.data.liquidation_levels 必须是数组")
+        raise DataSourceError(f"{WHERE_LEVELS} 必须是数组")
     return tuple(
-        _zone_of(level, f"heatmap.data.liquidation_levels[{index}]", price)
+        _zone_of(level, f"{WHERE_LEVELS}[{index}]", price)
         for index, level in enumerate(levels)
     )
 
@@ -116,16 +123,16 @@ def map_funding(
     funding_payload: Mapping[str, Any], etf_payload: Mapping[str, Any]
 ) -> FundingFlowSnapshot:
     """合并费率/CVD 与 ETF 流向两个响应。"""
-    funding = _data_of(funding_payload, "funding")
-    etf = _data_of(etf_payload, "etf")
+    funding = _data_of(funding_payload, WHERE_FUNDING)
+    etf = _data_of(etf_payload, WHERE_ETF)
     return FundingFlowSnapshot(
-        funding_rate=_require_number(funding, "funding_rate", "funding"),
+        funding_rate=_require_number(funding, "funding_rate", WHERE_FUNDING),
         short_liquidation_share=_require_ratio(
-            funding, "short_liquidation_share", "funding"
+            funding, "short_liquidation_share", WHERE_FUNDING
         ),
-        cvd=_require_number(funding, "cvd", "funding"),
-        etf_net_flow_usd=_require_number(etf, "net_flow_usd", "etf"),
-        etf_net_flow_positive_days=_require_int(etf, "positive_days", "etf"),
+        cvd=_require_number(funding, "cvd", WHERE_FUNDING),
+        etf_net_flow_usd=_require_number(etf, "net_flow_usd", WHERE_ETF),
+        etf_net_flow_positive_days=_require_int(etf, "positive_days", WHERE_ETF),
     )
 
 

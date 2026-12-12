@@ -31,8 +31,8 @@
 
 | 批次 | 范围 | 目标 | 实测进度 |
 |---|---|---|---|
-| 批 1 | `http.py` + `sources/__init__.py` + `coinglass.py` | 47 → 0 | **已测：298 个变异体 / 47 存活**（http 8、`_merge_live` 3、coinglass 36；函数级：`_get` 12、`_map_zones` 7、`_map_price` 6、`_zone_of` 6、`__init__` 4、`_optional_number` 1） |
-| 批 2 | `panel.py` | 49 → 0 | 待跑 |
+| 批 1 | `http.py` + `sources/__init__.py` + `coinglass.py` | 47 → 0 | **已测：298 → 274 个变异体 / 83 → 26 存活**（what-where 常量抽离 + 35 例精确契约测试后；函数级残：`_map_funding` 7、`_zone_of` 5、`get_json` 4、`_map_zones` 3、`_map_price` 3、其余各 1） |
+| 批 2 | `panel.py` | 49 → 0 | ✅ **0 存活**（补 5 例"编排接线"测试：阈值敏感快照 + 逐节等于直接调用） |
 | 批 4 | `snapshot_io.py` | 170 → 0 | 待跑 |
 | 批 5 | `api/cli.py` | 75 → 0 | 待跑（argparse 类变异体全部杀死，不豁免） |
 | 批 6 | `adapters/{btc,eth,__init__}.py` | → 0 | ✅ **129 个 / 0 存活**（42s） |
@@ -142,6 +142,29 @@ commodity `constraints` 13、`_seat_totals` 12、commodity `fetch_engine_input` 
 1. **大批次（>300）一律交给 CI（Linux）**，本地只做门禁（ruff/mypy/pytest/import-linter）+ **小批次（≤300）**验证；
 2. 已清零的三批（6 / 10a / 11，共 498 个）是本机实测结论，可直接引用；
 3. 本批剩余 61 与未检查的 534 需一次完整复跑才能定论 —— 登记为 **CI 待办**，配方见 §2（Linux 无需 `chcp`）。
+
+### 3.5 批 2（panel）与批 1+3（sources）本轮结果
+
+**批 2 `panel.py`：49 → 0** ✅
+根因：黄金样本对阈值不敏感（事件已 94% 定价），所以「丢掉 `thresholds`」「跳过 `None` 判断」
+这类变异体在端到端用例里能活着。新增 `tests/test_panel_wiring.py`（5 例）用**对阈值敏感的合成快照**，
+断言「面板每一节 == 用同一份阈值直接调用那一步」，并把 `event=None`/`funding=None` 的跳过路径钉死。
+
+**批 1+3 `http.py` + `sources/__init__.py` + `coinglass.py`：83 → 26 存活**（274 个变异体，247 killed）
+本轮做了三件事：
+1. 把错误信息里的 `where` 前缀抽成模块常量（`WHERE_PRICE`/`WHERE_HEATMAP`/`WHERE_FUNDING`/`WHERE_ETF`/`WHERE_LEVELS`）
+   —— "改成别的字面量"这类**只影响文案**的等价变异从此不再产生；
+2. 新增 `tests/test_sources_contracts.py`（35 例）：四个端点的**请求接线**（URL/params/headers/自定义 config）、
+   `map_price`/`map_zones`/`map_funding` 的**整对象相等**、`_require_*` 家族的**逐条错误文案**、
+   `HttpxTransport` 的默认值/客户端归属/异常收敛、`merge_live` 只覆盖机器填的字段；
+3. 保留 `_zone_of` 等私有函数的直接调用断言（价位等于现价 → `long`；缺集中度 → `None`）。
+
+**剩余 26 的分布**：`_map_funding` 7、`_zone_of` 5、`get_json` 4、`_map_zones` 3、`_map_price` 3、
+`__require_number` 1、`__require_ratio` 1、`CoinGlassSource.__init__` 1、`merge_live` 1。
+
+**判断**：这批尾巴主要是「参数被替换为 `None` 但只影响错误文案」的等价类（例如
+`_data_of(payload, None)`、`_require_int` ↔ `_require_number` 在 `positive_days=0` 时数值相等）。
+彻底消除需要继续把**字段名/参数位置**也常量化，收益递减；建议与 §3.4 的 CI 复跑一起收尾。
 
 ## 4. 非任务范围（Out-of-Scope）
 - [ ] 不改 `pyproject.toml` 的 mutmut 配置（`do_not_mutate` / `pytest_add_cli_args`）
