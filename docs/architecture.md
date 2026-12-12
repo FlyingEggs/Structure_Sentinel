@@ -20,6 +20,7 @@
 | 架构门禁 | import-linter：`api -X-> models`；`snapshot_io` 是唯一快照 I/O 边界 |
 | 硬约束 | 面板/引擎**不产出任何开平仓、买卖、加减仓字段或文案** |
 | 数据现状 | `data/` 仅有 `sample_snapshot.json` 一个 golden，无历史行情 |
+| 外部参考 | `quant-backtest-validator`（MIT, AuroraCode）：**仅方法论对照**，不引入依赖、不复制代码；判定词汇 `PASS/CONDITIONAL PASS/FAIL/INSUFFICIENT` + `P0..P3` 对齐（卡 4-12） |
 
 ---
 

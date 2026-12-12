@@ -16,7 +16,8 @@
 | 4-4 | [card-4-4-discipline-tail-risk-state.md](card-4-4-discipline-tail-risk-state.md) | L9/L10 + `data/state` 落盘 | 4-3 | 2–3d | ✅ 已完成（424 tests / 三个新模块变异 0 幸存） |
 | 4-5 | [card-4-5-us-stock-adapter.md](card-4-5-us-stock-adapter.md) | 美股 adapter（GEX） | 4-1b、4-2 | 3–5d | ✅ 已完成（501 tests / 本卡 6 模块变异 0 幸存 / 引擎零 diff） |
 | 4-6 | [card-4-6-metal-commodity-adapter.md](card-4-6-metal-commodity-adapter.md) | 黄金 + 商品期货 adapter（夜盘/涨跌停/合规） | 4-3、4-5 | 5–8d | 待批准 |
-| 4-7 | [card-4-7-backtest-infrastructure.md](card-4-7-backtest-infrastructure.md) | 回测基建 + 指标报表 | 4-3 | 5–10d | 待批准 |
+| 4-7 | [card-4-7-backtest-infrastructure.md](card-4-7-backtest-infrastructure.md) | 回测基建（回放 + 成本 + 指标 + 清单）**v2** | 4-3、4-8 | 6–10d | 待批准（v2） |
+| 4-12 | [card-4-12-backtest-honesty-audit.md](card-4-12-backtest-honesty-audit.md) | 回测诚实性审计（P0/P1 分级） | 4-7 | 4–6d | 待批准 |
 | 4-8 | [card-4-8-macro-market-state.md](card-4-8-macro-market-state.md) | L0/L0.5（macro + ADX/结构） | 4-2 | 2–3d | ✅ 已完成（581 tests / 十层闭环；变异复跑挂卡 5 批 7） |
 | 4-9 | [card-4-9-eth-adapter.md](card-4-9-eth-adapter.md) | ETH adapter（可插拔性最小验证） | 4-5 | 1d | ✅ 已完成（516 tests / 引擎+执行层零 diff；变异复核挂卡 5） |
 | 4-10 | [card-4-10-live-trader-gated.md](card-4-10-live-trader-gated.md) | LiveTrader + 实盘灰度 | 4-3/4-4/4-6/4-7 | 待评估 | **禁止开工（需二次批准）** |
@@ -29,14 +30,16 @@
 4-1 ──> 4-1b ──> 4-2 ──> 4-3 ──> 4-4 ──┐
                     │        │           ├──> 4-11 ──> 4-10（需二次批准）
                     │        └──> 4-7 ───┤
-                    ├──> 4-8              │
+                    ├──> 4-8 ─────┘        │
                     └──> 4-5 ──> 4-6 ─────┘
                               └──> 4-9
+4-7 ──> 4-12（诚实性审计；4-10 的证据门槛）
 
 卡 5（变异债务）可与任意卡并行，建议先做批 1（http/sources，11 个）
 ```
 
-**关键路径**：`4-1 → 4-1b → 4-2 → 4-3 → 4-4 → 4-6 → 4-11 → 4-10`
+**关键路径**：`4-1 → 4-1b → 4-2 → 4-3 → 4-8 → 4-7 → 4-12 → 4-6 → 4-11 → 4-10`
+**当前建议顺序**：4-7（v2）→ 4-12 → 4-6 → 4-11（先把"策略是否可信"变成可核对的报表，再加品种放大风险）
 **最短可用增量**：`4-1 → 4-1b → 4-2`（此时十层中缺失 L0/L0.5/L9/L10，但可产出 `TradePlan`）
 **文档交付物**：`docs/config_reference.md`（卡 4-1b）、`docs/adapter_guide.md`（卡 4-5）
 
