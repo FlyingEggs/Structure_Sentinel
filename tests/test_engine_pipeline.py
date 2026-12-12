@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from structure_sentinel.engine.layers.market_state import ADX_PERIOD
 from structure_sentinel.engine.pipeline import run_pipeline
 from structure_sentinel.models.contracts import (
     DEFAULT_CONSTRAINTS,
@@ -16,6 +17,7 @@ from structure_sentinel.models.contracts import (
     EngineInput,
     EventWindow,
     InstrumentParams,
+    MacroState,
     PriceBar,
     TradeState,
 )
@@ -39,6 +41,26 @@ BARS = (
     PriceBar(close=100.1, volume=100.0),
     PriceBar(close=99.9, volume=300.0),
 )
+LONG_BIAS_ZONES = (
+    LiquidationZone(price=110.0, notional_usd=400_000_000.0, side="short"),
+    LiquidationZone(price=90.0, notional_usd=100_000_000.0, side="long"),
+)
+DXY_RISE_MACRO = MacroState(dxy=98.9, dxy_change_pct=0.7, us10y_yield=4.9)
+# 单调上行序列的 +DM 恒为正、-DM 恒为 0 → 每根 DX = 100 → ADX = 100
+RISING_ADX = 100.0
+
+
+def _rising_bars(count: int) -> tuple[PriceBar, ...]:
+    """构造单调上行 OHLC（每根高/低/收各抬 1；末两根放量以满足 L6）。"""
+    return tuple(
+        PriceBar(
+            close=100.0 + index,
+            volume=300.0 if index >= count - 2 else 100.0,
+            high=100.5 + index,
+            low=99.5 + index,
+        )
+        for index in range(count)
+    )
 
 
 def _input(
@@ -47,9 +69,11 @@ def _input(
     event: EventPricing | None = None,
     bars: tuple[PriceBar, ...] = BARS,
     quality: DataQuality = DEFAULT_QUALITY,
+    macro: MacroState | None = None,
 ) -> EngineInput:
     return EngineInput(
         market=MarketSnapshot(as_of=AS_OF, price=PRICE, zones=zones, event=event),
+        macro=macro,
         constraints=DEFAULT_CONSTRAINTS,
         quality=quality,
         bars=bars,
@@ -80,6 +104,8 @@ def test_reasoning_covers_each_active_layer() -> None:
     plan = run_pipeline(_input(), BTC_PARAMS, DEFAULT_THRESHOLDS)
 
     assert set(plan.reasoning) >= {
+        "layer_0_trend",
+        "layer_0_5_state",
         "layer_2_event",
         "layer_3_fuel",
         "layer_5_odds",
@@ -97,6 +123,61 @@ def test_reasoning_uses_stable_tokens() -> None:
     assert plan.reasoning["layer_4_capital"] == "NO_FLOW"
     assert plan.reasoning["layer_6_confirmation"] == "VOLUME_EXPANSION,RETEST_HELD"
     assert plan.reasoning["layer_5_alerts"] == "0"
+
+
+def test_degraded_macro_is_visible_in_reasoning() -> None:
+    """缺宏观时放行，但 reasoning 必须写明 DEGRADED（事后能查"这次没看宏观"）。"""
+    plan = run_pipeline(_input(), BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.decision == "TRADE"
+    assert plan.reasoning["layer_0_trend"] == "RANGE|DEGRADED"
+
+
+def test_short_series_skips_market_state() -> None:
+    """样本不足 2*period 时 L0.5 记 SKIPPED，而不是抛错阻塞整条链路。"""
+    plan = run_pipeline(_input(), BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.reasoning["layer_0_5_state"] == "SKIPPED"
+
+
+def test_market_state_is_reported_for_long_series() -> None:
+    """样本足够时 reasoning 必须带结构 + ADX + 市况。"""
+    plan = run_pipeline(
+        _input(bars=_rising_bars(2 * ADX_PERIOD)), BTC_PARAMS, DEFAULT_THRESHOLDS
+    )
+
+    assert plan.reasoning["layer_0_5_state"] == f"UP|ADX={RISING_ADX:.1f}|TREND"
+
+
+def test_macro_blocks_long_direction() -> None:
+    """DXY 上行 + 高利率只允许做空；多头偏好必须被 L0 拦下。"""
+    plan = run_pipeline(
+        _input(zones=LONG_BIAS_ZONES, macro=DXY_RISE_MACRO),
+        BTC_PARAMS,
+        DEFAULT_THRESHOLDS,
+    )
+
+    assert plan.decision == "NO_TRADE"
+    assert plan.no_trade_reason == "L0_DIRECTION_NOT_ALLOWED"
+
+
+def test_macro_conflict_blocks_all_directions() -> None:
+    """多空同时被禁 → L0_TREND_BLOCKS（不去猜一个方向）。"""
+    conflicting = replace(DXY_RISE_MACRO, policy_stance="DOVISH", weekly_trend="UP")
+
+    plan = run_pipeline(_input(macro=conflicting), BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.decision == "NO_TRADE"
+    assert plan.no_trade_reason == "L0_TREND_BLOCKS"
+
+
+def test_macro_allows_short_direction() -> None:
+    """ "只允许做空"时，空头偏好照常出计划（L0 不能误伤正确方向）。"""
+    plan = run_pipeline(_input(macro=DXY_RISE_MACRO), BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.decision == "TRADE"
+    assert plan.direction == "SHORT"
+    assert plan.reasoning["layer_0_trend"] == "DOWN"
 
 
 def test_stale_data_blocks_before_any_layer() -> None:

@@ -104,6 +104,20 @@ def coinglass_transport(
 
 
 @pytest.fixture(scope="session")
+def fred_payloads() -> Callable[[str], Mapping[str, Any]]:
+    """读取 tests/fixtures 下录制的 FRED 响应。"""
+
+    def _load(name: str) -> Mapping[str, Any]:
+        path = FIXTURES_DIR / name
+        payload: Any = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, Mapping):
+            raise TypeError(f"fixture {name} 必须是 JSON 对象")
+        return payload
+
+    return _load
+
+
+@pytest.fixture(scope="session")
 def fixed_now() -> datetime:
     """固定时钟，保证 as_of 可断言。"""
     return FIXED_NOW

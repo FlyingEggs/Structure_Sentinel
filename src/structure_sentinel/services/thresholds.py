@@ -27,6 +27,8 @@ class Thresholds:
     adx_trend_threshold: float = 25.0
     atr_pct_min: float = 1.0
     atr_pct_max: float = 5.0
+    # —— 第 0 层：宏观锚（卡 4-8）——
+    us10y_above: float = 4.5
     volume_multiplier: float = 1.5
     retest_tolerance_pct: float = 0.3
     bars_confirmation: int = 2

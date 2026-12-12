@@ -12,8 +12,14 @@ from datetime import datetime, timedelta
 from structure_sentinel.engine.layers.confirmation import evaluate_confirmation
 from structure_sentinel.engine.layers.discipline import check_discipline
 from structure_sentinel.engine.layers.exit import build_exit_plan
+from structure_sentinel.engine.layers.market_state import (
+    ADX_PERIOD,
+    classify_regime,
+    evaluate_market_state,
+)
 from structure_sentinel.engine.layers.position import size_position
 from structure_sentinel.engine.layers.tail_risk import evaluate_tail_risk
+from structure_sentinel.engine.layers.trend import evaluate_trend
 from structure_sentinel.models.analysis import (
     FuelStructure,
     OddsInputs,
@@ -25,9 +31,11 @@ from structure_sentinel.models.contracts import (
     Direction,
     EngineInput,
     InstrumentParams,
+    MarketState,
     OrderType,
     TradePlan,
     TradeState,
+    TrendResult,
 )
 from structure_sentinel.services.event_pricing import classify_event_pricing
 from structure_sentinel.services.fuel_structure import analyze_fuel
@@ -63,12 +71,12 @@ def run_pipeline(
     symbol = params.symbol
     timestamp = inp.market.as_of
 
-    if not quality_gate(
-        inp.quality,
-        max_staleness_s=thresholds.max_staleness_s,
-        min_completeness=thresholds.min_completeness,
-    ):
-        return _blocked("DATA_QUALITY_BELOW_GATE", symbol=symbol, timestamp=timestamp)
+    precheck = _precheck(inp, thresholds)
+    if precheck is not None:
+        return _blocked(precheck, symbol=symbol, timestamp=timestamp)
+
+    trend = evaluate_trend(inp.macro, thresholds)
+    state = _market_state(inp, thresholds)
 
     event = (
         classify_event_pricing(inp.market.event, thresholds)
@@ -100,7 +108,7 @@ def run_pipeline(
         thresholds,
     )
 
-    resolved = _resolve_direction(fuel, odds, thresholds)
+    resolved = _resolve_direction(fuel, odds, thresholds, trend.allowed_directions)
     if isinstance(resolved, str):
         return _blocked(resolved, symbol=symbol, timestamp=timestamp)
     direction, odds_ratio = resolved
@@ -155,6 +163,8 @@ def run_pipeline(
         leverage=position.leverage,
         order_type=ORDER_TYPE,
         reasoning={
+            "layer_0_trend": _trend_label(trend),
+            "layer_0_5_state": _state_label(state),
             "layer_2_event": event.kind if event is not None else "NO_EVENT",
             "layer_3_fuel": odds.asymmetry,
             "layer_4_capital": flow.label if flow is not None else "NO_FLOW",
@@ -172,12 +182,18 @@ def run_pipeline(
 
 
 def _resolve_direction(
-    fuel: FuelStructure, odds: OddsView, thresholds: Thresholds
+    fuel: FuelStructure,
+    odds: OddsView,
+    thresholds: Thresholds,
+    allowed: tuple[Direction, ...],
 ) -> tuple[Direction, float] | str:
     """方向与赔率：任一步不成立就返回早退原因（字符串），避免流水线里堆 return。"""
     direction = DIRECTION_BY_ASYMMETRY.get(odds.asymmetry)
     if direction is None:
         return "L3_NO_DIRECTIONAL_BIAS"
+
+    if direction not in allowed:
+        return "L0_DIRECTION_NOT_ALLOWED"
 
     ratio = fuel.asymmetry_ratio
     if ratio is None or ratio <= 0.0:
@@ -189,8 +205,47 @@ def _resolve_direction(
     return direction, odds_ratio
 
 
+def _precheck(inp: EngineInput, thresholds: Thresholds) -> str | None:
+    """进入逐层判定前的两道闸：数据质量 → L0 方向许可。
+
+    返回 ``None`` 表示放行；返回字符串即 ``NO_TRADE`` 原因。
+    """
+    if not quality_gate(
+        inp.quality,
+        max_staleness_s=thresholds.max_staleness_s,
+        min_completeness=thresholds.min_completeness,
+    ):
+        return "DATA_QUALITY_BELOW_GATE"
+    if not evaluate_trend(inp.macro, thresholds).allowed_directions:
+        return "L0_TREND_BLOCKS"
+    return None
+
+
+def _market_state(inp: EngineInput, thresholds: Thresholds) -> MarketState | None:
+    """L0.5：样本足够才算状态；不足时返回 None（不阻断，但 reasoning 标记 SKIPPED）。
+
+    为什么不直接抛错：短序列在纸交易/回测早期很常见，
+    层函数本身仍然严格报错（``compute_adx`` 要求 ≥2*period），流水线只负责降级留痕。
+    """
+    if len(inp.bars) < 2 * ADX_PERIOD:
+        return None
+    return evaluate_market_state(inp.bars, thresholds)
+
+
+def _trend_label(trend: TrendResult) -> str:
+    """reasoning 里的 L0 标签：降级必须显式可见，不能悄悄放行。"""
+    return f"{trend.trend}|DEGRADED" if trend.degraded else trend.trend
+
+
+def _state_label(state: MarketState | None) -> str:
+    """reasoning 里的 L0.5 标签：ADX + 结构 + 市况。"""
+    if state is None:
+        return "SKIPPED"
+    regime = classify_regime(state.adx_14)
+    return f"{state.trend_direction}|ADX={state.adx_14:.1f}|{regime}"
+
+
 def _deadline(timestamp: str, params: InstrumentParams) -> str | None:
-    """时间止损截止 = 快照时间 + 品种天数；解析失败或 0 天时返回 None。"""
     if params.time_stop_days <= 0:
         return None
     try:

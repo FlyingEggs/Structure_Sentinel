@@ -49,6 +49,8 @@ class MacroState:
     nasdaq_futures_change_pct: float | None = None
     policy_stance: PolicyStance = "NEUTRAL"
     weekly_trend: TrendState = "RANGE"
+    # v2.2（卡 4-8）：DXY 只有点位，判断“上行”需要变化率；缺数据用 None，不填 0
+    dxy_change_pct: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,10 +188,12 @@ class CapitalFlow:
 
 @dataclass(frozen=True, slots=True)
 class PriceBar:
-    """最小价格行为输入（L6 用；后续 L0.5 会扩展 high/low）。"""
+    """最小价格行为输入：L6 只用 close/volume，L0.5 追加 high/low。"""
 
     close: float
     volume: float
+    high: float | None = None
+    low: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,6 +221,19 @@ class ExitPlan:
     stop_loss: float
     take_profit: float | None
     deadline: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class TrendResult:
+    """第 0 层结论：大趋势 + 允许的方向；``degraded`` 表示"这次没看宏观"。
+
+    ``allowed_directions`` 为空元组 = 多空都不允许（规则互相打架），
+    由流水线转成 ``NO_TRADE``；缺宏观时双向放行但 ``degraded=True``，必须可审计。
+    """
+
+    trend: TrendState
+    allowed_directions: tuple[Direction, ...]
+    degraded: bool = False
 
 
 @dataclass(frozen=True, slots=True)
