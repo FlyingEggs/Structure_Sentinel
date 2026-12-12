@@ -1,0 +1,209 @@
+# 卡 6b · 证据门禁（卡片即代码，堵死"自评结账"）
+
+- **状态**：📝 待批准
+- **前置**：无（可与卡 5 并行；建议先于 6a「门禁内容加固」落地）
+- **方案依据**：`AGENTS.md` §2「不可协商的底线」、§6「提交前自检清单」；`docs/task-cards/README.md` §三（DoD）
+- **纪律**：卡内每个验收项必须有机器判定命令；写不出命令的必须标 `⚠️ BLOCKED` 并写明解除条件。
+
+## 0. 问题（这张卡要消灭的东西）
+
+现在"完成"由**自然语言 + 我贴的输出**共同证明，三处仍是自评：
+
+| 位置 | 现状 | 为什么不可信 |
+|---|---|---|
+| 卡片验收项 | 纯文字（`- [ ] 变异 survived = 0`） | 没绑命令；写「待复跑/挂卡 5」照样能标 ✅（卡 4-7、4-8、4-9 已发生） |
+| 完成声明 | 对话里贴 pytest/ruff 输出 | 无产物、无校验；换人或偷懒，同样的话照样能说 |
+| 门禁执行 | pre-commit + CI | `--no-verify` 可跳过；CI 红了但未开 branch protection 仍能合 |
+
+> 结论：**卡 6a 只修"门禁内容"，不修"自评回路"，下一张卡仍能重演。** 本卡先修回路。
+
+## 1. 目标 (Objective)
+
+把「任务卡完成」变成**机器可判定的布尔值**：任何验收项没有 `<!-- check: 命令 -->` 标注即判卡片不合规；标 ✅ 的卡必须在 `docs/evidence/` 留下由脚本生成的证据文件，且卡片内容改动后证据自动失效（stale）→ CI 变红。
+
+## 2. 修改范围 (In-Scope)
+
+- [ ] 新增 `scripts/card_check.py`（解析卡片 → 执行 `check` 命令 → 写证据 → 判 staleness）
+- [ ] 新增 `tests/test_card_check.py`（解析规则、退出码、证据确定性、豁免过期）
+- [ ] 新增 `docs/evidence/README.md`（证据文件规范：唯一生成方式、命名、必含字段）
+- [ ] 新增 `docs/evidence/exemptions.txt`（存量卡回填期豁免，**每条带到期日**）
+- [ ] 新增 `docs/evidence/card-6b-evidence-gate.md`（本卡自证，由脚本生成）
+- [ ] 修改 `templates/task-card.md`（新增 `<!-- check -->` 语法、状态机、BLOCKED 写法）
+- [ ] 修改 `docs/task-cards/README.md`（§三 DoD 改为机读项 + 索引加本卡一行）
+- [ ] 新增 `.github/workflows/card-evidence.yml`（PR 门禁）
+- [ ] 修改 `.github/workflows/ci.yml`（把 `card-evidence` 接入 PR 流程）
+
+## 3. 非任务范围 (Out-of-Scope) —— 绝对不要碰
+
+- [ ] **不修改** `pyproject.toml`（依赖、ruff 选择集、mypy 开关、mutmut 配置均属卡 6a）
+- [ ] **不修改**任何已完卡的结论、数值、§7 修订记录（只允许追加 `<!-- check -->` 标注）
+- [ ] **不修改** `src/**` 任何业务代码（本卡是流程基建，零业务逻辑）
+- [ ] **不新增依赖**（只用标准库：`re` / `hashlib` / `subprocess` / `pathlib` / `argparse` / `dataclasses`）
+- [ ] **不做** branch protection 设置（GitHub 仓库设置，需用户手工，见 §8）
+- [ ] **不引入** diff-cover、markdown 解析库、yaml 库
+
+## 4. 卡片语法（本卡定义的唯一事实来源）
+
+验收项在原有 Markdown 上**只增加一个 HTML 注释**，渲染后不可见，机器可读：
+
+```markdown
+- [x] 覆盖率不低于上一卡 <!-- check: uv run pytest -q --cov-report=term -->
+- [x] 引擎零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/ -->
+- [x] 本批变异 survived = 0 <!-- check: uv run python scripts/mutmut_scope.py --run batch11 -->
+- [ ] 夜间变异全绿 ⚠️ BLOCKED: runner 资源不足 <!-- blocked-by: mutation.yml#run-123 -->
+```
+
+判定规则：
+
+| 卡片写法 | 判定 | 处理 |
+|---|---|---|
+| `- [x] ... <!-- check: CMD -->` | **通过** 当且仅当 `CMD` 退出码 0 | 通过写 `pass`，否则 `fail` |
+| `- [ ] ... <!-- check: CMD -->` | 未完成 | 只记录，不判失败（但卡不得为 ✅） |
+| `- [x]` 无 `check`（非 BLOCKED） | **卡片不合规** | `--strict` 下退出码 2 |
+| `- [ ] ... ⚠️ BLOCKED: 原因 <!-- blocked-by: 解除条件 -->` | 合法阻塞 | 卡状态必须为 🚧/⛔，否则不合规 |
+| `<!-- check: ... -->` 命令不在白名单 | **拒绝执行** | 退出码 2（防注入/防误跑破坏性命令） |
+
+命令白名单（前缀匹配，`card_check.py` 内 `ALLOWED_PREFIXES` 常量）：
+`uv run `、`git diff `、`git status `、`git log `、`python -c `。
+
+**退出码语义约定（关键）**：判定只看退出码，因此"应当无改动"的项**必须**写成
+`git diff --quiet -- <path>`（有改动 → 1），**禁止**写 `git diff --stat`（恒返回 0，等于永不失败）。
+`card_check.py` 对此有专门规则：出现 `--stat` 且验收项文本含"零改动/未触碰/未新增"字样 → 判不合规（退出码 2）。
+
+## 5. `scripts/card_check.py` 设计
+
+### 5.1 命令行
+
+| 参数 | 作用 |
+|---|---|
+| `--card <path>` | 校验单张卡（默认动作：只校验，不写文件） |
+| `--all` | 校验所有状态为 `✅ 已完成` 的卡（含证据存在性与 staleness） |
+| `--write-evidence` | 执行 check 并生成/覆盖 `docs/evidence/<card-stem>.md` |
+| `--strict` | 无 `check` 标注即失败（CI 使用此模式） |
+| `--list-checks` | 干跑：只打印将要执行的命令与其归类，不执行 |
+| `--base <ref>` | 范围比对基线（默认 `origin/main`；`--scope` 时使用） |
+| `--scope` | 断言 `git diff --name-only <base>...HEAD` ⊆ 卡片 §2 文件清单 |
+| `--json` | 机器可读输出（供后续脚本/gate 使用） |
+
+### 5.2 退出码（契约，测试必须钉死）
+
+| 码 | 含义 |
+|---|---|
+| 0 | 全部通过且合规 |
+| 1 | 合规，但至少一条 `check` 失败 |
+| 2 | 卡片不合规（缺 `check`、非白名单命令、BLOCKED 与状态矛盾） |
+| 3 | 证据缺失或 stale（`card_sha256` 不匹配）、豁免过期 |
+| 4 | 用法错误（文件不存在、参数冲突） |
+
+### 5.3 证据文件（必须**确定性**，否则每次跑都产生 diff 噪声）
+
+规范：一个卡一个文件，路径固定 `docs/evidence/<card-stem>.md`，**只允许由脚本生成**。
+
+```markdown
+<!-- generated: do not edit by hand; run: uv run python scripts/card_check.py --card <path> --write-evidence -->
+# 证据 · 卡 6b
+
+- card: docs/task-cards/card-6b-evidence-gate.md
+- card_sha256: 5f1c...（卡片文件字节的 sha256）
+- tool_version: 1
+- result: pass
+
+| # | 验收项 | 命令 | 退出码 | 结论 | 输出摘要(sha256/前 3 行) |
+|---|---|---|---|---|---|
+| 1 | 覆盖率不低于上一卡 | uv run pytest -q ... | 0 | pass | 8ed2... |
+```
+
+硬性要求（写进 `docs/evidence/README.md`）：
+1. **禁止时间戳、绝对路径、随机顺序**（同一代码状态下重跑必须字节相同 → 测试 `test_evidence_is_deterministic`）；
+2. 长输出只留**前 3 行 + 全量 sha256**（防证据文件膨胀，同时可复核）；
+3. 卡片内容任何改动（哪怕一个空格）→ `card_sha256` 变化 → 旧证据立刻 stale。
+
+### 5.4 豁免（回填期唯一逃生门，且会自动失效）
+
+`docs/evidence/exemptions.txt`，制表符分隔三列：
+
+```
+card-4-1	2026-12-31	历史卡，回填排期见 README
+```
+
+规则：`--all/--strict` 忽略豁免期内的卡；**到期日已过 → 退出码 3**（强制还债，不允许无限豁免）。
+
+## 6. 状态机（写进模板与 README）
+
+| 状态 | 允许进入的条件（机器判定） | 禁止 |
+|---|---|---|
+| 📝 待批准 | 文件存在 | 写业务代码（AGENTS 既有约束） |
+| 🚧 进行中 | — | 声称完成 |
+| ✅ 已完成 | `--strict` 通过 且 `--write-evidence` 产物已提交 且 无 BLOCKED 项 | 文字结账、挂后续卡 |
+| ⛔ 阻塞 | 至少一条 BLOCKED 且 `blocked-by` 指明的 workflow/issue 可解析 | 与 ✅ 同时出现 |
+
+## 7. CI 接入
+
+`.github/workflows/card-evidence.yml`：
+
+- 触发：`pull_request` 且改动命中 `docs/task-cards/**` / `docs/evidence/**` / `scripts/card_check.py` / `templates/task-card.md`；
+- 步骤：setup uv → `uv run python scripts/card_check.py --all --strict` → 断言 `git status --porcelain docs/evidence/` 为空（**证据必须由提交带来，不能 CI 现场生成**）；
+- 超时 10 分钟；`ci.yml` 增加该 job（保持两个 required check：`quality-gate`、`card-evidence`）。
+
+## 8. 需要你在 GitHub 手工完成（我无权修改）
+
+1. Settings → Branches → `main` 保护：required checks = `quality-gate`、`card-evidence`；**关闭 admin bypass**；
+2. Settings → Actions → 允许 `mutation.yml`（否则夜间变异永不触发，卡 5 的"待测量"永远无法结清）；
+3. 合并策略改为 squash（避免 `--no-verify` 本地提交绕过 pre-commit 混入历史）。
+
+## 9. 回填清单（本卡交付的一部分）
+
+| 卡片 | 处理 | 方式 |
+|---|---|---|
+| 4-11、4-6、4-12 | 立即回填（命令现成、耗时短） | `--write-evidence` 生成后提交 |
+| 4-1、4-1b、4-2、4-3、4-4、4-5、4-7、4-8、4-9 | 补 `<!-- check -->` 标注 + 豁免至 2026-12-31 | `exemptions.txt` |
+| 卡 5 | 保持 🚧，验收项全部改写为 `--run batchN` 命令 | 本卡内完成 |
+
+## 10. 验收标准 (Acceptance Criteria)
+
+- [ ] `scripts/card_check.py` 支持 §5.1 全部参数，退出码与 §5.2 完全一致 <!-- check: uv run pytest tests/test_card_check.py -q -->
+- [ ] 本卡自身通过严格校验（演示新规可用） <!-- check: uv run python scripts/card_check.py --card docs/task-cards/card-6b-evidence-gate.md --strict -->
+- [ ] 全部已完卡通过 `--all --strict`（含豁免逻辑） <!-- check: uv run python scripts/card_check.py --all --strict -->
+- [ ] 证据生成具备确定性（同状态重跑字节相同） <!-- check: uv run pytest tests/test_card_check.py -q -k deterministic -->
+- [ ] 无 `check` 标注的 `[x]` 会被判不合规 <!-- check: uv run pytest tests/test_card_check.py -q -k missing_check_exits_2 -->
+- [ ] 豁免过期会被判失败 <!-- check: uv run pytest tests/test_card_check.py -q -k expired_exemption -->
+- [ ] `uv run ruff check .` / `uv run ruff format --check .` / `uv run mypy .` 全绿 <!-- check: uv run mypy . -->
+- [ ] `uv run lint-imports` 契约不破 <!-- check: uv run lint-imports -->
+- [ ] 全量测试通过，覆盖率不低于上一卡 <!-- check: uv run pytest -q -->
+- [ ] 未新增依赖 <!-- check: git diff --quiet -- pyproject.toml uv.lock -->
+- [ ] 未触碰业务代码 <!-- check: git diff --quiet -- src/ -->
+
+## 11. 实现约束 (Constraints)
+
+- 语法：Python 3.11+，禁止 `typing.List/Dict/Optional`；
+- 数据建模：解析结果用 `@dataclass(frozen=True, slots=True)`（`AcceptanceItem` / `CheckResult` / `Evidence`）；
+- 分支：多状态分发用 `match/case`，圈复杂度 ≤ 10、嵌套 ≤ 3；
+- 日志：用 `logging`，禁止 `print()`（结果输出走 `sys.stdout` 明确写出，不视为调试）；
+- 子进程：`subprocess.run(..., shell=False, capture_output=True, timeout=...)`，**必须带 timeout**（默认 600s）；
+- 测试：结构相似用例必须 `@pytest.mark.parametrize`；临时卡文件用 `tmp_path` 生成，不落仓库；
+- 分层：`scripts/` 不进 `src/` 包，脚本不得 import `structure_sentinel.*`（保持零耦合）。
+
+## 12. 风险与回退
+
+| 风险 | 处理 |
+|---|---|
+| 卡片命令在 Windows/Linux 行为不一致（路径分隔符、`git diff` 输出） | 只做**退出码**判定；"无改动"类一律 `--quiet`，需要区分"有改动"时用 `--exit-code`，不解析输出文本 |
+| 证据文件与代码双改产生大量 diff 噪声 | 确定性证据 + 前 3 行摘要，单文件通常 < 1 KB |
+| 存量 12 张卡一次回填成本高 | 分批：3 张立即回填，其余走带到期日的豁免（§9） |
+| 有人删掉 `check` 标注来绕过 | 缺标注 = 退出码 2（比"命令失败"更早红），CI 直接拦 |
+
+**回退**：删除 `.github/workflows/card-evidence.yml`、`scripts/card_check.py`、`docs/evidence/**`，并把 README §三 恢复为文字 DoD；`templates/task-card.md` 的语法段可保留（纯文档，无副作用）。
+
+## 13. 预估
+
+**2–3 天**：脚本 1d（解析/执行/证据/staleness/scope 比对）、测试 0.5d、模板与 README 0.5d、CI + 回填 0.5d。
+
+## 14. 修订记录
+
+| # | 决策 | 原因 |
+|---|---|---|
+| 1 | 证据文件**禁止时间戳** | 时间戳让每次重跑都产生 diff，违背"确定性证据"目标 |
+| 2 | 豁免必须带**到期日** | 否则 `exemptions.txt` 会变成新的自评逃生门，与卡目标矛盾 |
+| 3 | 命令加**前缀白名单** | 卡片是文本文件，任意命令执行有风险；且能防"用 `rm`/`curl` 假装检查" |
+| 4 | `--scope` 作为可选而非默认 | 本地无 `origin/main` 时不应阻断；CI 显式传 `--base` |
+

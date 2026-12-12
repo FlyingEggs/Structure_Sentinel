@@ -23,6 +23,8 @@
 | 4-10 | [card-4-10-live-trader-gated.md](card-4-10-live-trader-gated.md) | LiveTrader + 实盘灰度 | 4-3/4-4/4-6/4-7 | 待评估 | **禁止开工（需二次批准）** |
 | 4-11 | [card-4-11-combined-risk.md](card-4-11-combined-risk.md) | 组合级风控（跨品种总风险/单品种上限/相关性归零保护） | 4-6 | 3–5d | ✅ 已完成（857 tests / 98.53%） |
 | 5 | [card-5-mutation-debt.md](card-5-mutation-debt.md) | 变异债务 387 → 0（11 批 + CI 流水线） | — | 10–15d | 🚧 进行中（4 批清零 547 killed；CI 已接管大批次） |
+| 6b | [card-6b-evidence-gate.md](card-6b-evidence-gate.md) | 证据门禁（卡片即代码，堵死自评结账） | — | 2–3d | 📝 待批准 |
+| 6a | — | 门禁内容加固（覆盖率/diff 覆盖/契约/参数快照/ruff+mypy 收紧） | 6b | 3–4d | 📝 待起草（**必须排在 6b 之后**） |
 
 ## 二、依赖图与关键路径
 
@@ -45,13 +47,16 @@
 
 ## 三、每卡通用完成定义（DoD）
 
+> 卡 6b 落地后，本节每条都会绑定机器判定命令（`<!-- check: ... -->`）；无命令的条目必须标 `⚠️ BLOCKED`。
+> 在那之前，以下顺序是**人肉执行**的临时约定。
+
 1. `uv run pytest` 全绿，覆盖率不低于上一卡（当前基线 97.99%）
 2. `uv run ruff check .` / `uv run ruff format --check .` / `uv run mypy .` 全绿
 3. `uv run lint-imports` 通过（分层契约不被破坏）
 4. 新增模块 `uv run mutmut run <新增变异体>` → survived = 0
-5. `git diff --stat` 与卡片「修改范围」一致，无越界文件
+5. `git diff --quiet -- src/structure_sentinel/engine/` 通过（引擎零改动）且 `git diff --name-only` ⊆ 卡片 §2
 6. 未新增 `skip` / `xfail` / 裸 `mock.patch` / `print`
-7. 未新增依赖（`pyproject.toml` 的 dependencies 不变）
+7. 未新增依赖（`git diff --quiet -- pyproject.toml uv.lock`）
 
 ## 四、跨卡通用禁止清单
 
