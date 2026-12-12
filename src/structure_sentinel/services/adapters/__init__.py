@@ -26,6 +26,7 @@ from structure_sentinel.models.contracts import (
 )
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.services.adapters.btc import BTC_PARAMS, BtcAdapter
+from structure_sentinel.services.adapters.eth import ETH_PARAMS, EthAdapter
 from structure_sentinel.services.adapters.params_io import load_instrument_params
 from structure_sentinel.services.adapters.us_stock import US_INSTRUMENTS, UsStockAdapter
 from structure_sentinel.services.gates import (
@@ -87,6 +88,7 @@ class _Registration:
 
 _REGISTRY: dict[str, _Registration] = {
     "btc": _Registration(params=BTC_PARAMS, factory=BtcAdapter),
+    "eth": _Registration(params=ETH_PARAMS, factory=EthAdapter),
     **{
         name: _Registration(params=params, factory=UsStockAdapter)
         for name, params in US_INSTRUMENTS.items()

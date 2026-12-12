@@ -88,8 +88,8 @@ def _payloads(coinglass_payloads: Any) -> dict[str, Mapping[str, Any]]:
 
 
 def test_registry_exposes_supported_instruments() -> None:
-    """品种清单必须显式暴露（BTC + 四个美股标的）。"""
-    assert available_instruments() == ("btc", "googl", "msft", "nvda", "tsla")
+    """品种清单必须显式暴露（BTC + ETH + 四个美股标的）。"""
+    assert available_instruments() == ("btc", "eth", "googl", "msft", "nvda", "tsla")
 
 
 def test_unknown_instrument_is_rejected() -> None:

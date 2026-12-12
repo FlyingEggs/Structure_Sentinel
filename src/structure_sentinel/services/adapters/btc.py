@@ -1,9 +1,11 @@
-"""BTC 适配器：Coinglass 清算热图 + 资金费率/CVD/ETF → 标准 ``EngineInput``。
+"""加密品种适配器：Coinglass 清算热图 + 资金费率/CVD/ETF → 标准 ``EngineInput``。
 
 口径说明：
 - 清算热图只给「价格 → 强度」，方向按现价上下推断（沿用 ``sources/coinglass.py`` 约定）；
 - CoinGlass 不提供 ``consumed_ratio``，统一置 0（跨快照差分留待后续版本）；
-- 质量分只统计"必填字段是否就位"，不评价数据好坏（坏数据由阈值判断）。
+- 质量分只统计"必填字段是否就位"，不评价数据好坏（坏数据由阈值判断）；
+- 本模块提供 ``CryptoAdapter`` 基类：BTC 与 ETH 共用同一条供数/解析路径，
+  品种差异只来自 ``InstrumentParams``（symbol / exchange / 风控参数），禁止写品种分支。
 """
 
 from __future__ import annotations
@@ -64,16 +66,22 @@ BTC_CONSTRAINTS = TradingConstraints(
     next_rollover_date=None,
 )
 
+# 加密品种共用同一交易约束（同为 Binance USDT 永续：7×24、T+0、无涨跌停）。
+CRYPTO_CONSTRAINTS = BTC_CONSTRAINTS
+
 SESSION_LABEL = "24x7"
 _DATA_SOURCES = ("coinglass",)
 
 
-class BtcAdapter:
-    """BTC 适配器；数据源、传输与时钟都可注入，默认走 CoinGlass + 系统 UTC 时钟。"""
+class CryptoAdapter:
+    """加密品种通用适配器；数据源、传输与时钟都可注入，默认走 CoinGlass + 系统 UTC 时钟。"""
+
+    constraints: TradingConstraints = CRYPTO_CONSTRAINTS
+    data_sources: tuple[str, ...] = _DATA_SOURCES
 
     def __init__(
         self,
-        params: InstrumentParams = BTC_PARAMS,
+        params: InstrumentParams,
         *,
         api_key: str | None = None,
         transport: HttpTransport | None = None,
@@ -96,12 +104,12 @@ class BtcAdapter:
         snapshot = self._source().fetch()
         return EngineInput(
             market=snapshot,
-            constraints=BTC_CONSTRAINTS,
+            constraints=self.constraints,
             quality=self._quality(snapshot),
         )
 
     def session_state(self, now: datetime) -> SessionState:
-        """BTC 7×24 连续交易，任何时刻都开市。"""
+        """加密市场 7×24 连续交易，任何时刻都开市。"""
         return SessionState(is_open=True, label=SESSION_LABEL)
 
     def event_windows(self) -> tuple[EventWindow, ...]:
@@ -145,7 +153,30 @@ class BtcAdapter:
     def _quality(self, snapshot: MarketSnapshot) -> DataQuality:
         filled = (snapshot.as_of, snapshot.price, snapshot.zones, snapshot.funding)
         return DataQuality(
-            sources=_DATA_SOURCES,
+            sources=self.data_sources,
             staleness_seconds=compute_staleness(snapshot.as_of, self._clock()),
             completeness=sum(1 for value in filled if value) / len(filled),
+        )
+
+
+class BtcAdapter(CryptoAdapter):
+    """BTC 适配器（参数默认值即 ``BTC_PARAMS``，其余行为全部继承）。"""
+
+    constraints = BTC_CONSTRAINTS
+
+    def __init__(
+        self,
+        params: InstrumentParams = BTC_PARAMS,
+        *,
+        api_key: str | None = None,
+        transport: HttpTransport | None = None,
+        clock: Callable[[], datetime] | None = None,
+        source_factory: SourceFactory = CoinGlassSource,
+    ) -> None:
+        super().__init__(
+            params,
+            api_key=api_key,
+            transport=transport,
+            clock=clock,
+            source_factory=source_factory,
         )
