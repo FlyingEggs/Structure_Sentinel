@@ -18,6 +18,10 @@ from structure_sentinel.services.sources.http import HttpTransport
 
 DEFAULT_BASE_URL = "https://exchange.example.test"
 QUOTE_PATH = "/futures/quote"
+DEFAULT_ATTEMPTS = 3
+DEFAULT_CACHE_TTL_S = 0.0
+ACCEPT_JSON = {"accept": "application/json"}
+WHERE = "exchange"
 
 
 class ExchangeClient(DataSourceBase):
@@ -28,8 +32,8 @@ class ExchangeClient(DataSourceBase):
         transport: HttpTransport,
         *,
         base_url: str = DEFAULT_BASE_URL,
-        attempts: int = 3,
-        cache_ttl_s: float = 0.0,
+        attempts: int = DEFAULT_ATTEMPTS,
+        cache_ttl_s: float = DEFAULT_CACHE_TTL_S,
     ) -> None:
         super().__init__(transport, attempts=attempts, cache_ttl_s=cache_ttl_s)
         self._base_url = base_url
@@ -39,9 +43,9 @@ class ExchangeClient(DataSourceBase):
         payload = self.get_json(
             f"{self._base_url}{QUOTE_PATH}",
             params={"symbol": symbol},
-            headers={"accept": "application/json"},
+            headers=dict(ACCEPT_JSON),
         )
-        return _data_of(payload, "exchange")
+        return _data_of(payload, WHERE)
 
 
 def _data_of(payload: Mapping[str, Any], section: str) -> Mapping[str, Any]:

@@ -8,16 +8,23 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any
 
 import pytest
 
-from structure_sentinel.models.contracts import CapitalFlow, TradingConstraints
+from structure_sentinel.models.contracts import (
+    CapitalFlow,
+    InstrumentParams,
+    TradingConstraints,
+)
 from structure_sentinel.models.market import LiquidationZone
 from structure_sentinel.services.adapters.commodity import (
     COMMODITY_INSTRUMENTS,
     CommodityAdapter,
+    _flag,
+    _multiplier,
 )
 from structure_sentinel.services.adapters.metal import (
     CONTRACT_SIZE_OZ,
@@ -299,3 +306,73 @@ def test_client_custom_base_url_is_honoured() -> None:
     CftcClient(transport, base_url="https://local.test").fetch("GC")
 
     assert transport.requests[0][0].startswith("https://local.test")
+
+
+# —— 模块常量契约：把 `_metal_params` / `_commodity_params` 的构造纳入覆盖 ——
+
+
+def test_metal_param_templates_are_exact() -> None:
+    """两个金属品种的参数模板逐字段固定（改一个字段就得改测试）。"""
+    expected_gold = InstrumentParams(
+        instrument="gold",
+        asset_class="METAL",
+        symbol="XAUUSD",
+        exchange="COMEX",
+        timeframe="SWING",
+        max_leverage=2.0,
+        max_risk_per_trade_pct=0.02,
+        max_position_pct=0.10,
+        stop_distance_pct=0.008,
+        time_stop_days=5,
+        anchor_symbols=("REAL_YIELD",),
+        blackout_events=("FOMC", "CPI"),
+        fuel_min_strength=2.1e8,
+    )
+    expected_xag = replace(expected_gold, instrument="xag", symbol="XAGUSD")
+
+    assert METAL_INSTRUMENTS == {"gold": expected_gold, "xag": expected_xag}
+
+
+def test_commodity_param_templates_are_exact() -> None:
+    """商品参数模板：ATR 止损、10 天时间止损、更低的仓位上限。"""
+    expected_rebar = InstrumentParams(
+        instrument="rebar",
+        asset_class="COMMODITY",
+        symbol="RB",
+        exchange="SHFE",
+        timeframe="SWING",
+        max_leverage=2.0,
+        max_risk_per_trade_pct=0.02,
+        max_position_pct=0.08,
+        stop_distance_pct=0.02,
+        time_stop_days=10,
+        anchor_symbols=("DXY",),
+        blackout_events=("USDA", "OPEC"),
+        stop_method="ATR",
+        atr_multiplier=2.5,
+        fuel_min_strength=5000.0,
+        blackout_minutes_before=30,
+        blackout_minutes_after=30,
+    )
+    expected_meal = replace(expected_rebar, instrument="soybean_meal", symbol="M")
+
+    assert COMMODITY_INSTRUMENTS == {
+        "rebar": expected_rebar,
+        "soybean_meal": expected_meal,
+    }
+
+
+def test_multiplier_and_flag_are_exact() -> None:
+    """合约乘数与布尔标记必须精确（错一位就是名义额量级错误）。"""
+    assert _multiplier("rebar") == pytest.approx(10.0)
+    assert _multiplier("soybean_meal") == pytest.approx(10.0)
+    assert _flag({"is_holiday_eve": True}, "is_holiday_eve") is True
+    assert _flag({"is_holiday_eve": False}, "is_holiday_eve") is False
+
+
+@pytest.mark.parametrize("value", ["yes", 1, None])
+def test_flag_rejects_non_boolean(value: Any) -> None:
+    with pytest.raises(Exception) as error:
+        _flag({"is_holiday_eve": value}, "is_holiday_eve")
+
+    assert "is_holiday_eve" in str(error.value)

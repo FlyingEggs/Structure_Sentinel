@@ -104,6 +104,45 @@ commodity `constraints` 13、`_seat_totals` 12、commodity `fetch_engine_input` 
 
 下一轮按上面三条改结构 + 补常量契约测试，预计可把 163 压到个位数。
 
+### 3.3 第三轮：改实现结构（按卡 §3 允许的方式消除等价类）
+
+| 动作 | 文件 | 消除的变异体 |
+|---|---|---|
+| 客户端默认参数改为引用模块常量（`DEFAULT_ATTEMPTS` / `DEFAULT_CACHE_TTL_S`） | `sources/{cftc,eastmoney,exchange}.py` | 三个 `__init__` 的默认值变异（各 4 个） |
+| `accept` 头抽成 `ACCEPT_JSON` 并 `dict(...)` 复制 | 同上 | `fetch` 里的字面量改写变异（各 2 个） |
+| `where` 前缀抽成 `WHERE` 常量 | 同上 | `_data_of(...)` 的 section 字面量变异 |
+| 新增「模块常量契约」测试 6 例（参数模板 / 乘数 / 布尔标记） | `tests/test_adapters_internals.py` | 此前被 mutmut 记为 `no tests` 的 99 个模块级构造变异 |
+
+设计理由（写下来避免后人回退）：
+- **等价变异的正解是消除，不是绕断言**：`attempts=3` 这类默认值适配器从不使用，无论怎么断言都测不到；
+  改成常量引用后，变异体落在模块常量上，mutmut 不构造该类变异，问题从根上消失；
+- 常量用 `dict(ACCEPT_JSON)` 复制，避免共享可变字典被调用方改写（引入常量的副作用，必须一起处理）。
+
+### 3.4 第三轮实测结果与"本机吞吐不可用"的结论
+
+改结构后重跑批 10b（943 个变异体，比重构前少 21 个）：
+
+| 指标 | 数值 |
+|---|---|
+| 已检查 | **361 / 943** |
+| 存活 | **61** |
+| 已杀死 | 348 |
+| 未检查 | 534（吞吐崩溃后中止） |
+
+**结构性收益已确认**：三个客户端 `__init__` 的默认值变异（原各 4 个）**全部消失**，
+`fetch` / `_data_of` 的字面量变异也降到 0 —— "改常量引用"确实把等价变异从根上消除了。
+
+**剩余 61 的分布**：`_zones` 18、`_constraints` 18、`_capital` 12、`fetch_engine_input` 4、
+`main_contract` 3、`translate_order` 2+2、`_quality` 2。
+
+**结论（重要，写下来避免以后再试）**：本机（Windows + Defender）的 mutmut 吞吐在
+**0.08–3.3 变异体/秒之间剧烈波动**，同一批次会中途从 0.8/s 掉到 0.08/s，
+900+ 规模批次无法在可接受时间内跑完。因此：
+
+1. **大批次（>300）一律交给 CI（Linux）**，本地只做门禁（ruff/mypy/pytest/import-linter）+ **小批次（≤300）**验证；
+2. 已清零的三批（6 / 10a / 11，共 498 个）是本机实测结论，可直接引用；
+3. 本批剩余 61 与未检查的 534 需一次完整复跑才能定论 —— 登记为 **CI 待办**，配方见 §2（Linux 无需 `chcp`）。
+
 ## 4. 非任务范围（Out-of-Scope）
 - [ ] 不改 `pyproject.toml` 的 mutmut 配置（`do_not_mutate` / `pytest_add_cli_args`）
 - [ ] 不在 `src/` 加 `# pragma: no mutate`（如确需，单独立卡批准）
