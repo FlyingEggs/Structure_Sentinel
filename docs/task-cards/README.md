@@ -15,7 +15,7 @@
 | 4-3 | [card-4-3-execution-risk-gate-paper.md](card-4-3-execution-risk-gate-paper.md) | RiskGate + PaperTrader + trade_log | 4-2 | 3–5d | ✅ 已完成（372 tests / 执行层 3 个等价已记录） |
 | 4-4 | [card-4-4-discipline-tail-risk-state.md](card-4-4-discipline-tail-risk-state.md) | L9/L10 + `data/state` 落盘 | 4-3 | 2–3d | ✅ 已完成（424 tests / 三个新模块变异 0 幸存） |
 | 4-5 | [card-4-5-us-stock-adapter.md](card-4-5-us-stock-adapter.md) | 美股 adapter（GEX） | 4-1b、4-2 | 3–5d | ✅ 已完成（501 tests / 本卡 6 模块变异 0 幸存 / 引擎零 diff） |
-| 4-6 | [card-4-6-metal-commodity-adapter.md](card-4-6-metal-commodity-adapter.md) | 黄金 + 商品期货 adapter（夜盘/涨跌停/合规） | 4-3、4-5 | 5–8d | 待批准 |
+| 4-6 | [card-4-6-metal-commodity-adapter.md](card-4-6-metal-commodity-adapter.md) | 黄金 + 商品期货 adapter（夜盘/涨跌停/合规） | 4-3、4-5 | 5–8d | ✅ 已完成（815 tests / 98.47% / 引擎零改动） |
 | 4-7 | [card-4-7-backtest-infrastructure.md](card-4-7-backtest-infrastructure.md) | 回测基建（回放 + 成本 + 指标 + 清单）**v2** | 4-3、4-8 | 6–10d | ✅ 已完成（659 tests / 98.52% / 变异挂卡 5 批 8） |
 | 4-12 | [card-4-12-backtest-honesty-audit.md](card-4-12-backtest-honesty-audit.md) | 回测诚实性审计（P0/P1 分级） | 4-7 | 4–6d | ✅ 已完成（738 tests / 作弊必被抓） |
 | 4-8 | [card-4-8-macro-market-state.md](card-4-8-macro-market-state.md) | L0/L0.5（macro + ADX/结构） | 4-2 | 2–3d | ✅ 已完成（581 tests / 十层闭环；变异复跑挂卡 5 批 7） |

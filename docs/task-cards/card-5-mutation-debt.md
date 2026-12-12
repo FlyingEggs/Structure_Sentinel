@@ -34,6 +34,7 @@
 | 批 7 | `engine/layers/trend.py`、`engine/layers/market_state.py`、`services/sources/fred.py` | 435 个 → 0 | 卡 4-8 遗留：已跑出 15 个幸存者并逐条补测（见卡 4-8 §8），但全量复跑需 ~1h/本机。**收窄配方**：临时把 `source_paths` 设为本批 3 个文件、`also_copy = ["data/", "src/"]`（否则 sandbox 缺模块无法 import）、`pytest_add_cli_args_test_selection` 设为本批 3 个测试文件；跑完 `git checkout -- pyproject.toml` |
 | 批 8 | `backtest/`（loader/costs/metrics/manifest/export/report/runner） | 待测 → 0 | 卡 4-7 遗留：本机跑不动全量，按批 7 的收窄配方（`source_paths` 指向 `src/structure_sentinel/backtest`，测试选择指向 `tests/test_backtest_*.py`）在 CI 复跑 |
 | 批 9 | `backtest/audit/`（types/stats/七项检验/report） | 待测 → 0 | 卡 4-12 遗留：同批 8 配方；`source_paths` 指向 `src/structure_sentinel/backtest/audit`，测试选择指向 `tests/test_backtest_audit_*.py` |
+| 批 10 | `adapters/metal.py`、`adapters/commodity.py`、`adapters/parsing.py`、`services/session_rules.py`、`sources/{cftc,eastmoney,exchange}.py` | 待测 → 0 | 卡 4-6 遗留：`source_paths` 指向这批 7 个文件，测试选择指向 `tests/test_adapters_{metal,commodity,parsing}.py` + `tests/test_session_rules.py`；`also_copy` 仍需带 `src/` |
 
 ## 2. 每批的固定动作
 - [ ] `uv run mutmut show <mutant>` 逐条看清"变异改了什么"

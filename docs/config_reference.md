@@ -96,3 +96,32 @@
 2. 手续费与资金费从**净收益**里扣，价差滑点已含在成交价内（不重复扣）；
 3. `declared=False` 时卡 4-12 判 `NOT VERIFIED`——**零成本 ≠ 成本已核验**；
 4. CLI 对应参数：`--spread-bps` / `--commission-bps` / `--adverse-fill`。
+
+## 9. 金属与商品期货的品种口径（卡 4-6）
+
+### 9.1 交易时段（UTC）
+
+| 类别 | 窗口 | 说明 |
+|---|---|---|
+| 金属（gold/xag） | `07:00–21:00` | 伦敦/纽约时段；其余闭市 |
+| 商品（rebar/soybean_meal） | `01:00–07:00` + `13:00–15:00` | 日盘 09:00–15:00 CST、夜盘 21:00–23:00 CST |
+| 加密（btc/eth） | `00:00–24:00` | 7×24 |
+
+`is_holiday_eve=True` 时**夜盘一律关闭**（起点 ≥12:00 的窗口），日盘照常。
+
+### 9.2 合约乘数（每手标的数量）
+
+| 品种 | 乘数 | 位置 |
+|---|---|---|
+| rebar（螺纹钢） | 10 吨/手 | `commodity.CONTRACT_MULTIPLIERS` |
+| soybean_meal（豆粕） | 10 吨/手 | 同上 |
+| gold（黄金） | 100 盎司/手 | `metal.CONTRACT_SIZE_OZ` |
+
+名义额 = 持仓变化（手） × 乘数 × 最新价。**改乘数只改这两处常量**，不要散落到代码里。
+
+### 9.3 合规状态
+
+商品期货 `compliance_status="REPORT_REQUIRED"`，是否放行由 `RiskGate` 依
+`params.programmatic_report_filed` 判定：实盘未报备 → `REJECT("COMPLIANCE_NOT_FILED")`；
+纸交易放行但 `reason="PAPER_BYPASS_COMPLIANCE"`（写进日志，便于复盘）。
+品种 JSON 里把 `programmatic_report_filed` 改成 `true` 才会放行实盘。

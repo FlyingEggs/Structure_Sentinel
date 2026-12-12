@@ -1,6 +1,6 @@
 # 卡 4-6 · 黄金 + 商品期货适配器（CFTC / 席位 / 夜盘 / 合规）
 
-- **状态**：待批准
+- **状态**：✅ 已完成（2026-10-13；815 tests / 98.47% / 引擎零改动）
 - **前置**：4-3（RiskGate 合规闸门）、4-5（客户端风格）
 - **解锁**：实盘卡 4-10
 - **方案依据**：`docs/architecture.md` §3.1 §3.3 §7.1 §8 §9
@@ -64,3 +64,38 @@
 
 ## 6. 回退方案
 删除两个 adapter 与注册表 4 行即可回退；约束数据缺失时 `quality_gate` 会拒绝交易，不会产生"裸奔下单"。
+
+## 7. 实现记录与验收数据（实现期）
+
+| # | 偏差/决策 | 原因 |
+|---|---|---|
+| 1 | 新增 `services/session_rules.py`（卡 §2 未列） | 金属（伦敦/纽约）与商品（日盘+夜盘）都要用同一套时段判定；放进适配器就是两份真相 |
+| 2 | 新增 `services/adapters/parsing.py`（卡 §2 未列） | 两个新适配器的字段校验口径必须一致；`us_stock` 暂保留自己的实现（后续统一收敛），已登记技术债 |
+| 3 | 金属**复用** `ExchangeClient` 取报价（CFTC 不含价格） | 不伪造价格：CFTC 只给持仓，价位必须来自行情；因此多一个 fixture `exchange_quote_gold.json` |
+| 4 | 燃料方向约定：**净多 → 上方**（`side="long"`） | 多头持仓堆积在上方形成获利/止损抛压；与加密清算图"多单在下方"不同，已在模块 docstring 写明 |
+| 5 | 席位一致度阈值 `CAUTION_RATIO=10%` | 两侧差距 ≤10% 视为 `SPLIT`；常量集中，不散落魔数 |
+| 6 | 合约乘数表 `CONTRACT_MULTIPLIERS`（螺纹/豆粕各 10 吨/手） | 卡 §4 要求"乘数换算并注明位置"，表即位置；缺配品种直接报错 |
+| 7 | 注册表断言改为精确 10 元组；`adapter_for("gold")` 用例改用未注册的 `wheat` | gold 已注册，原用例失效；仍保持**精确元组**（不弱化为子集） |
+| 8 | 架构测试抓到 `session_rules.py` 文档里的"黄金"字样 | `test_engine_layer_has_no_instrument_names` 生效，改文案为"金属"——铁律按设计工作 |
+
+**验收数据**：`uv run pytest` → **815 passed / 覆盖率 98.47%**（卡要求 ≥96%）；
+`ruff check` 0；`ruff format --check` 通过；`mypy` 128 文件 0 issue；`lint-imports` 6 条契约 KEPT；
+**`git diff --stat src/structure_sentinel/engine/` 为空**（引擎零改动）。
+
+新增模块覆盖率：`parsing.py` 100%、`session_rules.py` 100%、`metal.py` 95%、`commodity.py` 97%、
+三个数据源客户端 95%（各 1 行：`data` 非对象的错误分支）。
+
+**验收项对照**：
+| 卡 §5 要求 | 结果 |
+|---|---|
+| 黄金净多增加 → `unconsumed_above_usd > 0` | ✅ 净多 zone 落在 `high` 上方，`side="long"` |
+| ETF 流出 → `etf_gold_flow < 0` | ✅ `-40,800,000` 原样透传 |
+| 商品席位净多 → 上方燃料 | ✅ 名义额 = 8000 手 × 10 × 3450 |
+| 展期 BACK → 资金面正向 | ✅ `roll_yield=0.118`、`term_structure=BACKWARDATION` |
+| 夜盘 22:00（交易日）可交易 / 节前关闭 | ✅ `session_state` 五档用例 |
+| rebar 约束 7.0 / 0.12 / `REPORT_REQUIRED` | ✅ 逐项断言 |
+| RiskGate：实盘 `COMPLIANCE_NOT_FILED` / 纸面 `PAPER_BYPASS_COMPLIANCE` | ✅ 联动用例 |
+| `translate_order` 带 `contract_month` | ✅ 默认主力 `RB2605`，可覆盖为 `RB2610` |
+
+**未覆盖（8 行，均为可选字段/防御分支）**：`commodity.py` 117/150/154/224、`metal.py` 104/138/142/175。
+这些分支没有独立行为（可选规则字段为 None 时的取值），构造"半坏数据"去覆盖反而会掩盖真实错误路径，故保留。
