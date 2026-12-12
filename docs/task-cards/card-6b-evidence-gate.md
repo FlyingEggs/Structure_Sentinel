@@ -20,6 +20,9 @@
 > **额外发现（2026-10-13 起草时）**：本仓**从未推送过**（`git remote -v` 为空），所有 CI 门禁至今从未真实运行。
 > 因此本卡 §8 追加了"推送 → 跑绿一次 → 再开保护"的正确顺序，否则 required checks 选不到、或一开就锁死 `main`。
 
+> **已解除（2026-12-12）**：仓库 `github.com/FlyingEggs/Structure_Sentinel`（public）已建，`main@4d0b804` 已推送并绑定 upstream，
+> CI run #1 **23 秒通过**（`quality-gate / quality-gate` = success）。§8 的步 0–3 已完成，剩步 4/5/7 待你在网页操作。
+
 ## 1. 目标 (Objective)
 
 把「任务卡完成」变成**机器可判定的布尔值**：任何验收项没有 `<!-- check: 命令 -->` 标注即判卡片不合规；标 ✅ 的卡必须在 `docs/evidence/` 留下由脚本生成的证据文件，且卡片内容改动后证据自动失效（stale）→ CI 变红。
@@ -158,8 +161,8 @@ card-4-1	2026-12-31	历史卡，回填排期见 README
 | 0 | 建立 GitHub 空仓（**不要**勾 README / .gitignore / license） | 无 |
 | 1 | 本地 `git remote add origin <url>` + `git push -u origin main` | 步 0 |
 | 2 | Settings → Actions → General：确认允许 Actions（组织策略可能默认禁止） | 步 1 |
-| 3 | 等 `ci.yml` 的 `quality-gate` 在 `main` 上**跑绿一次**（名字形如 `quality-gate / quality-gate`，以 Actions 页面实际字符串为准） | 步 1 |
-| 4 | Settings → Branches → `main` 保护：required checks 先只勾 `quality-gate`，**关闭 admin bypass** | 步 3 绿 |
+| 3 | 等 `ci.yml` 的 `quality-gate` 在 `main` 上**跑绿一次** | 步 1 |
+| 4 | Settings → Branches → `main` 保护：required checks 先只勾 **`quality-gate / quality-gate`**（2026-12-12 实测确认的完整字符串，注意斜杠两侧有空格），**关闭 admin bypass** | 步 3 绿 |
 | 5 | 手动 dispatch 一次 `mutation.yml`，确认 runner 能跑（夜间 `schedule` 要求默认分支存在该文件） | 步 1 |
 | 6 | 卡 6b 合并后才把 `card-evidence` 追加为第二个 required check | 本卡实施完成 |
 | 7 | 合并策略改 squash（避免 `--no-verify` 本地提交绕过 pre-commit 进历史） | 无 |
