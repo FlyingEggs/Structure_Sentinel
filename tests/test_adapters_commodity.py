@@ -12,6 +12,7 @@ import pytest
 from structure_sentinel.execution.risk_gate import evaluate_gate
 from structure_sentinel.models.contracts import (
     GateContext,
+    OrderInstruction,
     SessionState,
     TradingConstraints,
 )
@@ -131,19 +132,23 @@ def test_capital_carries_roll_yield_and_consensus(
 def test_constraints_carry_exchange_rules(
     coinglass_payloads: Callable[[str], Mapping[str, Any]],
 ) -> None:
-    """涨跌停/保证金/换月日/合规状态必须逐项透传（拦截留给 RiskGate）。"""
+    """涨跌停/保证金/换月日/合规状态必须整对象相等（拦截仍留给 RiskGate）。"""
     adapter = _adapter(_Transport(_payloads(coinglass_payloads)))
 
     constraints = adapter.fetch_engine_input().constraints
 
-    assert constraints.price_limit_pct == pytest.approx(7.0)
-    assert constraints.margin_ratio == pytest.approx(0.12)
-    assert constraints.compliance_status == "REPORT_REQUIRED"
-    assert constraints.next_rollover_date == "2026-01-15"
-    assert constraints.leverage_cap == pytest.approx(2.0)
-    assert constraints.min_order_size == pytest.approx(1.0)
-    assert constraints.tick_size == pytest.approx(1.0)
-    assert constraints.is_holiday_eve is False
+    assert constraints == TradingConstraints(
+        trading_hours=(("01:00", "07:00"), ("13:00", "15:00")),
+        is_holiday_eve=False,
+        t_plus=0,
+        price_limit_pct=7.0,
+        margin_ratio=0.12,
+        leverage_cap=2.0,
+        min_order_size=1.0,
+        tick_size=1.0,
+        compliance_status="REPORT_REQUIRED",
+        next_rollover_date="2026-01-15",
+    )
 
 
 @pytest.mark.parametrize(
@@ -181,17 +186,22 @@ def test_holiday_eve_closes_night_session(
 def test_translate_order_carries_contract_month(
     coinglass_payloads: Callable[[str], Mapping[str, Any]], make_trade_plan: Any
 ) -> None:
-    """商品指令必须带合约月份（默认取主力）。"""
+    """商品指令必须整对象相等，且默认取主力合约。"""
     adapter = _adapter(_Transport(_payloads(coinglass_payloads)))
+    plan = make_trade_plan()
 
-    default_instruction = adapter.translate_order(make_trade_plan())
-    explicit_instruction = adapter.translate_order(
-        make_trade_plan(), main_contract="RB2610"
+    default_instruction = adapter.translate_order(plan)
+    explicit_instruction = adapter.translate_order(plan, main_contract="RB2610")
+
+    assert default_instruction == OrderInstruction(
+        symbol="RB",
+        side=plan.direction,
+        quantity=plan.position_size_pct,
+        price=plan.entry_price,
+        order_type=plan.order_type,
+        contract_month="RB2605",
     )
-
-    assert default_instruction.contract_month == "RB2605"
     assert explicit_instruction.contract_month == "RB2610"
-    assert default_instruction.symbol == "RB"
 
 
 def test_consensus_and_term_helpers_are_total() -> None:

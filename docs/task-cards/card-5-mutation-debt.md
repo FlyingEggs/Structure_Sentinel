@@ -39,7 +39,7 @@
 | 批 7 | `trend.py` + `market_state.py` + `fred.py` | 435 → 0 | 已跑出 15 个并补测；复跑待做 |
 | 批 8 | `backtest/` 核心 7 模块 | → 0 | 待跑 |
 | 批 9 | `backtest/audit/` 11 模块 | → 0 | 待跑 |
-| 批 10 | `metal`/`commodity`/`parsing`/`session_rules`/三客户端 | → 0 | 待跑 |
+| 批 10 | `metal`/`commodity`/`parsing`/`session_rules`/三客户端 | → 0 | **拆分实测**：10a（parsing+session_rules，108 个）✅ **0 存活**（37s）；10b（metal+commodity+三客户端，964 个）⚠️ **230 存活** |
 | 批 11 | `engine/layers/portfolio.py` | → 0 | ✅ **261 个 / 0 存活**（78s；补了 33 例"内部契约"测试） |
 
 ## 2. 收窄配方（已验证可用，实测 3–5 分钟/批）
@@ -59,6 +59,26 @@
 - [ ] 复跑本批 → 确认 `survived == 0`
 - [ ] 记录等价变异体（若行为确实等价，**改实现结构**而不是豁免）
 - [ ] 恢复 `pyproject.toml` 并复查全量门禁
+
+### 3.1 批 10b（230 存活）的成因与下一步打法
+
+**成因**（已按函数分组测量）：`_zones` 34、`_capital` 24、`_constraints` 23、`fetch_engine_input` 20、`_quality` 18、
+commodity `constraints` 13、`_seat_totals` 12、三个客户端的 `fetch` 各 10、客户端 `__init__` 各 5、`_consensus` 3、`text_or_none` 4。
+
+**根因**：fixture 里存在**取值相同的字段**（如 `min_order_size=1.0` 与 `tick_size=1.0`、`margin_ratio=0.1` 与 `tick_size=0.1`），
+字段名互换的变异体产出的对象**与正确结果相等**，所以整对象相等也抓不住。
+
+**打法（下一轮照做即可）**：
+1. 新增 `tests/fixtures/exchange_quote_rb_distinct.json` / `exchange_quote_gold_distinct.json`：
+   让 `price_limit_pct / margin_ratio / min_order_size / tick_size / next_rollover_date / main_contract` **两两取值不同**；
+2. 用这份 fixture 断言 `TradingConstraints` 与 `OrderInstruction` 整对象相等（现成断言只需换 fixture）；
+3. 客户端 `fetch`/`__init__`：断言**请求接线**（URL 片段、`symbol` 参数、`accept` 头、`attempts/cache_ttl` 默认值），
+   模式照抄 `tests/test_sources_clients.py`（卡 4-5 已证明有效）；
+4. `_quality`：断言 `sources` 元组与 `completeness == 1.0`，并补一条"缺一路数据 → completeness < 1"的用例；
+5. `_zones`/`_seat_totals`：让两条席位记录的 `top_share`、`net_long_change` 取值互不相同，断言 zone 的
+   `price/notional_usd/side/quality/source` **整对象**。
+
+> 经验：**fixture 取值重复是变异体的天然掩护**。写"差异化 fixture"比多写断言更有效。
 
 ## 4. 非任务范围（Out-of-Scope）
 - [ ] 不改 `pyproject.toml` 的 mutmut 配置（`do_not_mutate` / `pytest_add_cli_args`）

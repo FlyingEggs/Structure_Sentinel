@@ -9,6 +9,11 @@ from typing import Any
 
 import pytest
 
+from structure_sentinel.models.contracts import (
+    CapitalFlow,
+    OrderInstruction,
+    TradingConstraints,
+)
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.services.adapters import adapter_for, available_instruments
 from structure_sentinel.services.adapters.metal import METAL_INSTRUMENTS, MetalAdapter
@@ -97,27 +102,33 @@ def test_zone_flips_when_net_long_falls(
 
 
 def test_capital_carries_cftc_and_etf_flow(transport: _Transport) -> None:
-    """资金面：CFTC 净多 + ETF 流向（流出必须为负）+ 主动买盘/放量。"""
+    """资金面必须整对象相等（防止字段名写错却"看起来有值"）。"""
     capital = _adapter(transport).fetch_engine_input().capital
 
-    assert capital is not None
-    assert capital.cftc_net_long == pytest.approx(185000.0)
-    assert capital.etf_gold_flow == pytest.approx(-40_800_000.0)
-    assert capital.net_buy_ratio == pytest.approx(0.61)
-    assert capital.volume_change_pct == pytest.approx(8.5)
+    assert capital == CapitalFlow(
+        cftc_net_long=185000.0,
+        etf_gold_flow=-40_800_000.0,
+        net_buy_ratio=0.61,
+        volume_change_pct=8.5,
+    )
 
 
 def test_constraints_are_metal_specific(transport: _Transport) -> None:
-    """金属约束：杠杆 2 倍、T+0、合规 FREE、无涨跌停（交易所规则没给）。"""
+    """金属约束必须整对象相等（杠杆/T+0/合规/涨跌停/换月日逐项钉死）。"""
     constraints = _adapter(transport).fetch_engine_input().constraints
 
-    assert constraints.leverage_cap == pytest.approx(2.0)
-    assert constraints.t_plus == 0
-    assert constraints.compliance_status == "FREE"
-    assert constraints.price_limit_pct is None
-    assert constraints.margin_ratio == pytest.approx(0.1)
-    assert constraints.tick_size == pytest.approx(0.1)
-    assert constraints.next_rollover_date == "2026-02-25"
+    assert constraints == TradingConstraints(
+        trading_hours=(("07:00", "21:00"),),
+        is_holiday_eve=False,
+        t_plus=0,
+        price_limit_pct=None,
+        margin_ratio=0.1,
+        leverage_cap=2.0,
+        min_order_size=1.0,
+        tick_size=0.1,
+        compliance_status="FREE",
+        next_rollover_date="2026-02-25",
+    )
 
 
 @pytest.mark.parametrize(
@@ -143,10 +154,18 @@ def test_session_is_london_new_york(
 def test_translate_order_uses_metal_symbol(
     transport: _Transport, make_trade_plan: Any
 ) -> None:
-    """下单指令的 symbol 必须是金属代码。"""
-    instruction = _adapter(transport).translate_order(make_trade_plan())
+    """下单指令必须整对象相等（symbol/数量/价格/类型都不能漂）。"""
+    plan = make_trade_plan()
 
-    assert instruction.symbol == "XAUUSD"
+    instruction = _adapter(transport).translate_order(plan)
+
+    assert instruction == OrderInstruction(
+        symbol="XAUUSD",
+        side=plan.direction,
+        quantity=plan.position_size_pct,
+        price=plan.entry_price,
+        order_type=plan.order_type,
+    )
 
 
 def test_missing_cftc_change_is_rejected(
