@@ -32,6 +32,7 @@
 | 批 5 | `api/cli.py` | 75 → 0 | 按裁决：**argparse 类变异体全部杀死**（不豁免） |
 | 批 6 | `adapters/eth.py` + `adapters/btc.py`（`CryptoAdapter`） | 待测 → 0 | 卡 4-9 遗留：本机 `mutmut run <名称>` 在 GBK 控制台下名称过滤失效（`nothing matches`），需在统一全量跑里复核；跑前先 `chcp 65001` 或改用 UTF-8 PowerShell 7 |
 | 批 7 | `engine/layers/trend.py`、`engine/layers/market_state.py`、`services/sources/fred.py` | 435 个 → 0 | 卡 4-8 遗留：已跑出 15 个幸存者并逐条补测（见卡 4-8 §8），但全量复跑需 ~1h/本机。**收窄配方**：临时把 `source_paths` 设为本批 3 个文件、`also_copy = ["data/", "src/"]`（否则 sandbox 缺模块无法 import）、`pytest_add_cli_args_test_selection` 设为本批 3 个测试文件；跑完 `git checkout -- pyproject.toml` |
+| 批 8 | `backtest/`（loader/costs/metrics/manifest/export/report/runner） | 待测 → 0 | 卡 4-7 遗留：本机跑不动全量，按批 7 的收窄配方（`source_paths` 指向 `src/structure_sentinel/backtest`，测试选择指向 `tests/test_backtest_*.py`）在 CI 复跑 |
 
 ## 2. 每批的固定动作
 - [ ] `uv run mutmut show <mutant>` 逐条看清"变异改了什么"

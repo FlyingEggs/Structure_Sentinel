@@ -1,6 +1,6 @@
 # 卡 4-7 · 回测基建（历史落盘 + 回放 + 成本 + 指标 + 审计清单）
 
-- **状态**：待批准（**v2**：并入成本模型、审计清单与成交导出）
+- **状态**：✅ 已完成（2026-10-13；659 tests / 覆盖率 98.52%）
 - **前置**：4-3（`PaperTrader` + `trade_log`）、4-8（L0/L0.5，回放才需要完整十层）
 - **解锁**：策略验收（胜率/盈亏比/MDD）、卡 4-12（诚实性审计）的输入、卡 4-10 的前置证据
 - **方案依据**：`docs/architecture.md` §10.3 §12 §13
@@ -80,6 +80,28 @@
 ## 6. 回退方案
 
 回测为独立子包，不参与 CLI 主链路；删除 `backtest/` 与 `scripts/` 不影响现有系统与十层引擎。
+
+## 7. 实现记录与验收数据（实现期）
+
+| # | 偏差/决策 | 原因 |
+|---|---|---|
+| 1 | 新增 `backtest/report.py`（卡 §2.1 未列） | 报表渲染从脚本里拆出来才可测、也供卡 4-12 复用；脚本只负责 `sys.stdout.write`（禁止 print） |
+| 2 | `run_backtest` 去掉 `initial_equity` 参数 | 3 位置参数 + 2 关键字才满足 ruff `PLR0913`(≤5)；`summarize` 仍保留该参数，净值默认从 100 起算 |
+| 3 | **`manifest` 增 `inputs_hash` / `combined_data_hash`** | 实现期发现：只哈希 K 线时，"换清算区"的两次回测结果不同却共用同一个 `backtest_id` —— 那等于假的可复现。已补测试 `test_manifest_changes_when_engine_inputs_change` |
+| 4 | 契约（`Bar`/`CostModel`/`TradeOutcome`/`Metrics`/`Manifest`/`BacktestResult`）放 `models/contracts.py` | 项目约定：数据形状单点、行为分层；`backtest/` 只放计算 |
+| 5 | 主力拼接方向修正 | 初版把历史价格**压低**到旧合约价位，仍留跳空；正确做法是抬到新合约价位（因子 = 新开盘 / 前收）。被 `test_continuous_splices_rollover_gap` 抓到后修正实现 |
+| 6 | 私有 `_Run` / `_Open` 上下文对象 | 一次回放的固定参数打包，避免 `PLR0913` 与长参数表 |
+| 7 | 引擎版本 = `engine/` 源码内容哈希 | 手写版本号会"忘了 bump"，导致两份不同逻辑的回测共用 id |
+
+**验收数据**：`uv run pytest` → **659 passed / 覆盖率 98.52%**（`backtest/` 除 `runner.py:120` 一个防御分支外全绿）；
+`ruff check` 0；`ruff format --check` 通过；`mypy` 102 文件 0 issue；`lint-imports` 6 条契约 KEPT。
+
+**脚本实跑**：
+- `--data tests/fixtures/history/btc_bars_sample.csv` → `trades=0`、指标 `n/a`（无清算区即无方向，如实输出）；
+- 加 `--zones tests/fixtures/history/btc_zones_sample.json` → 1 笔 SHORT、`TARGET`、`net=+0.10891`、`final_equity=110.89`。
+
+**未覆盖**：`runner.py:120`（"计划缺止损/仓位时不建仓"）——引擎在 `decision=TRADE` 时必定给出 stop 与仓位，
+该分支是防御性代码，实际不可达；保留而不写假测试。
 
 ## 7. 与卡 4-12 的边界
 

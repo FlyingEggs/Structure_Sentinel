@@ -76,3 +76,23 @@
 - 只改 JSON、不改代码：`max_leverage` 等风控数字改完**立即生效**，无需发版；
 - **禁止**为了让某个测试变绿去改 JSON 里的黄金样本相关值（`data/sample_snapshot.json` 与本目录互不影响）；
 - 每次改参数都要在 PR 描述里写明"为什么改、改了哪个品种、影响哪一层"。
+
+## 8. 回测成本模型（`CostModel`，卡 4-7）
+
+回测的成本假设**不写在品种 JSON 里**（品种 JSON 只管风控），由回测入口显式传入，
+避免"某个品种的配置悄悄改变了回测结论"。
+
+| 字段 | 单位 | 含义 | 默认 |
+|---|---|---|---|
+| `spread_bps` | bps（万分之一） | 买卖价差，开平各一半 | `0.0` |
+| `slippage_bps` | bps | 滑点，开平各一半 | `0.0` |
+| `commission_bps` | bps | 手续费，开平各收一次 | `0.0` |
+| `financing_bps_per_day` | bps/天 | 资金费（持仓天数计价） | `0.0` |
+| `adverse_fill` | bool | 是否按最坏价成交（多 `high` / 空 `low`） | `False` |
+| `declared` | bool | **是否已显式声明成本** | `False` |
+
+规则：
+1. 单边成本 = `(spread_bps + slippage_bps) / 2 / 10000`，买入永远上浮、卖出永远下浮；
+2. 手续费与资金费从**净收益**里扣，价差滑点已含在成交价内（不重复扣）；
+3. `declared=False` 时卡 4-12 判 `NOT VERIFIED`——**零成本 ≠ 成本已核验**；
+4. CLI 对应参数：`--spread-bps` / `--commission-bps` / `--adverse-fill`。
