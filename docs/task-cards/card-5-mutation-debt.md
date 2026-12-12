@@ -166,7 +166,63 @@ commodity `constraints` 13、`_seat_totals` 12、commodity `fetch_engine_input` 
 `_data_of(payload, None)`、`_require_int` ↔ `_require_number` 在 `positive_days=0` 时数值相等）。
 彻底消除需要继续把**字段名/参数位置**也常量化，收益递减；建议与 §3.4 的 CI 复跑一起收尾。
 
-## 4. 非任务范围（Out-of-Scope）
+## 6. CI 变异任务（2026-10-13 落地）
+
+**为什么不放在 PR 门禁里**：本机/共享 runner 上全量跑要数小时；PR 门禁必须 <10 分钟。
+所以变异跑单独一条流水线，只在夜间和手动时执行。
+
+### 6.1 文件与入口
+
+| 文件 | 作用 |
+|---|---|
+| `.github/workflows/mutation.yml` | 定时（每周日 18:00 UTC）+ `workflow_dispatch`（可选批次） |
+| `scripts/mutmut_scope.py` | 按批次改 `pyproject.toml` 的三个键 → 跑 → 汇总 → **无论成败都还原** |
+
+本地等价命令：
+
+```bash
+uv run python scripts/mutmut_scope.py --list              # 看批次清单
+uv run python scripts/mutmut_scope.py --run batch1_3      # 跑单批（自动还原）
+uv run python scripts/mutmut_scope.py --run-all           # 跑 DEFAULT_BATCHES
+uv run python scripts/mutmut_scope.py --batch batch4      # 只改配置，配合手动 mutmut
+uv run python scripts/mutmut_scope.py --restore           # 兜底还原
+```
+
+### 6.2 批次清单（脚本内 `BATCHES` 为唯一事实来源）
+
+| 批次 | 作用域 | 测试选择 |
+|---|---|---|
+| `batch1_3` | `sources/{http,__init__,coinglass}.py` | http_transport / sources_coinglass / sources_base / sources_contracts |
+| `batch2` | `panel.py` | test_panel / test_panel_wiring |
+| `batch4` | `snapshot_io.py` | test_snapshot_io |
+| `batch5` | `api/cli.py` | test_cli |
+| `batch6` | `adapters/{btc,eth,__init__}.py` | test_adapters / test_adapters_eth |
+| `batch7` | `trend` + `market_state` + `fred` | 三个对应测试文件 |
+| `batch8` | `backtest/` 7 模块 | 7 个 `test_backtest_*` |
+| `batch9` | `backtest/audit/` 11 模块 | 4 个 `test_backtest_audit_*` |
+| `batch10a` | `parsing` + `session_rules` | 两个对应测试文件 |
+| `batch10b` | `metal` + `commodity` + 三客户端 | metal / commodity / internals |
+| `batch11` | `portfolio.py` | portfolio / portfolio_internals |
+
+**夜间默认清单**（`DEFAULT_BATCHES`）：只跑尚未清零的 `batch1_3 / 4 / 5 / 7 / 8 / 9 / 10b`；
+已清零的批次（2 / 6 / 10a / 11）留给手动 dispatch，节省 runner 时间。
+
+### 6.3 设计要点（踩过的坑）
+
+1. **必须带 `also_copy = ["data/", "src/"]`**：否则 sandbox 只有被变异的那几个文件，测试连 import 都失败；
+2. **`fetch-depth: 0`**：`--restore` 用 `git checkout`，浅克隆会失败；
+3. **`if: always()` 的还原校验**：`git diff --exit-code -- pyproject.toml`，防止"跑完忘了还原"污染后续提交；
+4. **失败即红**：`run_batch` 在有存活者时返回非 0，流水线不会把"有幸存者"当成功；
+5. **Linux 上无需 `chcp`**：Windows 控制台编码问题（mutmut 特殊分隔符被打乱）不会出现。
+
+### 6.4 验收
+
+- [x] `--list` 输出 11 个批次；
+- [x] `--batch batch2` 后 `pyproject.toml` 仍可被 `tomllib` 解析（三键值正确）；
+- [x] `--restore` 后 `git diff -- pyproject.toml` 为空；
+- [x] `ruff` / `mypy` 对 `scripts/mutmut_scope.py` 0 error。
+
+## 7. 非任务范围（Out-of-Scope）
 - [ ] 不改 `pyproject.toml` 的 mutmut 配置（`do_not_mutate` / `pytest_add_cli_args`）
 - [ ] 不在 `src/` 加 `# pragma: no mutate`（如确需，单独立卡批准）
 - [ ] 不重构被测模块的公开接口

@@ -1,0 +1,290 @@
+"""按批次收窄 mutmut 作用域（本地与 CI 共用的小工具）。
+
+为什么需要它：全量跑要 7000+ 个变异体（数小时），而 mutmut 的批次隔离只能靠
+「临时改 `pyproject.toml` 的三个键」实现。手工改容易漏、也容易忘记还原，所以收敛成脚本。
+
+用法：
+    uv run python scripts/mutmut_scope.py --list
+    uv run python scripts/mutmut_scope.py --batch batch1_3     # 只改配置
+    uv run python scripts/mutmut_scope.py --run batch1_3       # 改配置 → 跑 → 汇总
+    uv run python scripts/mutmut_scope.py --run-all            # CI 夜间用
+    uv run python scripts/mutmut_scope.py --restore            # 等价 git checkout -- pyproject.toml
+
+纪律：只改 `source_paths` / `pytest_add_cli_args_test_selection` / `also_copy` 三个键，
+不动依赖、不动 pytest 配置；任何路径结束都会还原 pyproject.toml。
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PYPROJECT = ROOT / "pyproject.toml"
+SRC = "src/structure_sentinel"
+EXIT_OK = 0
+EXIT_FAIL = 1
+EXIT_INPUT_ERROR = 2
+
+
+@dataclass(frozen=True, slots=True)
+class Batch:
+    """一个变异批次：作用域 + 对应的测试选择。"""
+
+    sources: tuple[str, ...]
+    tests: tuple[str, ...]
+
+
+BATCHES: dict[str, Batch] = {
+    "batch1_3": Batch(
+        sources=(
+            f"{SRC}/services/sources/http.py",
+            f"{SRC}/services/sources/__init__.py",
+            f"{SRC}/services/sources/coinglass.py",
+        ),
+        tests=(
+            "tests/test_http_transport.py",
+            "tests/test_sources_coinglass.py",
+            "tests/test_sources_base.py",
+            "tests/test_sources_contracts.py",
+        ),
+    ),
+    "batch2": Batch(
+        sources=(f"{SRC}/services/panel.py",),
+        tests=("tests/test_panel.py", "tests/test_panel_wiring.py"),
+    ),
+    "batch4": Batch(
+        sources=(f"{SRC}/services/snapshot_io.py",),
+        tests=("tests/test_snapshot_io.py",),
+    ),
+    "batch5": Batch(
+        sources=(f"{SRC}/api/cli.py",),
+        tests=("tests/test_cli.py",),
+    ),
+    "batch6": Batch(
+        sources=(
+            f"{SRC}/services/adapters/btc.py",
+            f"{SRC}/services/adapters/eth.py",
+            f"{SRC}/services/adapters/__init__.py",
+        ),
+        tests=("tests/test_adapters.py", "tests/test_adapters_eth.py"),
+    ),
+    "batch7": Batch(
+        sources=(
+            f"{SRC}/engine/layers/trend.py",
+            f"{SRC}/engine/layers/market_state.py",
+            f"{SRC}/services/sources/fred.py",
+        ),
+        tests=(
+            "tests/test_engine_trend.py",
+            "tests/test_engine_market_state.py",
+            "tests/test_sources_fred.py",
+        ),
+    ),
+    "batch8": Batch(
+        sources=tuple(
+            f"{SRC}/backtest/{name}.py"
+            for name in (
+                "loader",
+                "costs",
+                "metrics",
+                "manifest",
+                "export",
+                "report",
+                "runner",
+            )
+        ),
+        tests=tuple(
+            f"tests/test_backtest_{name}.py"
+            for name in (
+                "loader",
+                "costs",
+                "metrics",
+                "manifest",
+                "export",
+                "report",
+                "runner",
+            )
+        ),
+    ),
+    "batch9": Batch(
+        sources=tuple(
+            f"{SRC}/backtest/audit/{name}.py"
+            for name in (
+                "__init__",
+                "types",
+                "stats",
+                "fill_timing",
+                "lookahead",
+                "expansion",
+                "randomized",
+                "independence",
+                "oos",
+                "costs",
+                "report",
+            )
+        ),
+        tests=(
+            "tests/test_backtest_audit_stats.py",
+            "tests/test_backtest_audit_checks.py",
+            "tests/test_backtest_audit_report.py",
+            "tests/test_backtest_audit_adversarial.py",
+        ),
+    ),
+    "batch10a": Batch(
+        sources=(
+            f"{SRC}/services/adapters/parsing.py",
+            f"{SRC}/services/session_rules.py",
+        ),
+        tests=("tests/test_adapters_parsing.py", "tests/test_session_rules.py"),
+    ),
+    "batch10b": Batch(
+        sources=(
+            f"{SRC}/services/adapters/metal.py",
+            f"{SRC}/services/adapters/commodity.py",
+            f"{SRC}/services/sources/cftc.py",
+            f"{SRC}/services/sources/eastmoney.py",
+            f"{SRC}/services/sources/exchange.py",
+        ),
+        tests=(
+            "tests/test_adapters_metal.py",
+            "tests/test_adapters_commodity.py",
+            "tests/test_adapters_internals.py",
+        ),
+    ),
+    "batch11": Batch(
+        sources=(f"{SRC}/engine/layers/portfolio.py",),
+        tests=(
+            "tests/test_engine_portfolio.py",
+            "tests/test_engine_portfolio_internals.py",
+        ),
+    ),
+}
+
+# 夜间默认只跑"尚未清零"的批次；已清零的批次留给手动 dispatch
+DEFAULT_BATCHES: tuple[str, ...] = (
+    "batch1_3",
+    "batch4",
+    "batch5",
+    "batch7",
+    "batch8",
+    "batch9",
+    "batch10b",
+)
+
+_SCOPE_KEYS = ("source_paths", "pytest_add_cli_args_test_selection", "also_copy")
+
+
+def _toml_list(values: tuple[str, ...]) -> str:
+    """单元素写成行内数组，多元素写成多行数组（与仓库现有风格一致）。"""
+    if len(values) == 1:
+        return f'["{values[0]}"]'
+    body = ",\n".join(f'    "{value}"' for value in values)
+    return f"[\n{body},\n]"
+
+
+def apply_scope(text: str, batch: Batch) -> str:
+    """把三个键替换成本批次作用域；缺键直接报错（不做静默兜底）。"""
+    replacements = {
+        "source_paths": _toml_list(batch.sources),
+        "pytest_add_cli_args_test_selection": _toml_list(batch.tests),
+        # sandbox 必须仍能 import 其余模块
+        "also_copy": '["data/", "src/"]',
+    }
+    updated = text
+    for key in _SCOPE_KEYS:
+        pattern = re.compile(rf"^{key} = .*?(?=^[A-Za-z_\[])", re.M | re.S)
+        if not pattern.search(updated):
+            raise SystemExit(f"pyproject.toml 里找不到可替换的键：{key}")
+        updated = pattern.sub(f"{key} = {replacements[key]}\n", updated, count=1)
+    return updated
+
+
+def patch(batch_name: str) -> Batch:
+    batch = BATCHES[batch_name]
+    PYPROJECT.write_text(
+        apply_scope(PYPROJECT.read_text(encoding="utf-8"), batch), encoding="utf-8"
+    )
+    return batch
+
+
+def restore() -> None:
+    subprocess.run(["git", "checkout", "--", "pyproject.toml"], cwd=ROOT, check=False)
+
+
+def _survivors(output: str) -> list[str]:
+    return [line.strip() for line in output.splitlines() if ": survived" in line]
+
+
+def run_batch(batch_name: str) -> int:
+    """收窄 → 跑 mutmut → 汇总存活数（返回退出码，供 CI 判断）。"""
+    patch(batch_name)
+    stdout = ""
+    try:
+        run = subprocess.run(["uv", "run", "mutmut", "run"], cwd=ROOT, check=False)
+        if run.returncode != 0:
+            print(f"[{batch_name}] mutmut run 失败，退出码 {run.returncode}")
+            return EXIT_FAIL
+        results = subprocess.run(
+            ["uv", "run", "mutmut", "results"],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        stdout = results.stdout
+    finally:
+        restore()
+    survivors = _survivors(stdout)
+    print(f"[{batch_name}] survived={len(survivors)}")
+    for item in survivors:
+        print(f"  {item}")
+    return EXIT_OK if not survivors else EXIT_FAIL
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="按批次收窄 mutmut 作用域")
+    parser.add_argument("--list", action="store_true", help="列出批次")
+    parser.add_argument("--batch", choices=sorted(BATCHES), help="只改配置")
+    parser.add_argument("--run", choices=sorted(BATCHES), help="改配置并跑一个批次")
+    parser.add_argument("--run-all", action="store_true", help="按默认清单依次跑")
+    parser.add_argument("--restore", action="store_true", help="还原 pyproject.toml")
+    args = parser.parse_args(argv)
+
+    if args.list:
+        for name in sorted(BATCHES):
+            batch = BATCHES[name]
+            print(f"{name:<10} sources={len(batch.sources)} tests={len(batch.tests)}")
+        return EXIT_OK
+    if args.restore:
+        restore()
+        return EXIT_OK
+    if args.batch:
+        batch = patch(args.batch)
+        print(
+            f"[{args.batch}] scope set: {len(batch.sources)} sources / {len(batch.tests)} tests"
+        )
+        return EXIT_OK
+    return _run(args)
+
+
+def _run(args: argparse.Namespace) -> int:
+    """跑单个批次或默认清单；两者都没给时打印帮助。"""
+    if args.run:
+        return run_batch(args.run)
+    if args.run_all:
+        failed = [name for name in DEFAULT_BATCHES if run_batch(name) != EXIT_OK]
+        if failed:
+            print(f"批次仍有幸存者：{', '.join(failed)}")
+            return EXIT_FAIL
+        return EXIT_OK
+    args_parser = argparse.ArgumentParser(description="按批次收窄 mutmut 作用域")
+    args_parser.print_help()
+    return EXIT_INPUT_ERROR
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

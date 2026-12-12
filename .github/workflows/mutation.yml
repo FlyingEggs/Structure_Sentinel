@@ -1,0 +1,72 @@
+name: Mutation (batched)
+
+# 为什么单独一条流水线：全量变异跑要 7000+ 变异体（本机数小时）。
+# PR 门禁仍由 Quality Gate 负责；这里只在夜间 / 手动时按批次收窄跑。
+on:
+  workflow_dispatch:
+    inputs:
+      batch:
+        description: 批次名（见 scripts/mutmut_scope.py --list）
+        required: true
+        default: batch1_3
+        type: choice
+        options:
+          - batch1_3
+          - batch2
+          - batch4
+          - batch5
+          - batch6
+          - batch7
+          - batch8
+          - batch9
+          - batch10a
+          - batch10b
+          - batch11
+  schedule:
+    - cron: "0 18 * * 0" # 每周日 18:00 UTC
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # restore 步骤要 git checkout pyproject.toml
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --all-extras --dev
+
+      - name: List batches
+        run: uv run python scripts/mutmut_scope.py --list
+
+      # 手动触发跑指定批次；定时触发跑 DEFAULT_BATCHES（尚未清零的那批）
+      - name: Run batch (${{ github.event.inputs.batch || 'default list' }})
+        run: |
+          if [ -n "${{ github.event.inputs.batch }}" ]; then
+            uv run python scripts/mutmut_scope.py --run "${{ github.event.inputs.batch }}"
+          else
+            uv run python scripts/mutmut_scope.py --run-all
+          fi
+
+      - name: Ensure pyproject.toml restored
+        if: always()
+        run: git diff --exit-code -- pyproject.toml
