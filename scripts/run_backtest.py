@@ -16,10 +16,13 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from structure_sentinel.backtest.audit import AuditInput, audit
+from structure_sentinel.backtest.audit.report import render_text as render_audit_text
 from structure_sentinel.backtest.loader import load_bars
 from structure_sentinel.backtest.report import render_json, render_text
 from structure_sentinel.backtest.runner import run_backtest
 from structure_sentinel.models.contracts import (
+    BacktestResult,
     Bar,
     CostModel,
     EngineInput,
@@ -47,6 +50,7 @@ def _parse(argv: Sequence[str]) -> argparse.Namespace:
         "--commission-bps", type=float, default=0.0, help="手续费（bps，开平各一次）"
     )
     parser.add_argument("--adverse-fill", action="store_true", help="按最坏价成交")
+    parser.add_argument("--audit", action="store_true", help="额外产出诚实性审计结论")
     return parser.parse_args(argv)
 
 
@@ -95,11 +99,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         result = run_backtest(
             bars, _inputs(bars, _zones(args.zones)), params, model=model
         )
+        audit_text = _audit_text(result, model) if args.audit else None
     except (OSError, ValueError, KeyError) as exc:
         sys.stderr.write(f"{exc}\n")
         return EXIT_INPUT_ERROR
-    sys.stdout.write((render_json(result) if args.json else render_text(result)) + "\n")
+    body = render_json(result) if args.json else render_text(result)
+    sys.stdout.write(body + "\n")
+    if audit_text is not None:
+        sys.stdout.write(audit_text + "\n")
     return EXIT_OK
+
+
+def _audit_text(result: BacktestResult, model: CostModel) -> str:
+    """只做能做的检验：没有对照回测就如实标 NOT VERIFIED。"""
+    report = audit(AuditInput(result=result, cost_model=model))
+    return render_audit_text(report)
 
 
 if __name__ == "__main__":
