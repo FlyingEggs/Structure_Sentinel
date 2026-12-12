@@ -1,0 +1,20 @@
+{
+  "data": {
+    "symbol": "XAUUSD",
+    "last": 2680.0,
+    "high": 2715.0,
+    "low": 2650.0,
+    "volume_change_pct": 8.5,
+    "taker_buy_ratio": 0.61,
+    "term_structure": { "annualized_roll_yield": 0.042, "type": "CONTANGO" },
+    "rules": {
+      "price_limit_pct": 5.5,
+      "margin_ratio": 0.12,
+      "min_order_size": 2.0,
+      "tick_size": 0.5,
+      "main_contract": "GC2602",
+      "next_rollover_date": "2026-02-25",
+      "is_holiday_eve": false
+    }
+  }
+}

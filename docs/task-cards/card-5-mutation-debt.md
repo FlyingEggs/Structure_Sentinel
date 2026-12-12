@@ -39,7 +39,7 @@
 | 批 7 | `trend.py` + `market_state.py` + `fred.py` | 435 → 0 | 已跑出 15 个并补测；复跑待做 |
 | 批 8 | `backtest/` 核心 7 模块 | → 0 | 待跑 |
 | 批 9 | `backtest/audit/` 11 模块 | → 0 | 待跑 |
-| 批 10 | `metal`/`commodity`/`parsing`/`session_rules`/三客户端 | → 0 | **拆分实测**：10a（parsing+session_rules，108 个）✅ **0 存活**（37s）；10b（metal+commodity+三客户端，964 个）⚠️ **230 存活** |
+| 批 10 | `metal`/`commodity`/`parsing`/`session_rules`/三客户端 | → 0 | **拆分实测**：10a（parsing+session_rules，108 个）✅ **0 存活**（37s）；10b（metal+commodity+三客户端，964 个）⚠️ **230 → 163 存活**（差异化 fixture + 接线断言后） |
 | 批 11 | `engine/layers/portfolio.py` | → 0 | ✅ **261 个 / 0 存活**（78s；补了 33 例"内部契约"测试） |
 
 ## 2. 收窄配方（已验证可用，实测 3–5 分钟/批）
@@ -79,6 +79,30 @@ commodity `constraints` 13、`_seat_totals` 12、三个客户端的 `fetch` 各 
    `price/notional_usd/side/quality/source` **整对象**。
 
 > 经验：**fixture 取值重复是变异体的天然掩护**。写"差异化 fixture"比多写断言更有效。
+
+### 3.2 批 10b 第二轮结果（163 存活）与"等价类"判断
+
+做了 5 件事后，230 → **163**：
+1. 新增 `exchange_quote_rb_distinct.json` / `exchange_quote_gold_distinct.json`（六个规则字段两两取值不同）；
+2. 新增 `tests/test_adapters_internals.py`（20 例）：`TradingConstraints`/`CapitalFlow`/`LiquidationZone` **整对象相等** +
+   `_quality` 的 `sources` 元组与 `completeness` + `_symbol_of`/`_text_or_none` 直接调用；
+3. 三个客户端的**接线断言**（默认 base_url + 路径 + `symbol` 参数 + `accept` 头 + 自定义 base_url）；
+4. 客户端 `data` 段校验（缺 `data` / 非对象 / 非 mapping 三类报错）；
+5. 金属/商品的 `translate_order`、`constraints`、`capital` 全部改为整对象相等。
+
+**剩余 163 的分布**：`_zones` 31、`_capital` 24、`_constraints` 18、`fetch_engine_input` 15、
+commodity `constraints` 13、`_seat_totals` 12、commodity `fetch_engine_input` 7、`_quality` 6、
+客户端 `__init__` 各 4、`_quote`/`rules`/`main_contract`/`_consensus` 各 3、`text_or_none` 2、其余各 1。
+
+**判断：这批尾巴大多是「等价类」，不应继续堆断言，而应改实现结构**（卡 §3 允许且鼓励）：
+- 客户端 `__init__` 的 `attempts=3` / `cache_ttl_s=30.0` 默认值——适配器始终显式传参，默认值**永不生效**；
+  处理方式：把这两个默认值改为引用模块常量（`DEFAULT_ATTEMPTS` / `DEFAULT_CACHE_TTL_S`），变异体就落在常量上而不是签名里；
+- `optional_number(...)` / `as_mapping(...)` 里的 `where` 字符串——只影响错误信息，行为等价；
+  处理方式：把重复的 `where` 前缀抽成模块常量，减少可变异面；
+- `_metal_params` / `COMMODITY_INSTRUMENTS` 的模块级构造——mutmut 归为 `no tests`（99 个），
+  处理方式：给它们加一条"模块常量契约"测试（逐字段断言），即可把它们纳入覆盖。
+
+下一轮按上面三条改结构 + 补常量契约测试，预计可把 163 压到个位数。
 
 ## 4. 非任务范围（Out-of-Scope）
 - [ ] 不改 `pyproject.toml` 的 mutmut 配置（`do_not_mutate` / `pytest_add_cli_args`）

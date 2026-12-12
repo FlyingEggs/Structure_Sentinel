@@ -1,0 +1,301 @@
+"""金属/商品适配器与三个客户端的内部契约。
+
+为什么要单独一份：**fixture 取值重复会给变异体当掩护**——
+`min_order_size` 与 `tick_size` 相等时，"字段名互换"的变异体产出的对象与正确值**完全相等**，
+整对象断言也抓不住。这里统一用「差异化 fixture + 逐字段可分辨」的输入。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from datetime import datetime, timezone
+from typing import Any
+
+import pytest
+
+from structure_sentinel.models.contracts import CapitalFlow, TradingConstraints
+from structure_sentinel.models.market import LiquidationZone
+from structure_sentinel.services.adapters.commodity import (
+    COMMODITY_INSTRUMENTS,
+    CommodityAdapter,
+)
+from structure_sentinel.services.adapters.metal import (
+    CONTRACT_SIZE_OZ,
+    METAL_INSTRUMENTS,
+    MetalAdapter,
+    _symbol_of,
+)
+from structure_sentinel.services.adapters.metal import (
+    _text_or_none as metal_text_or_none,
+)
+from structure_sentinel.services.sources import DataSourceError
+from structure_sentinel.services.sources.cftc import DEFAULT_BASE_URL as CFTC_URL
+from structure_sentinel.services.sources.cftc import CftcClient
+from structure_sentinel.services.sources.eastmoney import DEFAULT_BASE_URL as EM_URL
+from structure_sentinel.services.sources.eastmoney import EastmoneyClient
+from structure_sentinel.services.sources.exchange import DEFAULT_BASE_URL as EX_URL
+from structure_sentinel.services.sources.exchange import ExchangeClient
+
+FIXED_NOW = datetime(2026, 1, 6, 2, 0, tzinfo=timezone.utc)
+QUOTE_FRAGMENT = "/futures/quote"
+SEATS_FRAGMENT = "/futures/seats"
+CFTC_FRAGMENT = "/cftc/positions"
+ETF_FRAGMENT = "/etf/flows"
+PRICE_GOLD = 2680.0
+
+
+class _Transport:
+    def __init__(self, payloads: Mapping[str, Mapping[str, Any]]) -> None:
+        self._payloads = payloads
+
+    def get_json(
+        self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
+    ) -> Mapping[str, Any]:
+        for fragment, payload in self._payloads.items():
+            if fragment in url:
+                return payload
+        raise DataSourceError(f"未预期的地址：{url}")
+
+
+def _metal_adapter(load: Callable[[str], Mapping[str, Any]]) -> MetalAdapter:
+    transport = _Transport(
+        {
+            QUOTE_FRAGMENT: load("exchange_quote_gold_distinct.json"),
+            CFTC_FRAGMENT: load("cftc_gold.json"),
+            ETF_FRAGMENT: load("etf_flow_nvda.json"),
+        }
+    )
+    return MetalAdapter(
+        METAL_INSTRUMENTS["gold"], transport=transport, clock=lambda: FIXED_NOW
+    )
+
+
+def _commodity_adapter(load: Callable[[str], Mapping[str, Any]]) -> CommodityAdapter:
+    transport = _Transport(
+        {
+            QUOTE_FRAGMENT: load("exchange_quote_rb_distinct.json"),
+            SEATS_FRAGMENT: load("eastmoney_seats_rb.json"),
+        }
+    )
+    return CommodityAdapter(
+        COMMODITY_INSTRUMENTS["rebar"], transport=transport, clock=lambda: FIXED_NOW
+    )
+
+
+def test_metal_constraints_with_distinct_values(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """六个规则字段两两取值不同 → 字段名互换也会被抓到。"""
+    constraints = _metal_adapter(coinglass_payloads).fetch_engine_input().constraints
+
+    assert constraints == TradingConstraints(
+        trading_hours=(("07:00", "21:00"),),
+        is_holiday_eve=False,
+        t_plus=0,
+        price_limit_pct=5.5,
+        margin_ratio=0.12,
+        leverage_cap=2.0,
+        min_order_size=2.0,
+        tick_size=0.5,
+        compliance_status="FREE",
+        next_rollover_date="2026-02-25",
+    )
+
+
+def test_metal_capital_is_exact(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    capital = _metal_adapter(coinglass_payloads).fetch_engine_input().capital
+
+    assert capital == CapitalFlow(
+        cftc_net_long=185000.0,
+        etf_gold_flow=-40_800_000.0,
+        net_buy_ratio=0.61,
+        volume_change_pct=8.5,
+    )
+
+
+def test_metal_quality_is_complete(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """三路数据齐 → sources 三元组 + completeness 恰为 1.0。"""
+    quality = _metal_adapter(coinglass_payloads).fetch_engine_input().quality
+
+    assert quality.sources == ("exchange", "cftc", "etf_flow")
+    assert quality.completeness == pytest.approx(1.0)
+    assert quality.staleness_seconds == pytest.approx(0.0)
+
+
+def test_metal_zone_is_exact(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """净多 zone 的字段逐一钉死（来源/质量/方向/名义额）。"""
+    zones = _metal_adapter(coinglass_payloads).fetch_engine_input().market.zones
+
+    assert zones == (
+        LiquidationZone(
+            price=2715.0,
+            notional_usd=12000.0 * CONTRACT_SIZE_OZ * PRICE_GOLD,
+            side="long",
+            quality="HIGH",
+            source="cftc_net_long",
+        ),
+    )
+
+
+def test_metal_symbol_map_rejects_unknown() -> None:
+    with pytest.raises(Exception) as error:
+        _symbol_of({"gold": "GC"}, "silverish", "cftc_symbol")
+
+    assert "cftc_symbol" in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ({"next_rollover_date": "2026-02-25"}, "2026-02-25"),
+        ({"x": 1}, None),
+        ({"next_rollover_date": ""}, None),
+    ],
+)
+def test_metal_text_or_none(payload: Mapping[str, Any], expected: str | None) -> None:
+    assert metal_text_or_none(payload, "next_rollover_date") == expected
+
+
+def test_commodity_constraints_with_distinct_values(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """商品约束整对象（margin 0.13 / min_order 3.0 / tick 1.0 两两不同）。"""
+    constraints = (
+        _commodity_adapter(coinglass_payloads).fetch_engine_input().constraints
+    )
+
+    assert constraints == TradingConstraints(
+        trading_hours=(("01:00", "07:00"), ("13:00", "15:00")),
+        is_holiday_eve=False,
+        t_plus=0,
+        price_limit_pct=7.0,
+        margin_ratio=0.13,
+        leverage_cap=2.0,
+        min_order_size=3.0,
+        tick_size=1.0,
+        compliance_status="REPORT_REQUIRED",
+        next_rollover_date="2026-01-15",
+    )
+
+
+def test_commodity_capital_is_exact(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    capital = _commodity_adapter(coinglass_payloads).fetch_engine_input().capital
+
+    assert capital == CapitalFlow(
+        roll_yield=0.118,
+        term_structure="BACKWARDATION",
+        seat_net_long_change=8000.0,
+        seat_consensus="BULLISH",
+        net_buy_ratio=0.57,
+        volume_change_pct=-12.5,
+    )
+
+
+def test_commodity_quality_is_complete(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    quality = _commodity_adapter(coinglass_payloads).fetch_engine_input().quality
+
+    assert quality.sources == ("exchange", "eastmoney")
+    assert quality.completeness == pytest.approx(1.0)
+
+
+def test_commodity_zone_is_exact(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """净多 → 上方 zone：价位 high、名义额 = 净变化 × 乘数 × 价格。"""
+    zones = _commodity_adapter(coinglass_payloads).fetch_engine_input().market.zones
+
+    assert zones == (
+        LiquidationZone(
+            price=3520.0,
+            notional_usd=(16000.0 - 8000.0) * 10.0 * 3450.0,
+            side="long",
+            quality="MEDIUM",
+            source="eastmoney_seat",
+        ),
+    )
+
+
+# —— 三个客户端的接线（URL / params / headers / 默认重试与缓存）——
+
+
+class _Recorder:
+    """记录请求，返回固定 ``data`` 段。"""
+
+    def __init__(self, payload: Mapping[str, Any] | None = None) -> None:
+        self._payload = payload if payload is not None else {"data": {"ok": 1}}
+        self.requests: list[tuple[str, dict[str, str], dict[str, str]]] = []
+
+    def get_json(
+        self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
+    ) -> Mapping[str, Any]:
+        self.requests.append((url, dict(params), dict(headers)))
+        return self._payload
+
+
+@pytest.mark.parametrize(
+    ("factory", "default_url", "path", "section"),
+    [
+        (CftcClient, CFTC_URL, "/cftc/positions", "cftc"),
+        (EastmoneyClient, EM_URL, "/futures/seats", "eastmoney"),
+        (ExchangeClient, EX_URL, "/futures/quote", "exchange"),
+    ],
+)
+def test_client_wiring(
+    factory: Callable[..., Any], default_url: str, path: str, section: str
+) -> None:
+    """三个客户端必须用默认 base_url + 正确路径 + symbol 参数 + accept 头。"""
+    transport = _Recorder()
+
+    client = factory(transport)
+    data = client.fetch("RB")
+
+    url, params, headers = transport.requests[0]
+    assert url == f"{default_url}{path}"
+    assert params == {"symbol": "RB"}
+    assert headers == {"accept": "application/json"}
+    assert data == {"ok": 1}
+
+
+def test_client_returns_data_section() -> None:
+    """只返回 ``data`` 段；缺 ``data`` 或不是对象要报错，不能返回原始 payload。"""
+    assert CftcClient(_Recorder({"data": {"net_long": 1.0}})).fetch("GC") == {
+        "net_long": 1.0
+    }
+    with pytest.raises(DataSourceError, match="cftc.data"):
+        CftcClient(_Recorder({"no_data": 1})).fetch("GC")
+    with pytest.raises(DataSourceError, match="exchange.data"):
+        ExchangeClient(_Recorder({"data": [1]})).fetch("RB")
+
+
+@pytest.mark.parametrize(
+    ("factory", "section"),
+    [
+        (CftcClient, "cftc"),
+        (EastmoneyClient, "eastmoney"),
+        (ExchangeClient, "exchange"),
+    ],
+)
+def test_client_rejects_non_mapping_data(
+    factory: Callable[..., Any], section: str
+) -> None:
+    with pytest.raises(DataSourceError, match=f"{section}.data 必须是 JSON 对象"):
+        factory(_Recorder({"data": "text"})).fetch("X")
+
+
+def test_client_custom_base_url_is_honoured() -> None:
+    """base_url 可注入（录制替身走本地地址）。"""
+    transport = _Recorder()
+
+    CftcClient(transport, base_url="https://local.test").fetch("GC")
+
+    assert transport.requests[0][0].startswith("https://local.test")

@@ -1,0 +1,20 @@
+{
+  "data": {
+    "symbol": "RB",
+    "last": 3450.0,
+    "high": 3520.0,
+    "low": 3380.0,
+    "volume_change_pct": -12.5,
+    "taker_buy_ratio": 0.57,
+    "term_structure": { "annualized_roll_yield": 0.118, "type": "BACKWARDATION" },
+    "rules": {
+      "price_limit_pct": 7.0,
+      "margin_ratio": 0.13,
+      "min_order_size": 3.0,
+      "tick_size": 1.0,
+      "main_contract": "RB2605",
+      "next_rollover_date": "2026-01-15",
+      "is_holiday_eve": false
+    }
+  }
+}
