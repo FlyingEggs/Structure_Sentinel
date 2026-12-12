@@ -18,7 +18,8 @@
 | `engine/**`（10 个等价，见卡 4-2 §7） | 10 | 记录，不追 |
 | `execution/**`（3 个等价，见卡 4-3 §7） | 3 | 记录，不追 |
 | `engine.pipeline` 剩余 | 10 | 等价，见卡 4-2 §7 |
-| 合计 | **387** | — |
+| `adapters/eth.py` + `adapters/btc.py`（`CryptoAdapter` 重构） | 待测（eth 仅 1 个 default-arg 变异体） | 批 6 |
+| 合计 | **387 + 待测** | — |
 
 ## 1. 批次与目标
 
@@ -29,6 +30,7 @@
 | 批 3 | `coinglass.py` | 72 → 0 | `_get` 的 URL/header/params 接线、`map_*` 的字段映射与错误路径 |
 | 批 4 | `snapshot_io.py` | 170 → 0 | 校验族：`_as_* / _require_* / _parse_*` 的边界与错误字段路径 |
 | 批 5 | `api/cli.py` | 75 → 0 | 按裁决：**argparse 类变异体全部杀死**（不豁免） |
+| 批 6 | `adapters/eth.py` + `adapters/btc.py`（`CryptoAdapter`） | 待测 → 0 | 卡 4-9 遗留：本机 `mutmut run <名称>` 在 GBK 控制台下名称过滤失效（`nothing matches`），需在统一全量跑里复核；跑前先 `chcp 65001` 或改用 UTF-8 PowerShell 7 |
 
 ## 2. 每批的固定动作
 - [ ] `uv run mutmut show <mutant>` 逐条看清"变异改了什么"
