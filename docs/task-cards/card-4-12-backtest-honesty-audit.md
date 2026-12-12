@@ -1,6 +1,6 @@
 # 卡 4-12 · 回测诚实性审计（P0/P1 分级）
 
-- **状态**：待批准
+- **状态**：✅ 已完成（2026-10-13；738 tests / 98.69%）
 - **前置**：4-7（`BacktestResult` / `TradeRecord` / `Metrics` / `Manifest`）
 - **解锁**：卡 4-10 实盘前的"证据链"门槛；后续参数面/寻优卡的判定基准
 - **方案依据**：`docs/architecture.md` §10.3 §12
@@ -88,6 +88,35 @@
 ## 6. 回退方案
 
 整包删除 `backtest/audit/` 即可；4-7 的回测与报表不受影响（审计只读产物）。
+
+## 7. 实现记录与验收数据（实现期）
+
+| # | 偏差/决策 | 原因 |
+|---|---|---|
+| 1 | `audit()` 编排放在 `audit/__init__.py`（卡里只列了 `report.assemble`） | 避免多出第 11 个文件；`assemble` 仍是纯汇总函数，便于单测 |
+| 2 | **缺对照回测时必须 NOT VERIFIED**（实现期修正） | 初版把"没有对照"用基准值顶替，导致 `fill_timing` 变成假 PASS；被对抗性用例 `test_missing_optional_evidence_is_not_verified` 抓到后改成 `float \| None` 语义 |
+| 3 | ④ 自相关改为**信息级**（`AUTOCORRELATED` + warning + N_eff），不判 FAIL | P0 只留给"能证明作弊"的三类（成交时点 / 信息膨胀 / 隐藏重拟合）。自相关只是"证据不足"，用 P0 判死会违反卡 §4.2「不误杀真短线策略」。对抗性用例改为断言"必须被抓出来且 N_eff 显著小于 n" |
+| 4 | 随机化对照用**符号置换**（保留幅度、翻转方向） | 真正的"信号级置换"要重跑引擎（每个 shuffle 一次回测），成本高且属后续卡；符号置换是标准随机空模型，文档已写明口径 |
+| 5 | 卡方尾概率用 Wilson–Hilferty 近似 | 不引 scipy；`df=10` 处误差 <2%（测试断言 `chi2_sf(18.307,10) ≈ 0.05 ± 0.002`），统计测试里用"白噪声不显著 / 强自相关显著"双向校验 |
+| 6 | `n_eff` 的修正项 `< 1` 时直接返回 n | 负自相关不应"放大"信息量；同时让该分支可被 `[1,-1]*30` 覆盖 |
+| 7 | `render_text` 按 `SEVERITY_ORDER[issue.severity]` 排序 | 初版靠解析字符串 `"[P0]"` 并加 `type: ignore`，属于坏味道，已去掉 |
+
+**验收数据**：`uv run pytest` → **737 → 738 passed / 覆盖率 98.69%**；
+`backtest/audit/` 11 个模块中 **10 个 100%**，`stats.py` 97%（2 处防御分支有测试覆盖）；
+`ruff check` 0；`ruff format --check` 通过；`mypy` 117 文件 0 issue；`lint-imports` 6 条契约 KEPT。
+
+**对抗性（作弊必被抓）实测**：
+| 作弊 | 结果 |
+|---|---|
+| same-bar 成交（收益 ×1.8） | `FAIL` / `FILL_TIMING_DEPENDENT` P0 |
+| 低频字段按 bar 复用（40 根不变） | `FAIL` / `PERIOD_EXPANSION` P0 |
+| 样本外换参数（哈希不一致） | `FAIL` / `PARAM_PROVENANCE` P0 |
+| 阶梯状自相关收益 | `AUTOCORRELATED` + `N_eff < n`，**不判 FAIL**（见 #3） |
+| 诚实样本（成本已核验、无膨胀、无对照作弊） | `PASS`/`CONDITIONAL PASS`，**无 P0** |
+
+**脚本实跑**：`run_backtest.py ... --audit` 输出 7 个小节，6 个如实标 `NOT VERIFIED`（没有对照回测/字段/OOS），
+`costs` 为 `DECLARED`（P2 提醒），整体 `verdict=PASS`、`severity=P2`。
+
 
 ## 7. 与参考实现的关系（决策记录）
 
