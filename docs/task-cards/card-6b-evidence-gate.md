@@ -17,6 +17,9 @@
 
 > 结论：**卡 6a 只修"门禁内容"，不修"自评回路"，下一张卡仍能重演。** 本卡先修回路。
 
+> **额外发现（2026-10-13 起草时）**：本仓**从未推送过**（`git remote -v` 为空），所有 CI 门禁至今从未真实运行。
+> 因此本卡 §8 追加了"推送 → 跑绿一次 → 再开保护"的正确顺序，否则 required checks 选不到、或一开就锁死 `main`。
+
 ## 1. 目标 (Objective)
 
 把「任务卡完成」变成**机器可判定的布尔值**：任何验收项没有 `<!-- check: 命令 -->` 标注即判卡片不合规；标 ✅ 的卡必须在 `docs/evidence/` 留下由脚本生成的证据文件，且卡片内容改动后证据自动失效（stale）→ CI 变红。
@@ -147,9 +150,23 @@ card-4-1	2026-12-31	历史卡，回填排期见 README
 
 ## 8. 需要你在 GitHub 手工完成（我无权修改）
 
-1. Settings → Branches → `main` 保护：required checks = `quality-gate`、`card-evidence`；**关闭 admin bypass**；
-2. Settings → Actions → 允许 `mutation.yml`（否则夜间变异永不触发，卡 5 的"待测量"永远无法结清）；
-3. 合并策略改为 squash（避免 `--no-verify` 本地提交绕过 pre-commit 混入历史）。
+> **顺序很重要**：required status checks 的下拉框只会列出**曾在该仓库成功跑过**的 check。
+> 所以必须"先推送 → 先跑绿一次 → 再开保护"，否则选不到 check 名，或一开就把 `main` 锁死在红状态。
+
+| 步 | 动作 | 前置 |
+|---|---|---|
+| 0 | 建立 GitHub 空仓（**不要**勾 README / .gitignore / license） | 无 |
+| 1 | 本地 `git remote add origin <url>` + `git push -u origin main` | 步 0 |
+| 2 | Settings → Actions → General：确认允许 Actions（组织策略可能默认禁止） | 步 1 |
+| 3 | 等 `ci.yml` 的 `quality-gate` 在 `main` 上**跑绿一次**（名字形如 `quality-gate / quality-gate`，以 Actions 页面实际字符串为准） | 步 1 |
+| 4 | Settings → Branches → `main` 保护：required checks 先只勾 `quality-gate`，**关闭 admin bypass** | 步 3 绿 |
+| 5 | 手动 dispatch 一次 `mutation.yml`，确认 runner 能跑（夜间 `schedule` 要求默认分支存在该文件） | 步 1 |
+| 6 | 卡 6b 合并后才把 `card-evidence` 追加为第二个 required check | 本卡实施完成 |
+| 7 | 合并策略改 squash（避免 `--no-verify` 本地提交绕过 pre-commit 进历史） | 无 |
+
+**注意本地/CI 解释器差异**：本机 `uv run python` 为 3.15，CI 固定 3.11。首次推送**大概率出现"本地绿、CI 红"**
+（已知风险：`zoneinfo`/`tzdata` 缺失、3.11+ 新增 API、依赖解析差异）。**必须在 `quality-gate` 绿之后再开保护**，
+否则 `main` 会立刻被锁死，连修复提交都要走 bypass。
 
 ## 9. 回填清单（本卡交付的一部分）
 
@@ -206,4 +223,5 @@ card-4-1	2026-12-31	历史卡，回填排期见 README
 | 2 | 豁免必须带**到期日** | 否则 `exemptions.txt` 会变成新的自评逃生门，与卡目标矛盾 |
 | 3 | 命令加**前缀白名单** | 卡片是文本文件，任意命令执行有风险；且能防"用 `rm`/`curl` 假装检查" |
 | 4 | `--scope` 作为可选而非默认 | 本地无 `origin/main` 时不应阻断；CI 显式传 `--base` |
+| 5 | §8 改为**带前置的顺序表**（原为 3 条并列） | 起草时发现本仓**无 remote、从未推送**；required status checks 只列出"跑过"的 check，顺序错了会锁死 `main`；且 `card-evidence` 在 6b 交付前根本不存在 |
 
