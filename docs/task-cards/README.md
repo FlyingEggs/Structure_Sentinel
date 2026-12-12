@@ -17,7 +17,7 @@
 | 4-5 | [card-4-5-us-stock-adapter.md](card-4-5-us-stock-adapter.md) | 美股 adapter（GEX） | 4-1b、4-2 | 3–5d | ✅ 已完成（501 tests / 本卡 6 模块变异 0 幸存 / 引擎零 diff） |
 | 4-6 | [card-4-6-metal-commodity-adapter.md](card-4-6-metal-commodity-adapter.md) | 黄金 + 商品期货 adapter（夜盘/涨跌停/合规） | 4-3、4-5 | 5–8d | 待批准 |
 | 4-7 | [card-4-7-backtest-infrastructure.md](card-4-7-backtest-infrastructure.md) | 回测基建 + 指标报表 | 4-3 | 5–10d | 待批准 |
-| 4-8 | [card-4-8-macro-market-state.md](card-4-8-macro-market-state.md) | L0/L0.5（macro + ADX/结构） | 4-2 | 2–3d | 待批准 |
+| 4-8 | [card-4-8-macro-market-state.md](card-4-8-macro-market-state.md) | L0/L0.5（macro + ADX/结构） | 4-2 | 2–3d | ✅ 已完成（581 tests / 十层闭环；变异复跑挂卡 5 批 7） |
 | 4-9 | [card-4-9-eth-adapter.md](card-4-9-eth-adapter.md) | ETH adapter（可插拔性最小验证） | 4-5 | 1d | ✅ 已完成（516 tests / 引擎+执行层零 diff；变异复核挂卡 5） |
 | 4-10 | [card-4-10-live-trader-gated.md](card-4-10-live-trader-gated.md) | LiveTrader + 实盘灰度 | 4-3/4-4/4-6/4-7 | 待评估 | **禁止开工（需二次批准）** |
 | 4-11 | [card-4-11-combined-risk.md](card-4-11-combined-risk.md) | 组合级风控（跨品种总风险/单品种上限/相关性归零保护） | 4-6 | 3–5d | 待批准 |

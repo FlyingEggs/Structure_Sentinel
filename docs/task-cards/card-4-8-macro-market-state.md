@@ -1,6 +1,6 @@
 # 卡 4-8 · L0 大趋势 + L0.5 市场状态（半自动/全自动）
 
-- **状态**：待批准
+- **状态**：✅ 已完成（2026-10-12；十层闭环）——**变异复跑挂卡 5 批 7**
 - **前置**：4-2（`engine/` 与 `EngineInput.macro/state` 已就位）
 - **解锁**：完整十层链路（L0→L10 全通）
 - **方案依据**：`docs/architecture.md` §2 §6 §8
@@ -60,3 +60,41 @@
 
 ## 6. 回退方案
 `macro/state` 为 `None` 时引擎按现有行为放行（本卡已显式定义降级路径），删除两个层文件即回到 4-2 状态。
+
+## 7. 修订记录与验收数据（实现期）
+
+| # | 偏差/决策 | 原因 |
+|---|---|---|
+| 1 | `MacroState` 追加 `dxy_change_pct: float | None = None` | 契约里只有 DXY **点位**，无法判断"上行"；用变化率表达，缺数据仍为 `None`（不填 0） |
+| 2 | `PriceBar` 追加 `high/low: float | None = None` | ADX/ATR 必须有高低价；带默认值保证 L6 既有用例零改动。缺 high/low → 结构化报错，绝不猜 |
+| 3 | `trend` 取值用 `TrendState`（`UP/DOWN/RANGE`），不是 "BULLISH/BEARISH" | 与 `MacroState.weekly_trend` 同域，避免同一概念两套字面量（方案表里的 BULLISH 只是示意） |
+| 4 | 流水线对 L0.5 **降级而非抛错**（`len(bars) < 2*period` → reasoning `SKIPPED`） | 层函数本身严格报错（卡要求）；但流水线若抛错，短序列回测/纸交易会直接崩，且与 L6 既有用例冲突。降级留痕 + 层内严格 = 两者都满足 |
+| 5 | `run_pipeline` 抽出 `_precheck`，并把方向许可判定并入 `_resolve_direction` | 新增两道早退后触发 ruff `PLR0911`（8 > 6）；收敛后 return 数回到 5 |
+| 6 | 新增 `classify_regime(adx, thresholds)`，未给 `MarketState` 加 `regime` 字段 | 市况依赖阈值，属于"判定"而非"输入形状"，放契约里会让适配器被迫填阈值结论 |
+| 7 | ADX 最小样本 = `2*period`（推导：TR 有 n-1 个 → DX 个数 = n-1-period+1 ≥ period） | 保证"前 period 个 DX"一定齐；测试用 2*period-1 与 period 两根不足样本各验一次 |
+
+**手算对照（`tests/test_engine_market_state.py` 头部注释即推导过程）**：
+period=2 / 5 根样本 → `ADX = (0+50)/2 = 25.0`（±1e-6）、`ATR% = 2.25/11*100 = 20.4545…%`（±1e-6）。
+
+**验收数据**：`uv run pytest` → **581 passed / 覆盖率 98.28%**；`ruff check` 0；`ruff format --check` 通过；
+`mypy` 86 文件 0 issue；`lint-imports` 6 条契约 KEPT。
+**十层闭环**：`TradePlan.reasoning` 现含 `layer_0_trend` / `layer_0_5_state`，
+且 L0 可真正拦截（`L0_TREND_BLOCKS` / `L0_DIRECTION_NOT_ALLOWED`）。
+
+## 8. 变异状态（部分完成，复跑挂卡 5）
+
+用「临时收窄 `source_paths` 到本卡 3 个模块 + `also_copy` 补 `src/` + 测试选择收窄到 3 个测试文件」的方式，
+成功生成并跑了本卡变异体：**435 个**。跑出的 15 个幸存者已逐条修好：
+
+| 位置 | 幸存者 | 根因 | 补的用例 |
+|---|---|---|---|
+| `_dx` | 1,2,3,13,14 | 退化输入（TR=0 / TR≤1 / DI 总和≤1 / 总和=0）没有直测 | `test_dx_edge_cases`（5 组手算值） |
+| `_volatility_percentile` | 6,7 | `min(14, n-1)` 的窗口长度在短序列上没被钉住 | `test_percentile_short_series…`（n=10）、`test_percentile_n15…` |
+| `_volatility_percentile` | 17,23,24,25,26,29,30,32 | 分位在「中间值」时不可区分（历史窗口/计数/边界） | `test_percentile_n17_mid_range_is_exact`（历史 = 16/14, 20/14, 24/14，结果 200/3） |
+
+**复跑未完成的原因（环境限制，非代码问题）**：本机 mutmut 每个变异体要起一次 py/pytest 进程，
+实测 ~80s/个（Windows Defender 扫描 sandbox），435 个 ≈ 1 小时；且 `mutmut run <名称>` 的名称过滤在 GBK 控制台下
+会打乱 mutmut 的特殊分隔符（`AssertionError: Filtered for specific mutants, but nothing matches`）。
+上述「收窄配方」已写入卡 5 批 6，由卡 5 在 CI（Linux）上一次性复跑确认，**本卡不声称 435 已全绿**。
+
+
