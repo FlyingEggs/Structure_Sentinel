@@ -53,7 +53,7 @@ def test_map_bars_translates_ohlcv() -> None:
 @pytest.mark.parametrize("payload", [[], {"data": []}, "rows", 42])
 def test_map_bars_rejects_bad_payload(payload: object) -> None:
     """空数组 / 非数组 / 空对象都必须报错（不能当成 0 根 K 线）。"""
-    with pytest.raises(DataSourceError, match="必须是数组|为空数组"):
+    with pytest.raises(DataSourceError, match=r"必须是数组|为空数组"):
         map_bars(payload)
 
 

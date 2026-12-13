@@ -43,6 +43,7 @@
 | 批 11 | `engine/layers/portfolio.py` | → 0 | ✅ **261 个 / 0 存活**（78s；补了 33 例"内部契约"测试） |
 | 批 12 | `app/decision.py` + `services/decision.py` | → 0 | 待跑（卡 7-1 复跑时仍见 43 个存活，见卡 7-1 §10.3） |
 | 批 13 | `sources/{binance,calendar,fred}.py` + `adapters/btc.py`（K 线/宏观/日历接线） | → 0 | ✅ **557 个 / 1 存活**（唯一存活为等价：`time(h, )` ≡ `time(h, 0)`），见卡 7-1 §10.3 |
+| 批 14 | `models/ports.py` + `adapters/__init__.py` + `execution/order_translator.py`（端口位移） | → 0 | ✅ **58 个 / 0 存活**（首轮 2 个"假幸存"：测试集漏选 `test_instrument_params_snapshot.py`，补上后清零） |
 
 ## 2. 收窄配方（已验证可用，实测 3–5 分钟/批）
 

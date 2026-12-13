@@ -52,7 +52,7 @@ def test_gex_custom_base_url_is_honoured() -> None:
 @pytest.mark.parametrize("payload", [{"code": "0"}, {"data": "bad"}, {}])
 def test_gex_rejects_bad_envelope(payload: Mapping[str, Any]) -> None:
     """`data` 缺失或不是对象时必须报错。"""
-    with pytest.raises(DataSourceError, match="gex.data"):
+    with pytest.raises(DataSourceError, match=r"gex\.data"):
         GexClient(_Transport(payload)).fetch("NVDA")
 
 
@@ -79,7 +79,7 @@ def test_etf_flow_custom_base_url_is_honoured() -> None:
 @pytest.mark.parametrize("payload", [{"code": "0"}, {"data": [1, 2]}])
 def test_etf_flow_rejects_bad_envelope(payload: Mapping[str, Any]) -> None:
     """`data` 缺失或不是对象时必须报错。"""
-    with pytest.raises(DataSourceError, match="etf.data"):
+    with pytest.raises(DataSourceError, match=r"etf\.data"):
         EtfFlowClient(_Transport(payload)).fetch("NVDA")
 
 

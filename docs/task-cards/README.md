@@ -29,7 +29,7 @@
 | 6e | [card-6e-review-loop-gate.md](card-6e-review-loop-gate.md) | 审查闭环门禁（未回应的 review 意见直接拦合） | 6b、6d | 0.5d | ✅ 已完成（1080 tests / 19 例契约测试） |
 | 6f | [card-6f-test-env-isolation.md](card-6f-test-env-isolation.md) | 测试环境隔离（禁止依赖宿主环境变量） | 6e | 0.5h | ✅ 已完成（1089 tests / 注入 CI 环境仍全绿） |
 | 7-1 | [card-7-1-data-feeds.md](card-7-1-data-feeds.md) | 数据供电补齐（BTC：bars/macro/events，解 L0/L0.5/L6/L10） | 4-8、4-9、6c | 2–3d | ✅ 已完成（1196 tests / 变异 557:1 等价） |
-| 6a | [card-6a-quality-gate-hardening.md](card-6a-quality-gate-hardening.md) | 门禁内容加固（分支/逐文件/改动行覆盖 + 3 条契约 + 扫描扩面 + ruff/mypy 收紧） | 6b | 2–3d | 📝 待批准（已起草，等裁决 §8 三问） |
+| 6a | [card-6a-quality-gate-hardening.md](card-6a-quality-gate-hardening.md) | 门禁内容加固（分支/逐文件/改动行覆盖 + 3 条契约 + 扫描扩面 + ruff/mypy 收紧） | 6b | 2–3d | ✅ 已完成（1247 tests / 分支覆盖 98.98% / 11 契约 / batch14 变异 58:0） |
 
 ## 二、依赖图与关键路径
 
@@ -55,11 +55,13 @@
 > 卡 6b 落地后，本节每条都会绑定机器判定命令（`<!-- check: ... -->`）；无命令的条目必须标 `⚠️ BLOCKED`。
 > 在那之前，以下顺序是**人肉执行**的临时约定。
 
-1. `uv run pytest` 全绿，覆盖率不低于上一卡（当前基线 97.99%）
+1. `uv run pytest` 全绿，**分支**覆盖率不低于 97%（卡 6a 起基线 98.98%）
 2. `uv run ruff check .` / `uv run ruff format --check .` / `uv run mypy .` 全绿
-3. `uv run lint-imports` 通过（分层契约不被破坏）
+3. `uv run lint-imports` 通过（11 条分层契约，卡 6a 起）
 4. 新增模块 `uv run mutmut run <新增变异体>` → survived = 0
 5. `git diff --quiet -- src/structure_sentinel/engine/` 通过（引擎零改动）且 `git diff --name-only` ⊆ 卡片 §2
+6. `uv run python scripts/coverage_guard.py`（逐文件 ≥90%）与 `scripts/diff_coverage.py`（改动行 ≥95%）通过
+7. 门禁全景见 `docs/quality-gates.md`
 6. 未新增 `skip` / `xfail` / 裸 `mock.patch` / `print`
 7. 未新增依赖（`git diff --quiet -- pyproject.toml uv.lock`）
 

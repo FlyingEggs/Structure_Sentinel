@@ -44,14 +44,16 @@ INSTRUMENT_TOKENS = (
 
 
 def _scanned_files() -> list[Path]:
-    """services 顶层模块 + engine 全目录（白名单目录除外）。"""
+    """services 顶层 + engine 全目录 + app 全目录 + execution 全目录 + backtest 全目录。
+
+    卡 6a：把 ``execution`` / ``backtest`` 纳入扫描（此前它们是盲区：
+    品种名或判定阈值被复制进去，没有任何测试会红）。
+    """
     files = sorted((PACKAGE_ROOT / "services").glob("*.py"))
-    if ENGINE_DIR.is_dir():
-        files.extend(sorted(ENGINE_DIR.rglob("*.py")))
-    # 卡 6c：组合根同样不许出现品种名（它只做装配，更不该有品种分支）
-    app_dir = PACKAGE_ROOT / "app"
-    if app_dir.is_dir():
-        files.extend(sorted(app_dir.rglob("*.py")))
+    for package in ("engine", "app", "execution", "backtest"):
+        directory = PACKAGE_ROOT / package
+        if directory.is_dir():
+            files.extend(sorted(directory.rglob("*.py")))
     return [
         path
         for path in files
@@ -72,11 +74,13 @@ def test_engine_layer_has_no_instrument_names() -> None:
 
 
 def test_scan_covers_services_and_engine() -> None:
-    """自检：扫描范围不能为空，否则上面那条测试会永远通过。"""
+    """自检：扫描范围不能为空，且必须覆盖 execution / backtest（卡 6a 扩面）。"""
     names = {path.name for path in _scanned_files()}
 
     assert "pipeline.py" in names
     assert "panel.py" in names
+    assert "order_translator.py" in names  # execution
+    assert "runner.py" in names  # backtest
 
 
 OUTER_LAYER_IMPORTS = (

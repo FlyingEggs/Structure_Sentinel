@@ -401,8 +401,7 @@ def render_evidence(card: Card, results: tuple[CheckResult, ...]) -> str:
         lines.append(f"### {index}. {result.item.text}")
         lines.append(f"- exit: {result.exit_code}")
         lines.append(f"- sha256: {result.output_sha}")
-        for line in result.head:
-            lines.append(f"- {line}")
+        lines.extend(f"- {line}" for line in result.head)
         lines.append("")
     return "\n".join(lines)
 

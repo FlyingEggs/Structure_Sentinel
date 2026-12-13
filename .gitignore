@@ -35,3 +35,5 @@ mutants/
 Thumbs.db
 
 # 说明：uv.lock 属于应用项目，必须纳入版本管理，因此不在此忽略。
+coverage.json
+.mutmut-scope.pyproject.bak

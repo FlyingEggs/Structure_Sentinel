@@ -1,13 +1,12 @@
 """交易日志：唯一允许写 ``data/state/trades.jsonl`` 的地方。
 
-写入用「读旧 + 追加 + 临时文件 + ``os.replace``」保证原子性；
+写入用「读旧 + 追加 + 临时文件 + ``Path.replace``」保证原子性；
 损坏行必须报错而不是跳过——复盘缺账比报错更危险。
 """
 
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Mapping
 from dataclasses import asdict, fields
 from pathlib import Path
@@ -31,7 +30,7 @@ def append(data_dir: Path, record: TradeRecord) -> None:
     line = (json.dumps(asdict(record), ensure_ascii=False) + "\n").encode()
     tmp = data_dir / TMP_NAME
     tmp.write_bytes(existing + line)
-    os.replace(tmp, path)
+    tmp.replace(path)
 
 
 def load_all(data_dir: Path) -> tuple[TradeRecord, ...]:

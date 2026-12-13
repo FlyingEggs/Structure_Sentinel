@@ -311,7 +311,7 @@ def test_pr_from_event_payload(tmp_path: Path) -> None:
         json.dumps({"pull_request": {"number": EXPECTED_PR}}), encoding="utf-8"
     )
 
-    assert pr_check._pr_from_event(event) == EXPECTED_PR  # noqa: SLF001  # reason: 直接验证解析分支
+    assert pr_check._pr_from_event(event) == EXPECTED_PR  # reason: 直接验证解析分支
 
 
 def test_workflow_gate_covers_review_events_and_publishes_status() -> None:

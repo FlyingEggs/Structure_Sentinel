@@ -108,7 +108,8 @@ def _run(extra: tuple[Bar, ...], *, model: CostModel | None = None) -> BacktestR
 
 def test_entry_happens_on_next_bar_open() -> None:
     """第 5 根出信号 → 第 6 根开盘成交（禁止 same-bar fill）。"""
-    bars = _flat_signal_bars() + (
+    bars = (
+        *_flat_signal_bars(),
         _bar(6, (101.0, 101.2, 100.8, 100.9)),
         _bar(7, (100.9, 101.0, 96.5, 97.0)),
     )
@@ -244,7 +245,8 @@ def test_empty_bars_are_rejected() -> None:
 
 def test_no_signal_means_no_trades() -> None:
     """最后一根没有放量 → L6 不确认 → 不产生成交，指标全为 None（不是 0）。"""
-    bars = _flat_signal_bars()[:-1] + (
+    bars = (
+        *_flat_signal_bars()[:-1],
         _bar(5, (101.8, 102.0, 101.0, 101.0), volume=100.0),
     )
     result = run_backtest(bars, _inputs(bars), BTC_PARAMS)
@@ -284,7 +286,8 @@ def _long_inputs(bars: tuple[Bar, ...]) -> tuple[EngineInput, ...]:
 
 def test_long_direction_hits_target() -> None:
     """多头路径触及目标（覆盖 LONG 分支的止盈判定）。"""
-    bars = _flat_signal_bars() + (
+    bars = (
+        *_flat_signal_bars(),
         _bar(6, (101.0, 101.4, 100.9, 101.2)),
         _bar(7, (101.2, 105.5, 101.0, 105.0)),
     )
@@ -298,7 +301,8 @@ def test_long_direction_hits_target() -> None:
 
 def test_long_direction_hits_stop() -> None:
     """多头路径触及止损（覆盖 LONG 分支的止损判定）。"""
-    bars = _flat_signal_bars() + (
+    bars = (
+        *_flat_signal_bars(),
         _bar(6, (101.0, 101.2, 100.9, 101.0)),
         _bar(7, (101.0, 101.1, 98.0, 98.4)),
     )

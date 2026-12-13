@@ -101,9 +101,7 @@ def _engine_files() -> list[list[str]]:
     """``engine/`` 下每个文件的 (相对路径, 内容) 对；缺失时返回空列表而不是崩。"""
     if not ENGINE_PACKAGE.is_dir():
         return []
-    pairs = []
-    for path in sorted(ENGINE_PACKAGE.rglob("*.py")):
-        pairs.append(
-            [path.relative_to(ENGINE_PACKAGE).as_posix(), path.read_text("utf-8")]
-        )
-    return pairs
+    return [
+        [path.relative_to(ENGINE_PACKAGE).as_posix(), path.read_text("utf-8")]
+        for path in sorted(ENGINE_PACKAGE.rglob("*.py"))
+    ]

@@ -25,6 +25,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PYPROJECT = ROOT / "pyproject.toml"
+# 卡 6a：patch 前把原文备份到这里，restore 逐字还原（避免 git checkout 误删无关改动）
+_BACKUP = ROOT / ".mutmut-scope.pyproject.bak"
 SRC = "src/structure_sentinel"
 EXIT_OK = 0
 EXIT_FAIL = 1
@@ -188,6 +190,22 @@ BATCHES: dict[str, Batch] = {
             "tests/test_adapters_market_data.py",
         ),
     ),
+    # 卡 6a：端口位移（InstrumentAdapter 从适配层迁到 models.ports）
+    "batch14": Batch(
+        sources=(
+            f"{SRC}/models/ports.py",
+            f"{SRC}/services/adapters/__init__.py",
+            f"{SRC}/execution/order_translator.py",
+        ),
+        tests=(
+            "tests/test_quality_gates.py",
+            "tests/test_adapters.py",
+            "tests/test_adapters_eth.py",
+            "tests/test_order_translator.py",
+            "tests/test_instrument_params_snapshot.py",
+            "tests/test_instrument_params_io.py",
+        ),
+    ),
 }
 
 # 夜间默认只跑"尚未清零"的批次；已清零的批次留给手动 dispatch
@@ -217,8 +235,8 @@ def apply_scope(text: str, batch: Batch) -> str:
     replacements = {
         "source_paths": _toml_list(batch.sources),
         "pytest_add_cli_args_test_selection": _toml_list(batch.tests),
-        # sandbox 必须仍能 import 其余模块
-        "also_copy": '["data/", "src/"]',
+        # sandbox 必须仍能 import 其余模块与门禁脚本（卡 6a：tests import scripts.*）
+        "also_copy": '["data/", "src/", "scripts/"]',
     }
     updated = text
     for key in _SCOPE_KEYS:
@@ -231,13 +249,25 @@ def apply_scope(text: str, batch: Batch) -> str:
 
 def patch(batch_name: str) -> Batch:
     batch = BATCHES[batch_name]
-    PYPROJECT.write_text(
-        apply_scope(PYPROJECT.read_text(encoding="utf-8"), batch), encoding="utf-8"
-    )
+    original = PYPROJECT.read_text(encoding="utf-8")
+    # 只在首次覆盖前备份：连续跑多个批次时，备份必须始终是"最初的干净版本"
+    if not _BACKUP.is_file():
+        _BACKUP.write_text(original, encoding="utf-8")
+    PYPROJECT.write_text(apply_scope(original, batch), encoding="utf-8")
     return batch
 
 
 def restore() -> None:
+    """还原 ``pyproject.toml`` 的作用域三键。
+
+    卡 6a 事故：原实现直接 ``git checkout -- pyproject.toml``，
+    会把**同一文件里与变异无关的未提交改动一起清掉**（本卡的门槛/规则集就是这么丢的）。
+    改为：patch 时把原文备份到 ``_BACKUP``，restore 优先从备份逐字还原。
+    """
+    if _BACKUP.is_file():
+        PYPROJECT.write_text(_BACKUP.read_text(encoding="utf-8"), encoding="utf-8")
+        _BACKUP.unlink()
+        return
     subprocess.run(["git", "checkout", "--", "pyproject.toml"], cwd=ROOT, check=False)
 
 

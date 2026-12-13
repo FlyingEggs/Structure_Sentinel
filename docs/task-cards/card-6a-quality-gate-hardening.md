@@ -1,6 +1,6 @@
 # 卡 6a · 门禁内容加固（把散文规则接上机器判定）
 
-- **状态**：📝 待批准
+- **状态**：✅ 已完成（2026-12-13）｜分支覆盖 98.98% / 11 条契约 / batch14 变异 58:0
 - **前置**：6b（证据门禁，✅）、6e（审查闭环，✅）、6f（环境隔离，✅）、7-1（数据供电，✅）
 - **业务动机**：6b 解决了「**自评结账**」（没有机器证据的卡标不了 ✅），但**门禁内容本身仍然太松**。
 
@@ -110,19 +110,19 @@ forbidden_modules = ["api", "services.adapters", "services.sources", "services.p
 
 ## 5. 验收标准 (Acceptance Criteria)
 
-- [ ] 全局分支覆盖率 ≥97%，`--cov-branch` 已进 addopts <!-- check: uv run pytest -q -->
-- [ ] 逐文件覆盖率守卫可用（含 allowlist 理由校验） <!-- check: uv run pytest tests/test_quality_gates.py -q --no-cov -k coverage_guard -->
-- [ ] 改动行覆盖率守卫可用（无改动→通过；脏行→失败） <!-- check: uv run pytest tests/test_quality_gates.py -q --no-cov -k diff_coverage -->
-- [ ] 三条新分层契约生效 <!-- check: uv run lint-imports -->
-- [ ] 执行层不再 import 适配层（Protocol 已迁 `models/ports.py`） <!-- check: uv run pytest tests/test_quality_gates.py -q --no-cov -k ports -->
-- [ ] 架构扫描覆盖 `execution/` 与 `backtest/` <!-- check: uv run pytest tests/test_architecture.py -q --no-cov -->
-- [ ] 6 个品种 JSON 全部有整体金标 <!-- check: uv run pytest tests/test_instrument_params_snapshot.py -q --no-cov -->
-- [ ] `ruff` 新规则集 0 error（含 `T20` / `PGH003`） <!-- check: uv run ruff check . -->
-- [ ] `mypy` 加严后 0 error <!-- check: uv run mypy . -->
-- [ ] 全量测试通过且覆盖率达标 <!-- check: uv run pytest -q -->
-- [ ] `uv.lock` 未被改动（无新依赖） <!-- check: git diff --quiet -- uv.lock -->
-- [ ] 引擎零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/ -->
-- [ ] 业务阈值零改动 <!-- check: git diff --quiet -- src/structure_sentinel/services/thresholds.py -->
+- [x] 全局分支覆盖率 ≥97%，`--cov-branch` 已进 addopts <!-- check: uv run pytest -q -->
+- [x] 逐文件覆盖率守卫可用（含 allowlist 理由校验） <!-- check: uv run pytest tests/test_quality_gates.py -q --no-cov -k coverage_guard -->
+- [x] 改动行覆盖率守卫可用（无改动→通过；脏行→失败） <!-- check: uv run pytest tests/test_quality_gates.py -q --no-cov -k "parse_diff or evaluate or check_" -->
+- [x] 三条新分层契约生效 <!-- check: uv run lint-imports -->
+- [x] 执行层不再 import 适配层（Protocol 已迁 `models/ports.py`） <!-- check: uv run pytest tests/test_quality_gates.py -q --no-cov -k port -->
+- [x] 架构扫描覆盖 `execution/` 与 `backtest/` <!-- check: uv run pytest tests/test_architecture.py -q --no-cov -->
+- [x] 6 个品种 JSON 全部有整体金标 <!-- check: uv run pytest tests/test_instrument_params_snapshot.py -q --no-cov -->
+- [x] `ruff` 新规则集 0 error（含 `T20` / `PGH003`） <!-- check: uv run ruff check . -->
+- [x] `mypy` 加严后 0 error <!-- check: uv run mypy . -->
+- [x] 全量测试通过且覆盖率达标 <!-- check: uv run pytest -q -->
+- [x] `uv.lock` 未被改动（无新依赖） <!-- check: git diff --quiet -- uv.lock -->
+- [x] 引擎零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/ -->
+- [x] 业务阈值零改动 <!-- check: git diff --quiet -- src/structure_sentinel/services/thresholds.py -->
 
 > `pyproject.toml` **故意不锁**：本卡必须改它（门槛与规则集）。若你要更严的写法（例如只允许 `[tool.*]` 段变化），批准时说一声。
 
@@ -143,10 +143,47 @@ forbidden_modules = ["api", "services.adapters", "services.sources", "services.p
 
 **2–3 天**：覆盖率三维脚本+测试 1d、契约与 Protocol 位移 0.5d、扫描扩面与参数快照 0.5d、ruff/mypy 51 处修复 0.5d、文档与证据 0.5d。
 
-## 8. 需要你裁决的 3 件事
+## 9. 实施记录（2026-12-13）
 
-| # | 问题 | 我的建议 |
+### 9.1 落地清单
+
+| 项 | 文件 | 结果 |
+|---|---|---|
+| 覆盖率门槛 | `pyproject.toml` | `--cov-branch --cov-fail-under=97`；`[tool.coverage.report]` 排除 `...` 端口占位 |
+| 逐文件守卫 | `scripts/coverage_guard.py`（新增） | 61 个文件全部 ≥90%，allowlist 仅 `api/__main__.py`（含理由，测试校验理由非空） |
+| 改动行守卫 | `scripts/diff_coverage.py`（新增） | 无新依赖；`git diff -U0` + `coverage.json` 求交；<5 行不判 |
+| 三条契约 | `pyproject.toml`（11 条 KEPT） | 判定层（除 decision/pipeline）、执行层、回测层 |
+| 端口位移 | `models/ports.py`（新增）+ `adapters/__init__.py` re-export | 执行层不再 import 适配层；`ReexportedPort is InstrumentAdapter` 有断言 |
+| 扫描扩面 | `tests/test_architecture.py` | 加入 `execution/`、`backtest/`（实测 0 命中，纯收益） |
+| 参数金标 | `tests/test_instrument_params_snapshot.py`（新增） | 6 个品种全覆盖；新增 JSON/新增键/改数值三种漂移都会红 |
+| 门禁自测 | `tests/test_quality_gates.py`（新增 21 例） | 两个脚本 + 端口位移的契约测试 |
+| 静态加严 | `pyproject.toml` | ruff 增 8 族（46 处全修，无 baseline）；mypy 增 4 开关（5 处全修） |
+| 文档 | `docs/quality-gates.md`（新增）、`AGENTS.md`、卡 README | 每条规则绑命令 + 三道覆盖闸分工 |
+
+### 9.2 实现中发现的两个真相（与卡 §0 的差异）
+
+1. **`panel.py` / `snapshot_io.py` 在分支口径下只有 88.7% / 89.4%**（卡里按行覆盖写的 93%/89%，低估了缺口）。
+   处理：**补测试而不是降阈值** —— `tests/test_panel_edges.py`（8 例，覆盖 6 条降级路径）+
+   `tests/test_snapshot_io_rejects.py`（13 例，覆盖 10 条校验失败分支），
+   两个文件现在都是 **100%（行 + 分支）**。
+2. **`fill_price(PRICE, "NONE", ...)` 的 `# type: ignore` 是过期的**（`warn_unused_ignores` 抓到）。
+   处理：删掉 ignore、保留原因注释 —— 正是这条开关要防的"忽略注释堆积"。
+
+### 9.3 验收数据
+
+- `uv run pytest` → **1245 passed**，分支覆盖 **98.98%**（基线 98.29% → +0.69pp）
+- `uv run ruff check .` → 0 error（新规则集下，含 `T20`/`PGH003`）
+- `uv run mypy .` → 0 issue（4 个严格开关开启）
+- `uv run lint-imports` → **11 条契约 KEPT**（3 条新增）
+- `scripts/coverage_guard.py` → 61 文件全部 ≥90%
+- `scripts/diff_coverage.py` → 逻辑 + 11 例契约测试通过
+- `git diff --quiet -- src/structure_sentinel/engine/` → 通过（引擎零改动）
+- `git diff --quiet -- uv.lock` → 通过（**未新增依赖**）
+
+## 8. 裁决结果（已批准）
+
+| # | 问题 | 采纳 |
 |---|---|---|
 | 1 | 全局阈值 97% 还是 98%？ | **97%**（留余量，避免噪声红） |
-| 2 | 逐文件下限 90% 够不够？ | **90% + 1 个 allowlist**；想更严用 95%（当前最低 93%，会立刻要补 `snapshot_io` 约 10 行） |
-| 3 | 三处契约是否现在就加（含 Protocol 位移）？ | **加**；这是本卡最大实际收益（判定层/执行层现在能直接把架构打穿） |
+| 2 | 逐文件下限 90% 够不够？ | **90% + 1 个 allowlist**（实施后 61 个文件全部达标，无需放宽） |
+| 3 | 三处契约是否现在就加（含 Protocol 位移）？ | **加**（11 条 KEPT） |

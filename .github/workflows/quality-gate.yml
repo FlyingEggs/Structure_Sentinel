@@ -10,6 +10,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v5
+        with:
+          # 卡 6a：改动行覆盖需要拿到 base 分支，浅克隆会让 git diff 失败
+          fetch-depth: 0
 
       - name: Setup Python
         uses: actions/setup-python@v6
@@ -38,4 +41,14 @@ jobs:
         run: uv run lint-imports
 
       - name: Test with coverage
-        run: uv run pytest --cov=src --cov-report=term-missing --cov-fail-under=80
+        # 卡 6a：分支覆盖 + 97% 全局门槛 + 产出 coverage.json 供下面两个守卫使用
+        run: uv run pytest --cov=src --cov-branch --cov-report=term-missing --cov-report=json --cov-fail-under=97
+
+      - name: Per-file coverage guard (卡 6a)
+        # 全局阈值救不了"整个模块 0% 覆盖"，逐文件 ≥90%（allowlist 仅 api/__main__.py）
+        run: uv run python scripts/coverage_guard.py --coverage-json coverage.json --min 90
+
+      - name: Changed-lines coverage (卡 6a)
+        # 只对本次 PR 新增/修改的行算覆盖率（≥95%，可执行改动行 <5 不判）
+        if: github.event_name == 'pull_request'
+        run: uv run python scripts/diff_coverage.py --base origin/${{ github.base_ref }} --coverage-json coverage.json --min 95
