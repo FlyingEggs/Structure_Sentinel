@@ -36,19 +36,19 @@
 | 2 | 确认 K 线用 **Binance spot 公共域**（`data-api.binance.vision`，无 key） | 填 `bars`，解 L6 与 L0.5 | 🟡 需你确认这台机器/CI 能持续访问该域名（本机已实测可用） |
 | 3 | **币安 API key：不需要，也不要提供** | — | ✅ 明确排除：那是交易私钥（可下单），本项目不下单；用了只是扩大泄露面 |
 | 4 | CoinGlass key（若你已有） | 资金费率 / 清算热图 / ETF 流向（L3/L4） | 🟢 可选：没有则这两层继续用快照数据 |
-| 5 | 事件日历由谁维护：接受"手工 JSON + 每年更新一次"吗？ | 填 `events`（FOMC/CPI/NFP/期权到期） | 🟡 需决策：手工 JSON（推荐，零依赖）vs 接外部日历源 |
+| 5 | 事件日历：**改为自动获取**（FRED release dates，见 §4.3）✅ 已实测 | 填 `events`（FOMC/CPI/NFP 自动 + 期权到期算法生成） | 🟢 已解除（**不再需要手工维护**） |
 
 
 ## 3. 修改范围 (In-Scope)
 
 - [ ] 新增 `src/structure_sentinel/services/sources/binance.py`（**公共行情，无需 key**：`/api/v3/klines`）
-- [ ] 新增 `src/structure_sentinel/services/sources/calendar.py`（本地事件日历读 `data/calendar/<year>.json`）
-- [ ] 新增 `data/calendar/2026.json`（FOMC/CPI/NFP 时点，结构见 §4.3）
+- [ ] 新增 `src/structure_sentinel/services/sources/calendar.py`（FRED `release/dates` 自动 + OPEX 算法，**无本地 JSON 维护**）
+- [ ] 修改 `src/structure_sentinel/services/sources/fred.py`：新增 `fetch_release_dates(release_id)`（复用同一 key）
 - [ ] 修改 `src/structure_sentinel/services/sources/fred.py`：`fetch_series` 增加 `limit` / `sort_order` 入参（默认 `desc, limit=2`），保持"升序返回"的既有契约
 - [ ] 修改 `src/structure_sentinel/services/adapters/btc.py`：`fetch_engine_input()` 填 `bars` / `macro` / `events`
 - [ ] 修改 `src/structure_sentinel/services/adapters/wiring.py`：FRED 与 Binance 客户的装配位置（`FRED_API_KEY` 只从环境变量读）
 - [ ] 新增 `tests/test_sources_binance.py`、`tests/test_sources_calendar.py`、扩充 `tests/test_adapters.py` / `tests/test_decision.py`
-- [ ] 新增 fixtures：`tests/fixtures/binance_klines_btc.json`、`tests/fixtures/calendar_2026.json`（FRED 三个 fixture 已存在）
+- [ ] 新增 fixtures：`tests/fixtures/binance_klines_btc.json`、`tests/fixtures/fred_release_dates.json`、`tests/fixtures/calendar_2026.json`（FRED 三个观测 fixture 已存在）
 - [ ] 修改 `docs/config_reference.md`（新增 `data/calendar/` 与两个环境变量说明）
 
 ## 4. 设计要点
@@ -101,20 +101,40 @@ GET /fred/series/observations?series_id=DTWEXBGS&file_type=json&sort_order=desc&
 - 缺失观测（FRED 用 `"."`）→ 客户端已抛错，保持。
 
 
-### 4.3 `events`（解 L10）
+### 4.3 `events`（解 L10）—— FRED release dates 自动 + OPEX 算法，**零手工维护**
 
-`data/calendar/2026.json`：
+**实测（本机，用你的 key）**：
 
-```json
-{"events": [
-  {"name": "FOMC", "starts_at": "2026-01-28T19:00:00Z", "ends_at": "2026-01-28T20:00:00Z"},
-  {"name": "CPI",  "starts_at": "2026-01-13T13:30:00Z", "ends_at": "2026-01-13T14:00:00Z"}
-]}
+```
+GET /fred/release/dates?release_id=<id>&file_type=json&sort_order=desc&limit=N
+    &include_release_dates_with_no_data=true
+→ {"release_dates": [{"release_id": 101, "date": "2026-12-31"}, ...]}
 ```
 
-- `event_windows()` 读当年文件并转成 `EventWindow`；**跨年**时读 `<year>` 与 `<year+1>`；
-- 文件缺失 = 空窗口（不阻断，但 `data_gaps` 记 `events`）；
-- 时区一律 UTC、ISO8601；解析失败 → `SnapshotValidationError`（不静默跳过）。
+| release_id | 名称（已用 `/fred/release` 核对） | 实测 |
+|---|---|---|
+| **10** | Consumer Price Index（CPI） | ✅ 最近三次：2026-12-10 / 11-10 / 10-14 |
+| **50** | Employment Situation（NFP） | ✅ 可用 |
+| **101** | FOMC Press Release | ✅ **含未来日期**：2026-12-29/30/31 |
+
+实现要点：
+
+1. **只调 3 次**（三个 release 各一次），带 `include_release_dates_with_no_data=true` 才能拿到"已排期但未发生"的日期；
+2. **窗口时刻需补默认值**（FRED 只给日期、不给时刻，这是它的硬限制）：
+   | 事件 | 默认时刻（UTC） | 窗口长度 |
+   |---|---|---|
+   | CPI | 13:30（08:30 ET） | 30 分钟 |
+   | NFP | 13:30（08:30 ET） | 30 分钟 |
+   | FOMC | 19:00（14:00 ET） | 60 分钟 |
+   这三行放在 `calendar.py` 的常量里，**不写进每一条数据**，并在 `docs/config_reference.md` 说明口径；
+3. **期权到期（OPEX）不用源**：每月第 3 个周五，UTC 20:00 结算 → 由算法生成（`_third_friday(year, month)`）；
+4. 取窗口：`[now - 1 天, now + lookahead_days]`（默认 30 天），超出范围丢弃；
+5. FRED 调用失败 → `events = ()` 且 `data_gaps` 含 `events`（**不阻断**交易判定），日志 `warning`；
+6. **不写死任何具体日期**：以后每年不用改代码，也不用改 JSON。
+
+> 为什么不用 GitHub 上的现成项目：绝大多数是**爬 investing.com / 财经日历网页**的脚本，页面一改就碎，
+> 且多数有条款风险。FRED 是官方 API、免费、稳定，且我们**已经有它的 key**——复用同一把钥匙最省事。
+
 
 ### 4.4 缺数据要"可追到层"
 
@@ -139,7 +159,9 @@ GET /fred/series/observations?series_id=DTWEXBGS&file_type=json&sort_order=desc&
 - [ ] 适配器 `fetch_engine_input()` 的 `bars` 非空且条数 = `max(bars_required, 2*确认根数)` <!-- check: uv run pytest tests/test_adapters.py -q --no-cov -k bars_supplied -->
 - [ ] FRED 三序列 → `macro` 三个字段 + `dxy_change_pct` 由两点算出 <!-- check: uv run pytest tests/test_adapters.py -q --no-cov -k macro -->
 - [ ] 单序列缺失 → 该字段 `None` 且不抛错 <!-- check: uv run pytest tests/test_adapters.py -q --no-cov -k macro_partial -->
-- [ ] 日历命中窗口 → `event_windows()` 非空；文件缺失 → 空且 `data_gaps` 含 `events` <!-- check: uv run pytest tests/test_sources_calendar.py -q --no-cov -k calendar -->
+- [ ] 日历：fake 返回 3 条 release_dates → 生成对应 `EventWindow`（时刻按默认表补齐） <!-- check: uv run pytest tests/test_sources_calendar.py -q --no-cov -k release_dates -->
+- [ ] OPEX：每月第 3 个周五，算法生成（闰年/跨年正确） <!-- check: uv run pytest tests/test_sources_calendar.py -q --no-cov -k opex -->
+- [ ] 日历接口失败 → `events=()` 且 `data_gaps` 含 `events`，**不抛错** <!-- check: uv run pytest tests/test_sources_calendar.py -q --no-cov -k calendar_failure -->
 - [ ] `data_gaps` 在 BTC 全量注入下 **不含 bars/macro/events** <!-- check: uv run pytest tests/test_decision.py -q --no-cov -k gaps_after -->
 - [ ] `NO_TRADE` 原因能追到缺数据层（`L6_MISSING_BARS` 等） <!-- check: uv run pytest tests/test_engine_pipeline.py -q --no-cov -k missing_data -->
 - [ ] 引擎零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/ -->
