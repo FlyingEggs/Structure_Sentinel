@@ -115,6 +115,23 @@ type = "forbidden"
 source_modules = ["structure_sentinel.execution"]
 forbidden_modules = ["structure_sentinel.engine", "structure_sentinel.api"]
 
+# —— 卡 6c：组合根（唯一允许同时依赖 engine / execution / services 的包）——
+[[tool.importlinter.contracts]]
+name = "组合根不得被引擎/判定层/执行层反向依赖"
+type = "forbidden"
+source_modules = [
+    "structure_sentinel.engine",
+    "structure_sentinel.services",
+    "structure_sentinel.execution",
+]
+forbidden_modules = ["structure_sentinel.app"]
+
+[[tool.importlinter.contracts]]
+name = "组合根不得依赖接口层"
+type = "forbidden"
+source_modules = ["structure_sentinel.app"]
+forbidden_modules = ["structure_sentinel.api"]
+
 # ==========================================
 # 5. Mutmut (变异测试)
 # ==========================================

@@ -155,3 +155,55 @@
 
 读写入口：`state_store.load_portfolio_state(data_dir)` / `save_portfolio_state(data_dir, state)`；
 文件缺失 = 空态，坏数据一律结构化报错（含字段路径）。
+
+---
+
+## 11. 统一决策入口 `--plan`（卡 6c）
+
+一条命令走完 **取数 → 十层引擎 → 风控闸门 →（可选）纸交易记账**。
+
+```bash
+# 只看结论（不写任何文件）
+uv run python -m structure_sentinel.api --plan --snapshot data/sample_snapshot.json
+
+# 机器读
+uv run python -m structure_sentinel.api --plan --format json --snapshot data/sample_snapshot.json
+
+# 连状态一起用（启用 L9 纪律层）+ 允许记账
+uv run python -m structure_sentinel.api --plan --record --data-dir data/state \
+  --snapshot data/sample_snapshot.json
+
+# 闸门不放行时让脚本失败（返回 5）
+uv run python -m structure_sentinel.api --plan --fail-on-reject --snapshot data/sample_snapshot.json
+```
+
+### 11.1 输出字段（`DecisionView`）
+
+| 字段 | 含义 |
+|---|---|
+| `decision` / `no_trade_reason` | 引擎结论与层号原因（如 `L5_ODDS_BELOW_THRESHOLD`） |
+| `gate_status` / `gate_reason` | `APPROVE` / `REJECT` / `NEED_CONFIRM` + 原因 |
+| `entry_price` / `stop_loss` / `take_profit` / `position_size_pct` / `leverage` | `NO_TRADE` 时全为 `null` |
+| `data_gaps` | **未提供的输入**：`macro` / `state` / `bars` / `events` / `capital`（file 模式恒为五项全缺） |
+| `notes` | 记账结果或"为什么没记账" |
+
+### 11.2 退出码
+
+| 码 | 含义 |
+|---|---|
+| 0 | 出结论（`TRADE` 与 `NO_TRADE` 都算成功） |
+| 2 | 输入错误（快照非法、未知品种、`--live-trading`、`--record` 缺 `--data-dir`） |
+| 3 | 数据源不可用 |
+| 5 | 传了 `--fail-on-reject` 且闸门非 `APPROVE` |
+
+### 11.3 记账规则（`--record`）
+
+- 只有 `decision=TRADE` **且** `gate=APPROVE` 才写 `data/state/trades.jsonl` 并 `trades_today += 1`；
+- 幂等：同一决策的指纹写入 `TradeState.last_decision_id`，重复执行 → `notes` 为 `已记账（重复）`，日志不增行；
+- 旧 `data/state/<instrument>.json`（无 `last_decision_id`）**仍可读**，缺失按 `null` 处理。
+
+### 11.4 限制（刻意为之）
+
+- `--live-trading` 一律拒绝（实盘属卡 4-10，需二次批准）；
+- file 模式只支持加密品种（`btc`/`eth`）：其他品种的合约约束需 live 报价派生；
+- `bars` 未接入前，L6 确认信号不会生效——`data_gaps` 会明说，不会假装通过。

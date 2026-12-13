@@ -1,0 +1,590 @@
+"""卡 6c：统一决策入口的契约测试（组合根 + 引擎输入翻译 + 记账幂等）。"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from structure_sentinel.api.cli import EXIT_INPUT_ERROR, EXIT_OK, main
+from structure_sentinel.app import decision as app_decision
+from structure_sentinel.app.decision import (
+    DecisionRequest,
+    _blackout,
+    _load_state,
+    _parse_time,
+    _record_if_needed,
+    _write_record,
+    decision_id,
+    render_json,
+    render_text,
+    run_decision,
+)
+from structure_sentinel.models.analysis import DecisionView
+from structure_sentinel.models.contracts import (
+    DataQuality,
+    EngineInput,
+    EventWindow,
+    GateResult,
+    GateStatus,
+    OrderInstruction,
+    SessionState,
+    TradePlan,
+    TradeState,
+)
+from structure_sentinel.models.errors import SnapshotValidationError
+from structure_sentinel.services.adapters import adapter_for, get_params
+from structure_sentinel.services.adapters.btc import CRYPTO_CONSTRAINTS
+from structure_sentinel.services.decision import (
+    _value_of,
+    build_engine_input,
+    data_gaps,
+)
+from structure_sentinel.services.snapshot_io import load_snapshot
+
+FIXED_NOW = datetime(2025, 12, 10, 20, 30, tzinfo=timezone.utc)
+APPROVED = GateResult(status="APPROVE", reason="APPROVED", adjusted_plan=None)
+LIVE_PRICE = 111.0
+ENTRY = 48_400.0
+STOP = 49_500.0
+TAKE_PROFIT = 46_000.0
+SIZE = 0.03
+LEVERAGE = 2.0
+CONFIDENCE = 0.42
+
+
+class _StubAdapter:
+    """只读桩适配器：不触网，用于验证组合根逐字段透传。"""
+
+    params = get_params("btc")
+
+    def fetch_engine_input(self) -> EngineInput:
+        raise AssertionError("桩适配器不提供 live 数据")
+
+    def session_state(self, now: datetime) -> SessionState:
+        return SessionState(is_open=True, label="STUB")
+
+    def event_windows(self) -> tuple[EventWindow, ...]:
+        return ()
+
+    def anchor_symbols(self) -> tuple[str, ...]:
+        return ()
+
+    def translate_order(self, plan: TradePlan) -> OrderInstruction:
+        return OrderInstruction(
+            symbol=plan.symbol,
+            side=plan.direction,
+            quantity=2.0,
+            price=plan.entry_price or 0.0,
+            order_type="LIMIT",
+            contract_month=None,
+        )
+
+
+def test_data_gaps_lists_every_missing_input(sample_snapshot_path: Path) -> None:
+    """file 模式只填 market/constraints/quality：其余五项必须如实上报缺失。"""
+    engine_input = build_engine_input(
+        snapshot_path=sample_snapshot_path, source="file", instrument="btc"
+    )
+
+    assert data_gaps(engine_input) == ("macro", "state", "bars", "events", "capital")
+
+
+def test_file_mode_fills_exactly_three_fields(sample_snapshot_path: Path) -> None:
+    """file 模式逐字段钉死：不许悄悄多填（填了就等于伪造数据）。"""
+    engine_input = build_engine_input(
+        snapshot_path=sample_snapshot_path, source="file", instrument="btc"
+    )
+
+    assert engine_input.market == load_snapshot(sample_snapshot_path)
+    assert engine_input.constraints == CRYPTO_CONSTRAINTS
+    assert engine_input.quality == DataQuality(sources=("snapshot",))
+    assert engine_input.macro is None
+    assert engine_input.state is None
+    assert engine_input.bars == ()
+    assert engine_input.events == ()
+    assert engine_input.capital is None
+    assert engine_input.portfolio is None
+
+
+def test_live_mode_passes_every_field_through(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """live 模式必须把适配器的每个字段原样传下去（含 market 合并）。"""
+    live_market = load_snapshot(sample_snapshot_path)
+    stub_input = EngineInput(
+        market=replace(live_market, price=LIVE_PRICE),
+        macro=object(),  # type: ignore[arg-type]  # reason: 只验证透传，不校验类型
+        state="STATE",  # type: ignore[arg-type]  # reason: 同上
+        constraints=CRYPTO_CONSTRAINTS,
+        quality=DataQuality(sources=("gex", "etf_flow"), completeness=0.5),
+        bars=("BAR",),  # type: ignore[arg-type]  # reason: 同上
+        events=(EventWindow("CPI", "2025-12-10T20:00:00Z", "2025-12-10T21:00:00Z"),),
+        capital="CAPITAL",  # type: ignore[arg-type]  # reason: 同上
+        portfolio="PORTFOLIO",  # type: ignore[arg-type]  # reason: 同上
+    )
+
+    class _Adapter:
+        params = get_params("btc")
+
+        def fetch_engine_input(self) -> EngineInput:
+            return stub_input
+
+    monkeypatch.setattr(
+        "structure_sentinel.services.decision.adapter_for", lambda *a, **k: _Adapter()
+    )
+
+    engine_input = build_engine_input(
+        snapshot_path=sample_snapshot_path, source="live", instrument="btc"
+    )
+
+    assert engine_input.market.price == LIVE_PRICE
+    assert engine_input.macro is stub_input.macro
+    assert engine_input.state == "STATE"
+    assert engine_input.bars == ("BAR",)
+    assert engine_input.events == stub_input.events
+    assert engine_input.capital == "CAPITAL"
+    assert engine_input.portfolio == "PORTFOLIO"
+    assert engine_input.quality == stub_input.quality
+    assert engine_input.constraints == CRYPTO_CONSTRAINTS
+
+
+def _distinct_plan(make_trade_plan: Any) -> TradePlan:
+    """每个字段取互不相同的值：字段互换的变异体才杀得掉。"""
+    plan: TradePlan = make_trade_plan(
+        symbol="BTCUSDT",
+        timestamp="2025-12-10T20:30:00Z",
+        direction="SHORT",
+        decision="TRADE",
+        no_trade_reason=None,
+        confidence=CONFIDENCE,
+        entry_price=ENTRY,
+        stop_loss=STOP,
+        take_profit=TAKE_PROFIT,
+        position_size_pct=SIZE,
+        leverage=LEVERAGE,
+    )
+    return plan
+
+
+def test_run_decision_maps_every_field(
+    sample_snapshot_path: Path,
+    make_trade_plan: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """组合根必须逐字段透传：任何"取错属性"都必须被抓到。"""
+    plan = _distinct_plan(make_trade_plan)
+    gate = GateResult(status="NEED_CONFIRM", reason="NEED_HUMAN", adjusted_plan=None)
+    monkeypatch.setattr(app_decision, "run_pipeline", lambda *a, **k: plan)
+    monkeypatch.setattr(app_decision, "evaluate_gate", lambda *a, **k: gate)
+    monkeypatch.setattr(app_decision, "adapter_for", lambda *a, **k: _StubAdapter())
+
+    view = run_decision(
+        DecisionRequest(snapshot_path=sample_snapshot_path, clock=lambda: FIXED_NOW)
+    )
+
+    assert view.as_of == plan.timestamp
+    assert view.symbol == plan.symbol
+    assert view.decision == "TRADE"
+    assert view.no_trade_reason is None
+    assert view.entry_price == ENTRY
+    assert view.stop_loss == STOP
+    assert view.take_profit == TAKE_PROFIT
+    assert view.position_size_pct == SIZE
+    assert view.leverage == LEVERAGE
+    assert view.confidence == CONFIDENCE
+    assert view.gate_status == "NEED_CONFIRM"
+    assert view.gate_reason == "NEED_HUMAN"
+    assert view.notes == ()
+
+
+def test_run_decision_uses_loaded_state(
+    sample_snapshot_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """给了 state_dir 就必须把状态喂给引擎（否则 L9 永远不会生效）。"""
+    seen: dict[str, object] = {}
+
+    def _capture(engine_input: object, params: object, **kwargs: object) -> TradePlan:
+        seen["trade_state"] = kwargs.get("trade_state")
+        seen["now"] = kwargs.get("now")
+        raise RuntimeError("stop-here")
+
+    monkeypatch.setattr(app_decision, "run_pipeline", _capture)
+    (tmp_path / "btc.json").write_text(
+        '{"trades_today": 2, "consecutive_losses": 1, '
+        '"cooldown_until": null, "updated_at": null}',
+        encoding="utf-8",
+    )
+    with pytest.raises(RuntimeError):
+        run_decision(
+            DecisionRequest(
+                snapshot_path=sample_snapshot_path,
+                state_dir=tmp_path,
+                clock=lambda: FIXED_NOW,
+            )
+        )
+
+    assert seen["trade_state"] == TradeState(trades_today=2, consecutive_losses=1)
+    assert seen["now"] == FIXED_NOW
+
+
+def test_load_state_without_dir_returns_none() -> None:
+    """没有状态目录就不启用 L9（返回 None，而不是空态冒充"今天没交易"）。"""
+    assert _load_state(None, "btc") is None
+
+
+@pytest.mark.parametrize(
+    ("value", "provided"),
+    [
+        ("2025-12-10T20:30:00Z", True),
+        ("2025-12-10T20:30:00+00:00", True),
+        ("", False),
+        ("not-a-time", False),
+    ],
+)
+def test_parse_time(value: str, provided: bool) -> None:
+    """Z 后缀必须能解析；不可解析返回 None（由调用方按未命中处理）。"""
+    parsed = _parse_time(value)
+
+    assert (parsed is not None) is provided
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "missing"),
+    [
+        ("bars", (), True),
+        ("bars", ("BAR",), False),
+        ("macro", None, True),
+        ("capital", "CAPITAL", False),
+    ],
+)
+def test_value_of_treats_empty_tuple_as_missing(
+    sample_snapshot_path: Path, field: str, value: object, missing: bool
+) -> None:
+    """空元组等同缺失：`bars=()` 不代表"有 0 根 K 线"。"""
+    engine_input = EngineInput(
+        market=load_snapshot(sample_snapshot_path),
+        **{field: value},  # type: ignore[arg-type]  # reason: 只验证缺失判定
+    )
+
+    assert (_value_of(engine_input, field) is None) is missing
+
+
+@pytest.mark.parametrize(
+    ("record", "decision", "status", "state_dir", "expected"),
+    [
+        (False, "TRADE", "APPROVE", None, ()),
+        (True, "NO_TRADE", "APPROVE", "DIR", ("未成交，无需记账",)),
+        (True, "TRADE", "REJECT", "DIR", ("闸门未放行（REJECT），不记账",)),
+        (True, "TRADE", "NEED_CONFIRM", "DIR", ("闸门未放行（NEED_CONFIRM），不记账",)),
+    ],
+)
+def test_record_gates_on_decision_and_gate_status(  # noqa: PLR0913, PLR0917  # reason: 参数化用例需逐维展示「是否记账/结论/闸门/目录」四件事
+    tmp_path: Path,
+    make_trade_plan: Any,
+    record: bool,
+    decision: str,
+    status: GateStatus,
+    state_dir: str | None,
+    expected: tuple[str, ...],
+) -> None:
+    """不满足"有计划 + 闸门放行"就不记账，且必须说清原因。"""
+    request = DecisionRequest(
+        snapshot_path=tmp_path / "unused.json",
+        state_dir=tmp_path if state_dir else None,
+        record=record,
+    )
+    plan = make_trade_plan(decision=decision)
+    gate = GateResult(status=status, reason="X", adjusted_plan=None)
+
+    notes = _record_if_needed(request, _StubAdapter(), plan, gate, FIXED_NOW)
+
+    assert notes == expected
+    assert not (tmp_path / "trades.jsonl").exists()
+
+
+VIEW = DecisionView(
+    as_of="2025-12-10T20:30:00Z",
+    symbol="BTCUSDT",
+    decision="NO_TRADE",
+    no_trade_reason="L5_ODDS_BELOW_THRESHOLD",
+    entry_price=None,
+    stop_loss=None,
+    take_profit=None,
+    position_size_pct=None,
+    leverage=None,
+    confidence=0.0,
+    gate_status="APPROVE",
+    gate_reason="APPROVED",
+    data_gaps=("macro", "bars"),
+    notes=("未成交，无需记账",),
+)
+
+
+def test_render_text_is_exact() -> None:
+    """人读文本逐行钉死：文案漂移会让复盘记录对不上。"""
+    expected = (
+        "Structure_Sentinel 决策  BTCUSDT  as_of=2025-12-10T20:30:00Z\n"
+        "结论      : NO_TRADE（L5_ODDS_BELOW_THRESHOLD）\n"
+        "闸门      : APPROVE（APPROVED）\n"
+        "置信度    : 0.00\n"
+        "入场/止损/止盈: None / None / None\n"
+        "仓位/杠杆 : None / None\n"
+        "缺数据    : macro、bars\n"
+        "备注      : 未成交，无需记账\n"
+        "说明      : 本结论仅为结构判定，不构成买卖建议；纸交易不触网、不下单。"
+    )
+
+    assert render_text(VIEW) == expected
+
+
+def test_render_text_without_gaps_and_notes() -> None:
+    """无缺数据、无备注时也要给出稳定输出（不能只剩一个空行）。"""
+    bare = DecisionView(
+        as_of="T",
+        symbol="S",
+        decision="TRADE",
+        no_trade_reason=None,
+        entry_price=1.0,
+        stop_loss=2.0,
+        take_profit=3.0,
+        position_size_pct=0.01,
+        leverage=1.0,
+        confidence=0.5,
+        gate_status="APPROVE",
+        gate_reason="OK",
+        data_gaps=(),
+        notes=(),
+    )
+
+    text = render_text(bare)
+
+    assert "缺数据    : （无）" in text
+    assert "结论      : TRADE\n" in text
+
+
+def test_render_json_is_exact() -> None:
+    """JSON 结构逐键钉死（脚本依赖字段名）。"""
+    payload = json.loads(render_json(VIEW))
+
+    assert list(payload) == [
+        "as_of",
+        "symbol",
+        "decision",
+        "no_trade_reason",
+        "entry_price",
+        "stop_loss",
+        "take_profit",
+        "position_size_pct",
+        "leverage",
+        "confidence",
+        "gate_status",
+        "gate_reason",
+        "data_gaps",
+        "notes",
+    ]
+    assert payload["data_gaps"] == ["macro", "bars"]
+    assert payload["notes"] == ["未成交，无需记账"]
+    assert render_json(VIEW).startswith('{\n  "as_of": "2025-12-10T20:30:00Z",')
+
+
+def test_decision_id_is_golden(make_trade_plan: Any) -> None:
+    """指纹必须是稳定值：变了就等于历史交易记录对不上。"""
+    plan = make_trade_plan(
+        symbol="BTCUSDT",
+        timestamp="2025-12-10T20:30:00Z",
+        direction="SHORT",
+        decision="TRADE",
+        confidence=0.42,
+        entry_price=48_400.0,
+        stop_loss=49_500.0,
+        take_profit=46_000.0,
+        position_size_pct=0.03,
+        leverage=2.0,
+    )
+
+    assert decision_id(plan) == "9ca175dc83546f60"
+
+
+def test_file_mode_rejects_non_crypto(sample_snapshot_path: Path) -> None:
+    """非加密品种的合约约束需 live 报价派生，file 模式必须报错而不是硬造。"""
+    with pytest.raises(SnapshotValidationError) as error:
+        build_engine_input(
+            snapshot_path=sample_snapshot_path, source="file", instrument="gold"
+        )
+
+    assert error.value.field == "decision.instrument"
+    assert "file 模式仅支持" in error.value.detail
+
+
+def test_run_decision_returns_no_trade_with_reason(sample_snapshot_path: Path) -> None:
+    """黄金样本的赔率不达标：引擎必须给 NO_TRADE + 层号原因，且闸门仍出结论。"""
+    view = run_decision(
+        DecisionRequest(snapshot_path=sample_snapshot_path, clock=lambda: FIXED_NOW)
+    )
+
+    assert view.decision == "NO_TRADE"
+    assert view.no_trade_reason == "L5_ODDS_BELOW_THRESHOLD"
+    assert view.gate_status == "APPROVE"
+    assert view.data_gaps == ("macro", "state", "bars", "events", "capital")
+
+
+@pytest.mark.parametrize(
+    ("overrides", "same"),
+    [
+        ({}, True),
+        ({"position_size_pct": 0.02}, False),
+        ({"entry_price": 101.0}, False),
+    ],
+)
+def test_decision_id_is_stable(
+    make_trade_plan: Any, overrides: dict[str, Any], same: bool
+) -> None:
+    """同一份计划必须得到同一指纹；任一关键字段变化则指纹变化。"""
+    base = make_trade_plan()
+    other = make_trade_plan(**overrides)
+
+    assert (decision_id(base) == decision_id(other)) is same
+
+
+def test_record_is_idempotent(tmp_path: Path, make_trade_plan: Any) -> None:
+    """同一决策重复记账只落一条：重复跑同一快照不应产生两条交易记录。"""
+    request = DecisionRequest(
+        snapshot_path=tmp_path / "unused.json", state_dir=tmp_path, record=True
+    )
+    adapter = adapter_for("btc")
+    plan: TradePlan = make_trade_plan()
+
+    first = _write_record(request, adapter, plan, APPROVED, FIXED_NOW)
+    second = _write_record(request, adapter, plan, APPROVED, FIXED_NOW)
+
+    assert first[0].startswith("已记账")
+    assert second == ("已记账（重复）",)
+    lines = (tmp_path / "trades.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    state = json.loads((tmp_path / "btc.json").read_text(encoding="utf-8"))
+    assert state["trades_today"] == 1
+    assert state["last_decision_id"] == decision_id(plan)
+
+
+def test_no_trade_is_not_recorded(tmp_path: Path, sample_snapshot_path: Path) -> None:
+    """NO_TRADE 不记账（否则日志会被"没做任何事"刷满）。"""
+    view = run_decision(
+        DecisionRequest(
+            snapshot_path=sample_snapshot_path,
+            state_dir=tmp_path,
+            record=True,
+            clock=lambda: FIXED_NOW,
+        )
+    )
+
+    assert view.notes == ("未成交，无需记账",)
+    assert not (tmp_path / "trades.jsonl").exists()
+
+
+def test_live_rejected_without_writing_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """实盘请求必须被拒绝（退出码 2），且不产生任何文件。"""
+    code = main(
+        [
+            "--plan",
+            "--live-trading",
+            "--data-dir",
+            str(tmp_path),
+            "--snapshot",
+            str(tmp_path / "unused.json"),
+        ]
+    )
+
+    assert code == EXIT_INPUT_ERROR
+    assert "卡 4-10" in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_record_requires_data_dir(capsys: pytest.CaptureFixture[str]) -> None:
+    """`--record` 缺 `--data-dir` 时必须在触网前被拦下。"""
+    assert main(["--plan", "--record"]) == EXIT_INPUT_ERROR
+    assert "--data-dir" in capsys.readouterr().err
+
+
+def test_record_without_plan_is_rejected(capsys: pytest.CaptureFixture[str]) -> None:
+    """`--record` 单独使用没有意义（面板模式不产计划）。"""
+    assert main(["--record", "--data-dir", "data/state"]) == EXIT_INPUT_ERROR
+    assert "--plan" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("events", "expected"),
+    [
+        ((), False),
+        ((EventWindow("FOMC", "2025-12-10T20:00:00Z", "2025-12-10T21:00:00Z"),), True),
+        ((EventWindow("FOMC", "2025-12-10T22:00:00Z", "2025-12-10T23:00:00Z"),), False),
+        ((EventWindow("bad", "not-a-time", "also-bad"),), False),
+        # 边界：恰好在窗口起点 / 终点都算命中（闭区间）
+        ((EventWindow("E", "2025-12-10T20:30:00Z", "2025-12-10T21:00:00Z"),), True),
+        ((EventWindow("E", "2025-12-10T20:00:00Z", "2025-12-10T20:30:00Z"),), True),
+        ((EventWindow("E", "2025-12-10T19:30:00Z", "2025-12-10T20:29:59Z"),), False),
+        # 起点可解析但终点不可解析 → 跳过该窗口，不影响其它窗口
+        (
+            (
+                EventWindow("bad", "2025-12-10T20:00:00Z", "oops"),
+                EventWindow("CPI", "2025-12-10T20:00:00Z", "2025-12-10T21:00:00Z"),
+            ),
+            True,
+        ),
+        ((EventWindow("empty", "", ""),), False),
+    ],
+)
+def test_blackout_windows(events: tuple[EventWindow, ...], expected: bool) -> None:
+    """黑名单窗口按闭区间判定；时间不可解析时按未命中处理（不崩）。"""
+    assert _blackout(events, FIXED_NOW) is expected
+
+
+def test_render_json_is_deterministic(sample_snapshot_path: Path) -> None:
+    """JSON 渲染必须同输入两次调用字节相同（复盘可 diff）。"""
+    view = run_decision(
+        DecisionRequest(snapshot_path=sample_snapshot_path, clock=lambda: FIXED_NOW)
+    )
+
+    assert render_json(view) == render_json(view)
+    assert json.loads(render_json(view))["decision"] == view.decision
+
+
+def test_render_text_lists_data_gaps(sample_snapshot_path: Path) -> None:
+    """人读文本必须把缺数据摊开写，而不是只写"已完成"。"""
+    view = run_decision(
+        DecisionRequest(snapshot_path=sample_snapshot_path, clock=lambda: FIXED_NOW)
+    )
+
+    text = render_text(view)
+
+    assert "缺数据" in text
+    for gap in view.data_gaps:
+        assert gap in text
+
+
+def test_cli_plan_exits_zero(
+    sample_snapshot_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`--plan` 是成功路径（NO_TRADE 也返回 0）。"""
+    code = main(["--plan", "--snapshot", str(sample_snapshot_path)])
+
+    assert code == EXIT_OK
+    assert "结论" in capsys.readouterr().out
+
+
+def test_cli_plan_json_is_parseable(
+    sample_snapshot_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`--plan --format json` 必须输出可解析 JSON（供脚本消费）。"""
+    code = main(["--plan", "--format", "json", "--snapshot", str(sample_snapshot_path)])
+
+    assert code == EXIT_OK
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["symbol"] == "BTCUSDT"
+    assert payload["data_gaps"]

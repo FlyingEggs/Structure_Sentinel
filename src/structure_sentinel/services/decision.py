@@ -1,0 +1,88 @@
+"""卡 6c：把「快照 + 品种参数」翻译成引擎输入，并如实上报缺失项。
+
+本模块**只做翻译**，不 import `engine`（否则违反「判定层不得依赖引擎」契约）。
+真正的编排在组合根 `structure_sentinel.app.decision`。
+
+约定：缺数据必须上报，禁止用默认值冒充——`MacroState()`（全 None）不算"有宏观数据"，
+缺失的 `capital` 也不许当 0。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+
+from structure_sentinel.models.contracts import (
+    DataQuality,
+    EngineInput,
+)
+from structure_sentinel.models.errors import SnapshotValidationError
+from structure_sentinel.services.adapters import adapter_for
+from structure_sentinel.services.adapters.btc import CRYPTO_CONSTRAINTS
+from structure_sentinel.services.pipeline import collect_snapshot
+from structure_sentinel.services.sources import SourceMode, merge_live
+from structure_sentinel.services.sources.coinglass import utc_now
+from structure_sentinel.services.sources.http import HttpTransport
+
+WHERE = "decision"
+# file 模式只支持静态约束可得的品种（加密）；其余品种的约束需 live 报价派生
+FILE_MODE_INSTRUMENTS: tuple[str, ...] = ("btc", "eth")
+_GAP_FIELDS: tuple[str, ...] = ("macro", "state", "bars", "events", "capital")
+
+
+def build_engine_input(  # noqa: PLR0913  # reason: 公开入口，3 个注入依赖 + 3 个业务参数，与 collect_snapshot 同形
+    *,
+    snapshot_path: Path,
+    source: SourceMode = "file",
+    instrument: str = "btc",
+    api_key: str | None = None,
+    transport: HttpTransport | None = None,
+    clock: Callable[[], datetime] | None = None,
+) -> EngineInput:
+    """装配引擎输入：live 用适配器的完整输入，file 只填 market + 静态约束。
+
+    file 模式对非加密品种直接报错：它们的合约约束由 live 报价派生，
+    离线没有合法来源，硬造等于伪造。
+    """
+    if source == "file":
+        if instrument not in FILE_MODE_INSTRUMENTS:
+            raise SnapshotValidationError(
+                f"{WHERE}.instrument",
+                f"file 模式仅支持 {'/'.join(FILE_MODE_INSTRUMENTS)}："
+                "该品种的合约约束需 live 报价派生",
+            )
+        return EngineInput(
+            market=collect_snapshot(snapshot_path=snapshot_path, source="file"),
+            constraints=CRYPTO_CONSTRAINTS,
+            quality=DataQuality(sources=("snapshot",)),
+        )
+    adapter = adapter_for(
+        instrument, api_key=api_key, transport=transport, clock=clock or utc_now
+    )
+    live = adapter.fetch_engine_input()
+    base = collect_snapshot(snapshot_path=snapshot_path, source="file")
+    return EngineInput(
+        market=merge_live(base, live.market),
+        macro=live.macro,
+        state=live.state,
+        constraints=live.constraints,
+        quality=live.quality,
+        bars=live.bars,
+        events=live.events,
+        capital=live.capital,
+        portfolio=live.portfolio,
+    )
+
+
+def data_gaps(engine_input: EngineInput) -> tuple[str, ...]:
+    """列出**未提供**的输入（顺序固定，便于断言与证据复现）。"""
+    return tuple(name for name in _GAP_FIELDS if _value_of(engine_input, name) is None)
+
+
+def _value_of(engine_input: EngineInput, name: str) -> object | None:
+    """空元组等同"没提供"：`bars=()` 意味着 L6 无法工作，不是"有 0 根 K 线"。"""
+    value: object = getattr(engine_input, name)
+    if isinstance(value, tuple) and not value:
+        return None
+    return value

@@ -98,6 +98,21 @@ def test_missing_field_is_reported(tmp_path: Path) -> None:
     assert "缺少字段" in error.value.detail
 
 
+def test_legacy_state_without_decision_id_is_readable(tmp_path: Path) -> None:
+    """卡 6c：旧 state.json（无 last_decision_id）必须仍可读，否则升级即数据丢失。"""
+    target = tmp_path / "btc.json"
+    target.write_text(
+        '{"trades_today": 1, "consecutive_losses": 0, '
+        '"cooldown_until": null, "updated_at": null}',
+        encoding="utf-8",
+    )
+
+    state = load_state(target)
+
+    assert state.trades_today == 1
+    assert state.last_decision_id is None
+
+
 def test_save_leaves_no_temp_file(tmp_path: Path) -> None:
     """原子写不得留下临时文件。"""
     save_state(state_path(tmp_path, "btc"), STATE)

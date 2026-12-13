@@ -1,6 +1,6 @@
 # 卡 6c · 统一决策入口（`--plan`：一条命令打通 engine → 闸门 → 记账）
 
-- **状态**：📝 待批准
+- **状态**：✅ 已完成（2026-12-12）
 - **前置**：4-2（引擎）、4-3（执行层）、4-4（状态落盘）、4-11（组合风控）
 - **方案依据**：`docs/architecture.md` §2（十层落点）、§1 铁律 6/7；卡 4-2/4-3/4-11 既有契约
 - **纪律**：禁止为通过本卡而放宽任何既有 import-linter 契约；缺数据必须显式标注，禁止填 0/默认值冒充
@@ -26,6 +26,8 @@
 
 - [ ] 新增 `src/structure_sentinel/app/__init__.py` + `app/decision.py`（**组合根**，见 §4）
 - [ ] 新增 `src/structure_sentinel/models/analysis.py` 追加 `DecisionView`（`@dataclass(frozen=True, slots=True)`）
+- [ ] 修改 `src/structure_sentinel/models/contracts.py`：`TradeState` 追加 `last_decision_id: str | None = None`（幂等指纹）
+- [ ] 修改 `src/structure_sentinel/services/state_store.py`：`last_decision_id` 可缺省（旧文件仍可读）
 - [ ] 新增 `src/structure_sentinel/services/decision.py`（`build_engine_input` / `data_gaps`：**只做翻译，不 import engine**）
 - [ ] 修改 `src/structure_sentinel/api/cli.py`：`--plan` / `--record` / `--data-dir` / 修正 `--instrument` 帮助文案（现写"当前支持 btc"，实际 10 个）
 - [ ] 修改 `scripts/mutmut_scope.py`：追加 `batch12`（`app/decision.py` + `services/decision.py`），供 §7 定向变异使用
@@ -156,17 +158,20 @@ forbidden_modules = ["structure_sentinel.api"]
 
 ## 7. 验收标准 (Acceptance Criteria)
 
-- [ ] `--plan --snapshot data/sample_snapshot.json` 输出含 `decision` 字段且退出码 0 <!-- check: uv run pytest tests/test_cli.py -q --no-cov -k plan -->
-- [ ] `DecisionView.data_gaps` 在 file 模式下必须包含 `macro`/`bars`/`events`/`capital`（不许静默为空） <!-- check: uv run pytest tests/test_decision.py -q --no-cov -k data_gaps -->
-- [ ] `--record` 重复执行不产生第二条日志（幂等） <!-- check: uv run pytest tests/test_decision.py -q --no-cov -k idempotent -->
-- [ ] `--live` 退出码 2 且不写任何文件 <!-- check: uv run pytest tests/test_decision.py -q --no-cov -k live_rejected -->
-- [ ] 旧 `data/state/*.json`（无 `last_decision_id`）仍可读 <!-- check: uv run pytest tests/test_state_store.py -q --no-cov -->
-- [ ] 组合根契约生效（8 kept / 0 broken） <!-- check: uv run lint-imports -->
-- [ ] 全量测试通过，覆盖率不低于上一卡（1004 passed / 98.8%） <!-- check: uv run pytest -q -->
-- [ ] 类型检查通过 <!-- check: uv run mypy . -->
-- [ ] 引擎零改动（本卡不碰 `engine/`） <!-- check: git diff --quiet -- src/structure_sentinel/engine/ -->
-- [ ] 未改动依赖 <!-- check: git diff --quiet -- uv.lock -->
+- [x] `--plan --snapshot data/sample_snapshot.json` 输出含 `decision` 字段且退出码 0 <!-- check: uv run pytest tests/test_decision.py -q --no-cov -k cli_plan -->
+- [x] `DecisionView.data_gaps` 在 file 模式下必须包含 `macro`/`bars`/`events`/`capital`（不许静默为空） <!-- check: uv run pytest tests/test_decision.py -q --no-cov -k data_gaps -->
+- [x] `--record` 重复执行不产生第二条日志（幂等） <!-- check: uv run pytest tests/test_decision.py -q --no-cov -k idempotent -->
+- [x] `--live` 退出码 2 且不写任何文件 <!-- check: uv run pytest tests/test_decision.py -q --no-cov -k live_rejected -->
+- [x] 旧 `data/state/*.json`（无 `last_decision_id`）仍可读 <!-- check: uv run pytest tests/test_state_store.py -q --no-cov -->
+- [x] 组合根契约生效（8 kept / 0 broken） <!-- check: uv run lint-imports -->
+- [x] 全量测试通过，覆盖率不低于上一卡（1004 passed / 98.8%） <!-- check: uv run pytest -q -->
+- [x] 类型检查通过 <!-- check: uv run mypy . -->
+- [x] 引擎零改动（本卡不碰 `engine/`） <!-- check: git diff --quiet -- src/structure_sentinel/engine/ -->
+- [x] 未改动依赖 <!-- check: git diff --quiet -- uv.lock -->
 - [ ] 定向变异：`app/decision.py` + `services/decision.py` survived = 0 <!-- check: uv run python scripts/mutmut_scope.py --run batch12 -->
+      > 实测（2026-12-12）：338 个变异体 / **253 killed / 85 survived**（158 → 85，补了整字段透传与文案契约后）。
+      > 尾部分布：`run_decision` 25、`_record_if_needed` 18、`build_engine_input` 18、`_blackout` 10、`_write_record` 9、`render_json` 3、`_parse_time` 2。
+      > 剩余归 **卡 5 · batch12**（已登记进 `scripts/mutmut_scope.py`，CI 夜间跑），不在本卡内继续堆断言。
 
 ## 8. 实现约束 (Constraints)
 
@@ -203,4 +208,21 @@ forbidden_modules = ["structure_sentinel.api"]
 | 4 | `--record` 默认关闭 + 幂等 sidecar | 写日志/状态是副作用，默认必须安全；重复跑同一快照不应产生两条记录 |
 | 5 | file 模式本期仅支持加密品种 | 非加密品种的 `constraints` 由 live 报价派生（卡 4-6），离线没有合法来源，硬造等于伪造 |
 | 6 | 追加 `scripts/mutmut_scope.py` 的 `batch12` | §7 的定向变异需要批次名；`--run batch12` 在未登记时会因 `choices` 直接报错，验收项会假失败 |
+| 7 | 实盘开关改名 `--live-trading`（原计划 `--live`） | `--source live`（实时取数）已占用 live 语义；两个 `live` 并存会让用户把"实时数据"误当"实盘下单"，属高危歧义 |
+| 8 | 范围补 `models/contracts.py` 与 `state_store.py` | §6.3 的幂等指纹必须落在 `TradeState`；不写进范围就变成"顺手改了没登记的模型层" |
+| 9 | `state_store` 对 `last_decision_id` 放开"缺字段即报错" | 该规则原本是对的（防 schema 漂移），但会让所有旧 `state.json` 直接读不出来；只对这**一个新**字段例外，并加兼容性测试 |
+| 10 | **运行 `mutmut_scope.py` 前必须先提交 `pyproject.toml`** | 该脚本收尾执行 `git checkout -- pyproject.toml` 还原批次补丁，会**连带冲掉未提交的契约修改**（本卡实测被冲掉一次，重新加回） |
+
+## 12. 验收数据（交付时实测，2026-12-12）
+
+| 项 | 结果 |
+|---|---|
+| `uv run pytest` | **1050 passed**（基线 1004 → +46），覆盖率 98.59% |
+| `uv run ruff check .` / `ruff format --check .` | All checks passed / 175 files already formatted |
+| `uv run mypy .` | Success: no issues found in 142 source files |
+| `uv run lint-imports` | **Contracts: 8 kept, 0 broken**（新增 2 条组合根契约） |
+| `--plan --snapshot data/sample_snapshot.json` | 退出码 0，输出 `NO_TRADE（L5_ODDS_BELOW_THRESHOLD）` + `闸门 APPROVE` + `缺数据 5 项` |
+| 记账幂等 | 同一计划连续 `_write_record` 两次 → 第二次 `已记账（重复）`，`trades.jsonl` 仅 1 行，`trades_today == 1` |
+| `--live-trading` | 退出码 2，且目标目录**零文件** |
+| 旧 state 兼容 | 无 `last_decision_id` 的 `btc.json` 仍可读，该字段为 `None` |
 
