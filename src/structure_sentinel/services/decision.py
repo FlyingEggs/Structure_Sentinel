@@ -30,6 +30,19 @@ WHERE = "decision"
 # file 模式只支持静态约束可得的品种（加密）；其余品种的约束需 live 报价派生
 FILE_MODE_INSTRUMENTS: tuple[str, ...] = ("btc", "eth")
 _GAP_FIELDS: tuple[str, ...] = ("macro", "state", "bars", "events", "capital")
+# 缺哪一项会让哪一层不工作（用于把「为什么没交易」追到层号）
+_GAP_LAYERS: dict[str, str] = {
+    "macro": "L0",
+    "state": "L0.5",
+    "bars": "L6",
+    "events": "L10",
+    "capital": "L4",
+}
+
+
+def gap_layers(gaps: tuple[str, ...]) -> tuple[str, ...]:
+    """把缺数据翻译成「哪一层因此不生效」（顺序与 gaps 一致，供人读输出使用）。"""
+    return tuple(f"{gap}({_GAP_LAYERS[gap]} 未生效)" for gap in gaps)
 
 
 def build_engine_input(  # noqa: PLR0913  # reason: 公开入口，3 个注入依赖 + 3 个业务参数，与 collect_snapshot 同形
@@ -78,7 +91,11 @@ def build_engine_input(  # noqa: PLR0913  # reason: 公开入口，3 个注入�
 
 def data_gaps(engine_input: EngineInput) -> tuple[str, ...]:
     """列出**未提供**的输入（顺序固定，便于断言与证据复现）。"""
-    return tuple(name for name in _GAP_FIELDS if _value_of(engine_input, name) is None)
+    gaps = [name for name in _GAP_FIELDS if _value_of(engine_input, name) is None]
+    # L0.5 由引擎自己从 bars 推导（pipeline._market_state），有 bars 就不算缺 state
+    if "bars" not in gaps and "state" in gaps:
+        gaps.remove("state")
+    return tuple(gaps)
 
 
 def _value_of(engine_input: EngineInput, name: str) -> object | None:

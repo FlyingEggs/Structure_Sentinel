@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+import logging
+import os
 from collections.abc import Callable
 from datetime import datetime
 
@@ -18,7 +20,9 @@ from structure_sentinel.models.contracts import (
     EngineInput,
     EventWindow,
     InstrumentParams,
+    MacroState,
     OrderInstruction,
+    PriceBar,
     SessionState,
     TradePlan,
     TradingConstraints,
@@ -30,13 +34,26 @@ from structure_sentinel.services.adapters.wiring import (
     build_source,
     compute_staleness,
 )
-from structure_sentinel.services.sources import MarketDataSource
+from structure_sentinel.services.sources import DataSourceError, MarketDataSource
+from structure_sentinel.services.sources.binance import BinanceClient
+from structure_sentinel.services.sources.calendar import FredCalendar
 from structure_sentinel.services.sources.coinglass import (
     CoinGlassConfig,
     CoinGlassSource,
     utc_now,
 )
-from structure_sentinel.services.sources.http import HttpTransport
+from structure_sentinel.services.sources.fred import FredClient
+from structure_sentinel.services.sources.http import HttpTransport, HttpxTransport
+from structure_sentinel.services.thresholds import DEFAULT_THRESHOLDS
+
+_LOGGER = logging.getLogger(__name__)
+FRED_API_KEY_ENV = "FRED_API_KEY"
+# L6 需要 ``thresholds.bars_confirmation`` 根去确认，再留同样数量做基线
+BARS_BUFFER = 2
+DXY_SERIES = "DTWEXBGS"
+US10Y_SERIES = "DGS10"
+REAL_YIELD_SERIES = "DFII10"
+PERCENT = 100.0
 
 BTC_PARAMS = InstrumentParams(
     instrument="btc",
@@ -100,21 +117,29 @@ class CryptoAdapter:
         return self._params
 
     def fetch_engine_input(self) -> EngineInput:
-        """拉取一次行情并装配成引擎输入。"""
+        """拉取一次行情并装配成引擎输入（含 K 线 / 宏观 / 事件，缺则留空不伪造）。"""
         snapshot = self._source().fetch()
         return EngineInput(
             market=snapshot,
             constraints=self.constraints,
             quality=self._quality(snapshot),
+            bars=self._bars(),
+            macro=self._macro(),
+            events=self.event_windows(),
         )
+
+    def event_windows(self) -> tuple[EventWindow, ...]:
+        """事件窗口来自 FRED 发布日程 + OPEX 算法；取不到时返回空元组并告警。"""
+        try:
+            calendar = FredCalendar(_fred_client(self._market_transport()))
+            return calendar.event_windows(self._clock())
+        except (DataSourceError, SnapshotValidationError) as exc:
+            _LOGGER.warning("事件日历不可用，L10 本轮回退为空窗口：%s", exc)
+            return ()
 
     def session_state(self, now: datetime) -> SessionState:
         """加密市场 7×24 连续交易，任何时刻都开市。"""
         return SessionState(is_open=True, label=SESSION_LABEL)
-
-    def event_windows(self) -> tuple[EventWindow, ...]:
-        """事件日历尚未接入：返回空元组，不伪造窗口。"""
-        return ()
 
     def anchor_symbols(self) -> tuple[str, ...]:
         """相关性锚定资产来自品种参数。"""
@@ -158,6 +183,40 @@ class CryptoAdapter:
             completeness=sum(1 for value in filled if value) / len(filled),
         )
 
+    def _market_transport(self) -> HttpTransport:
+        """K 线/宏观复用手头的 HTTP 传输（真实运行即 httpx，测试可注入替身）。"""
+        return self._transport if self._transport is not None else _default_transport()
+
+    def _bars(self) -> tuple[PriceBar, ...]:
+        """最近 K 线：条数取 ``max(bars_required, 2×确认根数)``。"""
+        needed = max(
+            self._params.bars_required,
+            BARS_BUFFER * DEFAULT_THRESHOLDS.bars_confirmation,
+        )
+        try:
+            return _binance_client().fetch_klines(self._params.symbol, limit=needed)
+        except DataSourceError as exc:
+            _LOGGER.warning("K 线不可用，L6/L0.5 本轮不生效：%s", exc)
+            return ()
+
+    def _macro(self) -> MacroState | None:
+        """宏观三序列：任一缺失只让该字段为 ``None``，不整体失败。"""
+        if not _fred_key():
+            _LOGGER.warning("缺少 %s，L0 宏观本轮不生效", FRED_API_KEY_ENV)
+            return None
+        client = _fred_client(self._market_transport())
+        dxy = _series(client, DXY_SERIES, limit=BARS_BUFFER)
+        us10y = _series(client, US10Y_SERIES, limit=1)
+        real = _series(client, REAL_YIELD_SERIES, limit=1)
+        if not dxy and not us10y and not real:
+            return None
+        return MacroState(
+            dxy=dxy[-1] if dxy else None,
+            us10y_yield=us10y[-1] if us10y else None,
+            real_yield=real[-1] if real else None,
+            dxy_change_pct=_change_pct(dxy),
+        )
+
 
 class BtcAdapter(CryptoAdapter):
     """BTC 适配器（参数默认值即 ``BTC_PARAMS``，其余行为全部继承）。"""
@@ -180,3 +239,40 @@ class BtcAdapter(CryptoAdapter):
             clock=clock,
             source_factory=source_factory,
         )
+
+
+def _fred_key() -> str | None:
+    """FRED key 只从环境变量读；缺失时 L0 降级为"未提供"，不报错。"""
+    value = os.environ.get(FRED_API_KEY_ENV)
+    return value or None
+
+
+def _default_transport() -> HttpTransport:
+    """未注入传输时用真实 httpx 传输（与其它数据源一致）。"""
+    return HttpxTransport()
+
+
+def _binance_client() -> BinanceClient:
+    """K 线客户端工厂（测试在此打桩，避免真网络）。"""
+    return BinanceClient()
+
+
+def _fred_client(transport: HttpTransport) -> FredClient:
+    """FRED 客户端工厂（测试在此打桩，避免真网络）。"""
+    return FredClient(transport, api_key=_fred_key())
+
+
+def _series(client: FredClient, series_id: str, *, limit: int) -> tuple[float, ...]:
+    """单序列取数：失败只影响该字段，不阻断整体。"""
+    try:
+        return client.fetch_series(series_id, limit=limit, sort_order="desc")
+    except DataSourceError as exc:
+        _LOGGER.warning("宏观序列 %s 不可用：%s", series_id, exc)
+        return ()
+
+
+def _change_pct(values: tuple[float, ...]) -> float | None:
+    """两点变化率（%）：不足两点或基期为 0 时返回 None，不编造 0。"""
+    if len(values) < BARS_BUFFER or values[0] == 0.0:
+        return None
+    return (values[-1] / values[0] - 1.0) * PERCENT

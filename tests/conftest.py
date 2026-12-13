@@ -10,10 +10,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from structure_sentinel.models.contracts import TradePlan
 from structure_sentinel.models.market import LiquidationZone, ZoneSide
+from structure_sentinel.services.adapters import btc as btc_adapter
 from structure_sentinel.services.sources import DataSourceError
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
@@ -48,6 +50,65 @@ def isolated_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in list(os.environ):
         if name in DENY_EXACT or name.startswith(DENY_PREFIXES):
             monkeypatch.delenv(name, raising=False)
+
+
+class _OfflineFred:
+    """离线 FRED 替身：任何取数都失败（由适配器降级为空/None）。"""
+
+    def fetch_series(self, series_id: str, **_: object) -> tuple[float, ...]:
+        raise DataSourceError(f"offline.{series_id}")
+
+    def fetch_release_dates(self, release_id: int, **_: object) -> tuple[str, ...]:
+        raise DataSourceError(f"offline.release.{release_id}")
+
+
+class _OfflineBinance:
+    """离线 Binance 替身：K 线一律为空（由适配器降级为空元组）。"""
+
+    def fetch_klines(self, symbol: str, **_: object) -> tuple[object, ...]:
+        raise DataSourceError(f"offline.klines.{symbol}")
+
+
+def _offline_binance() -> _OfflineBinance:
+    """离线 Binance 客户端（断言期不触网）。"""
+    return _OfflineBinance()
+
+
+def _offline_fred(transport: object) -> _OfflineFred:
+    """离线 FRED 客户端（断言期不触网）。"""
+    return _OfflineFred()
+
+
+@pytest.fixture(autouse=True)
+def offline_market_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    """卡 7-1：适配器默认会真取 Binance/FRED；测试一律断网。
+
+    需要的用例可以再用 ``monkeypatch.setattr(btc, "_binance_client", ...)`` 覆盖回桩数据。
+    """
+    monkeypatch.setattr(btc_adapter, "_binance_client", _offline_binance)
+    monkeypatch.setattr(btc_adapter, "_fred_client", _offline_fred)
+    monkeypatch.setattr(btc_adapter, "_fred_key", _offline_key)
+
+
+def _offline_key() -> None:
+    """离线默认：没有 FRED key（L0 降级为未提供）。"""
+    return None
+
+
+def _blocked_network(self: object, request: object) -> None:
+    """真实网络层的替身：一律失败（httpx 会把它包成 HTTPError）。"""
+    raise RuntimeError(f"测试禁止真实网络请求：{request!r}")
+
+
+@pytest.fixture(autouse=True)
+def no_real_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """卡 7-1：测试一律不许真连网（含 httpx.get / HttpxTransport）。
+
+    打桩点在 ``HTTPTransport.handle_request``（httpx 的真实网络层）：
+    用 ``MockTransport`` 的用例不经过它，因此不受影响；
+    任何漏掉注入的代码路径会立刻失败，而不是挂起到超时。
+    """
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", _blocked_network)
 
 
 @pytest.fixture

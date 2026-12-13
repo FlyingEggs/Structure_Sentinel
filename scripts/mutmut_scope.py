@@ -171,6 +171,23 @@ BATCHES: dict[str, Batch] = {
         ),
         tests=("tests/test_decision.py", "tests/test_cli.py"),
     ),
+    # 卡 7-1：数据供电（K 线 / FRED release dates / 事件日历 / 适配器接线）
+    "batch13": Batch(
+        sources=(
+            f"{SRC}/services/sources/binance.py",
+            f"{SRC}/services/sources/calendar.py",
+            f"{SRC}/services/sources/fred.py",
+            f"{SRC}/services/adapters/btc.py",
+        ),
+        tests=(
+            "tests/test_sources_binance.py",
+            "tests/test_sources_calendar.py",
+            "tests/test_sources_fred.py",
+            "tests/test_adapters.py",
+            "tests/test_adapters_eth.py",
+            "tests/test_adapters_market_data.py",
+        ),
+    ),
 }
 
 # 夜间默认只跑"尚未清零"的批次；已清零的批次留给手动 dispatch

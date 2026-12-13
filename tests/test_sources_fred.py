@@ -11,6 +11,10 @@ from structure_sentinel.services.sources import DataSourceError
 from structure_sentinel.services.sources.fred import FredClient
 
 NO_CALL = 0
+SINGLE_CALL = 1
+DEFAULT_ATTEMPTS = 3
+DOUBLE_CALL = 2
+CACHE_TTL_S = 60.0
 
 
 class _Transport:
@@ -121,3 +125,179 @@ def test_retry_is_inherited_from_base() -> None:
         FredClient(transport, attempts=attempts).fetch_series("DGS10")
 
     assert transport.calls == attempts
+
+
+# —— 卡 7-1：事件日历用的 release dates 端点 ——
+CPI_RELEASE_ID = 10
+RELEASE_LIMIT = 60
+
+
+def test_release_dates_are_parsed_in_order() -> None:
+    """release_dates 必须按服务端顺序返回 ISO 日期（含未来排期）。"""
+    payload = {
+        "release_dates": [
+            {"release_id": CPI_RELEASE_ID, "date": "2026-12-10"},
+            {"release_id": CPI_RELEASE_ID, "date": "2027-01-13"},
+        ]
+    }
+
+    dates = FredClient(_Transport(payload)).fetch_release_dates(CPI_RELEASE_ID)
+
+    assert dates == ("2026-12-10", "2027-01-13")
+
+
+def test_release_dates_request_flags() -> None:
+    """必须带 ``include_release_dates_with_no_data``，否则拿不到「已排期未发布」。"""
+    transport = _Transport({"release_dates": []})
+
+    FredClient(transport, api_key="secret").fetch_release_dates(CPI_RELEASE_ID)
+
+    url, params, headers = transport.requests[0]
+    assert url.endswith("/fred/release/dates")
+    assert params["release_id"] == str(CPI_RELEASE_ID)
+    assert params["file_type"] == "json"
+    assert params["include_release_dates_with_no_data"] == "true"
+    assert params["sort_order"] == "asc"
+    assert params["limit"] == str(RELEASE_LIMIT)
+    assert params["api_key"] == "secret"
+    assert headers == {"accept": "application/json"}
+
+
+@pytest.mark.parametrize(
+    ("payload", "fragment"),
+    [
+        ({}, "release_dates 必须是数组"),
+        ({"release_dates": "bad"}, "release_dates 必须是数组"),
+        ({"release_dates": ["2026-12-10"]}, "必须是 JSON 对象"),
+        ({"release_dates": [{"data": "x"}]}, "缺失或非字符串"),
+        ({"release_dates": [{"date": ""}]}, "缺失或非字符串"),
+    ],
+)
+def test_bad_release_payloads_raise(payload: Mapping[str, Any], fragment: str) -> None:
+    """坏结构必须报错并指出 release 与下标，不许静默丢弃。"""
+    with pytest.raises(DataSourceError, match=fragment):
+        FredClient(_Transport(payload)).fetch_release_dates(CPI_RELEASE_ID)
+
+
+def test_default_base_url_is_stlouisfed(
+    fred_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """默认域名必须是 FRED 官方（写错就再也拿不到数据）。"""
+    transport = _Transport(fred_payloads("fred_dxy.json"))
+
+    FredClient(transport).fetch_series("DGS10")
+
+    assert transport.requests[0][0].startswith("https://api.stlouisfed.org")
+
+
+def test_desc_order_is_reversed_back_to_ascending(
+    fred_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """``sort_order=desc`` 只省流量：对方仍按 asc 给，也要对外统一成升序。"""
+    transport = _Transport(fred_payloads("fred_dxy.json"))
+
+    values = FredClient(transport).fetch_series("DTWEXBGS", sort_order="desc")
+
+    assert transport.requests[0][1]["sort_order"] == "desc"
+    # 替身固定返回 asc(98.10, 98.55, 98.90)，desc 分支必须把它翻过来
+    assert values == (98.90, 98.55, 98.10)
+
+
+def test_limit_is_omitted_when_not_given(
+    fred_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """没传 limit 就不带该参数（不要凭空造一个 0）。"""
+    transport = _Transport(fred_payloads("fred_dxy.json"))
+
+    FredClient(transport).fetch_series("DTWEXBGS")
+
+    assert "limit" not in transport.requests[0][1]
+
+
+def test_limit_is_sent_as_string(
+    fred_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """limit 必须按字符串下发（FRED 只接受字符串参数）。"""
+    transport = _Transport(fred_payloads("fred_dxy.json"))
+
+    FredClient(transport).fetch_series("DTWEXBGS", limit=2)
+
+    assert transport.requests[0][1]["limit"] == "2"
+
+
+def test_accept_header_is_exact(
+    fred_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """请求头必须原样是 ``accept: application/json``（大小写都算错）。"""
+    transport = _Transport(fred_payloads("fred_dxy.json"))
+
+    FredClient(transport).fetch_series("DTWEXBGS")
+
+    assert transport.requests[0][2] == {"accept": "application/json"}
+
+
+def test_default_attempts_is_three() -> None:
+    """默认重试 3 次：改小会让偶发抖动变成失败，改大只会拖慢。"""
+
+    class _Boom:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def get_json(self, url: str, *, params: Any, headers: Any) -> Mapping[str, Any]:
+            self.calls += 1
+            raise DataSourceError("boom")
+
+    transport = _Boom()
+
+    with pytest.raises(DataSourceError):
+        FredClient(transport).fetch_series("DGS10")
+
+    assert transport.calls == DEFAULT_ATTEMPTS
+
+
+def test_no_cache_by_default(
+    fred_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """默认不缓存：两次调用必须真发两次请求（宏观是低频，缓存反而添乱）。"""
+    transport = _Transport(fred_payloads("fred_dxy.json"))
+    client = FredClient(transport)
+
+    client.fetch_series("DTWEXBGS")
+    client.fetch_series("DTWEXBGS")
+
+    assert len(transport.requests) == DOUBLE_CALL
+
+
+def test_cache_ttl_is_forwarded_to_base(
+    fred_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """显式给的 cache_ttl_s 必须真的生效（否则开关形同虚设）。"""
+    transport = _Transport(fred_payloads("fred_dxy.json"))
+    client = FredClient(transport, cache_ttl_s=CACHE_TTL_S)
+
+    client.fetch_series("DTWEXBGS")
+    client.fetch_series("DTWEXBGS")
+
+    assert len(transport.requests) == SINGLE_CALL
+
+
+def test_bad_series_reports_field_path(
+    fred_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """坏值必须带完整字段路径（含 series 与下标），否则排障只能猜。"""
+    payload = {"observations": [{"value": "1.0"}, {"value": "."}]}
+
+    with pytest.raises(DataSourceError) as error:
+        FredClient(_Transport(payload)).fetch_series("DGS10")
+
+    assert "fred.DGS10.observations[1].value" in str(error.value)
+
+
+def test_bad_release_item_reports_field_path() -> None:
+    """坏 release 项必须带 release id 与下标。"""
+    payload = {"release_dates": [{"date": "2026-12-10"}, {"date": 1}]}
+
+    with pytest.raises(DataSourceError) as error:
+        FredClient(_Transport(payload)).fetch_release_dates(CPI_RELEASE_ID)
+
+    assert "fred.release.10.release_dates[1].date" in str(error.value)
