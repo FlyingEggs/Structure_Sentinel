@@ -20,6 +20,7 @@ pr_check: Any = importlib.import_module("scripts.pr_review_check")
 
 TODAY = date(2026, 12, 13)
 EXPECTED_PR = 7
+EXPECTED_PAGES = 2
 BOT = "coderabbitai[bot]"
 HUMAN = "FlyingEggs"
 
@@ -32,10 +33,18 @@ class FakeTransport:
         comments: Sequence[Mapping[str, Any]],
         *,
         resolved: Mapping[int, bool] | None = None,
+        pages: Sequence[tuple[Sequence[Mapping[str, Any]], bool, str | None]]
+        | None = None,
+        graphql_errors: Sequence[Mapping[str, Any]] | None = None,
+        post_fails: bool = False,
     ) -> None:
         self._comments = tuple(comments)
         self._resolved = resolved
+        self._pages = tuple(pages) if pages is not None else None
+        self._errors = graphql_errors
+        self._post_fails = post_fails
         self.urls: list[str] = []
+        self.posts: list[tuple[str, Mapping[str, object]]] = []
 
     def get_json(self, url: str, *, headers: Mapping[str, str]) -> Any:
         self.urls.append(url)
@@ -44,6 +53,33 @@ class FakeTransport:
     def post_json(
         self, url: str, *, payload: Mapping[str, object], headers: Mapping[str, str]
     ) -> Any:
+        self.posts.append((url, dict(payload)))
+        if self._post_fails:
+            raise pr_check.ApiError("post failed")
+        if url.endswith("/check-runs"):
+            return {"id": 1}
+        if self._errors is not None:
+            return {"errors": list(self._errors), "data": None}
+        nodes, has_next, cursor = self._page(self._graphql_calls() - 1)
+        return {
+            "data": {
+                "repository": {
+                    "pullRequest": {
+                        "reviewThreads": {
+                            "pageInfo": {"hasNextPage": has_next, "endCursor": cursor},
+                            "nodes": list(nodes),
+                        }
+                    }
+                }
+            }
+        }
+
+    def _graphql_calls(self) -> int:
+        return len([url for url, _ in self.posts if not url.endswith("/check-runs")])
+
+    def _page(self, index: int) -> tuple[Sequence[Mapping[str, Any]], bool, str | None]:
+        if self._pages is not None:
+            return self._pages[min(index, len(self._pages) - 1)]
         nodes = [
             {
                 "isResolved": resolved,
@@ -51,9 +87,7 @@ class FakeTransport:
             }
             for comment_id, resolved in (self._resolved or {}).items()
         ]
-        return {
-            "data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": nodes}}}}
-        }
+        return nodes, False, None
 
 
 def comment(  # noqa: PLR0913  # reason: 测试构造器，逐字段覆写才能造出差异化 fixture
@@ -280,11 +314,126 @@ def test_pr_from_event_payload(tmp_path: Path) -> None:
     assert pr_check._pr_from_event(event) == EXPECTED_PR  # noqa: SLF001  # reason: 直接验证解析分支
 
 
-def test_workflow_gate_runs_only_on_pull_request() -> None:
-    """ci.yml 的 pr-review job 必须在 pull_request 上运行（push 上无 PR 可查）。"""
+def test_workflow_gate_covers_review_events_and_publishes_status() -> None:
+    """审查事件必须单独触发，且需要 checks: write 才能把状态回报到 head SHA。"""
     workflow = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
 
     assert "pr-review:" in workflow
-    assert "github.event_name == 'pull_request'" in workflow
+    assert "pull_request_review:" in workflow
+    assert "pull_request_review_comment:" in workflow
+    assert "startsWith(github.event_name, 'pull_request_review')" in workflow
+    assert "checks: write" in workflow
     assert "scripts/pr_review_check.py" in workflow
     assert "pull-requests: read" in workflow
+
+
+# —— 卡 6e 复审整改（PR #4 CodeRabbit）——
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "/resolve\n@coderabbitai ignore",
+        "/resolve\n/approve",
+        "@coderabbitai resolve\n@coderabbitai ignore",
+    ],
+)
+def test_multiline_command_reply_not_counted(body: str) -> None:
+    """多行纯命令不算回应（旧实现只看总词数，3 个词就漏放行）。"""
+    assert pr_check.is_substantive(body) is False
+
+
+def test_command_with_explanation_is_substantive() -> None:
+    """命令之外还有说明 → 算实质回应。"""
+    body = "/resolve\n已修复：改成取数后再读时间，见 6d。"
+
+    assert pr_check.is_substantive(body) is True
+
+
+@pytest.mark.parametrize(
+    "errors",
+    [
+        [{"message": "Something went wrong"}],
+        [{"message": ""}, {"message": "partial failure"}],
+    ],
+)
+def test_graphql_errors_raise(errors: list[dict[str, Any]]) -> None:
+    """HTTP 200 + 非空 errors 必须转成 ApiError，不能当成功消费部分 data。"""
+    transport = FakeTransport([], graphql_errors=errors)
+
+    with pytest.raises(pr_check.ApiError, match="GraphQL 返回 errors"):
+        pr_check.fetch_resolved(transport, "owner/repo", 4, token="t")
+
+
+def _node(comment_id: int, resolved: bool) -> dict[str, Any]:
+    return {
+        "isResolved": resolved,
+        "comments": {"nodes": [{"databaseId": comment_id}]},
+    }
+
+
+def test_resolved_pagination_follows_cursor() -> None:
+    """resolved 查询必须按游标翻页（否则第 101 条线程被误判）。"""
+    pages = [
+        ([_node(1, True)], True, "cursor-1"),
+        ([_node(2, True)], False, None),
+    ]
+    transport = FakeTransport([], pages=pages)
+
+    mapping = pr_check.fetch_resolved(transport, "owner/repo", 4, token="t")
+
+    assert mapping == {1: True, 2: True}
+    assert len(transport.posts) == EXPECTED_PAGES
+
+
+def test_resolved_pagination_fails_when_exceeded() -> None:
+    """一直有下一页 → 显式失败，不能静默只取前几页。"""
+    pages = [([_node(1, True)], True, "cursor-1")]
+    transport = FakeTransport([], pages=pages)
+
+    with pytest.raises(pr_check.ApiError, match="分页上限"):
+        pr_check.fetch_resolved(transport, "owner/repo", 4, token="t", max_pages=2)
+
+
+def test_publish_check_run_posts_to_head_sha(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """审查事件触发时，必须把结论写到 PR 的 head SHA 上。"""
+    event = tmp_path / "event.json"
+    event.write_text(
+        json.dumps(
+            {
+                "pull_request": {"number": 4, "head": {"sha": "abc123"}},
+                "action": "created",
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request_review_comment")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    transport = FakeTransport([comment(1)])
+
+    code = pr_check.main(
+        ["--pr", "4", "--repo", "owner/repo", "--token", "t"], transport=transport
+    )
+
+    assert code == pr_check.EXIT_PENDING
+    publish = [item for item in transport.posts if item[0].endswith("/check-runs")]
+    assert len(publish) == 1
+    assert publish[0][1]["head_sha"] == "abc123"
+    assert publish[0][1]["conclusion"] == "failure"
+
+
+def test_publish_skipped_without_review_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """pull_request 事件已经挂在 merge ref 上，不需要额外回报。"""
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    transport = FakeTransport([comment(1)])
+
+    code = pr_check.main(
+        ["--pr", "4", "--repo", "owner/repo", "--token", "t"], transport=transport
+    )
+
+    assert code == pr_check.EXIT_PENDING
+    assert not [item for item in transport.posts if item[0].endswith("/check-runs")]

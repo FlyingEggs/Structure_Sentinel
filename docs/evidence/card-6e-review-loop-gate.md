@@ -2,7 +2,7 @@
 # 证据 · card-6e-review-loop-gate
 
 - card: docs/task-cards/card-6e-review-loop-gate.md
-- card_sha256: 09d91c42921988b81fe6629c17262ad119c611970572b5232b0152735bf8cd54
+- card_sha256: 08e3423db818ba15d8423d25d5e64a02bb05f995554e0d86ca1397ca7776acdc
 - tool_version: 1
 - result: pass
 
@@ -17,7 +17,7 @@
 | 7 | API 失败（非 200）→ 退出码 3，不静默放行 | `uv run pytest tests/test_pr_review_check.py -q --no-cov -k api_failure` | 0 | pass | 9ee9203ef08eee18 |
 | 8 | `ci.yml` 的 `pr-review` job 只在 `pull_request` 上运行 | `uv run pytest tests/test_pr_review_check.py -q --no-cov -k workflow_gate` | 0 | pass | 9ee9203ef08eee18 |
 | 9 | 全量测试通过 | `uv run pytest -q` | 0 | pass | 9ee9203ef08eee18 |
-| 10 | 类型检查通过 | `uv run mypy .` | 0 | pass | a1e4697824160b03 |
+| 10 | 类型检查通过 | `uv run mypy .` | 0 | pass | 0115a25e0e09111c |
 | 11 | 未新增依赖 | `git diff --quiet -- pyproject.toml uv.lock` | 0 | pass | e3b0c44298fc1c14 |
 
 ## 输出摘要
@@ -87,8 +87,8 @@
 
 ### 10. 类型检查通过
 - exit: 0
-- sha256: a1e4697824160b03cc32304bd1fa6b4c0e7956d346c85596cbb792b14354df3e
-- Success: no issues found in 144 source files
+- sha256: 0115a25e0e09111c12d7e0383dc7bf17d6e0773a630193687e3b7616c2a302a0
+- Success: no issues found in 145 source files
 
 ### 11. 未新增依赖
 - exit: 0

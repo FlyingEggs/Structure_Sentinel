@@ -47,6 +47,7 @@ MIN_REPLY_CHARS = 10
 COMMAND_PREFIXES = ("/", "@")
 COMMAND_MAX_WORDS = 2
 WAIVER_COLUMNS = 3
+CHECK_NAME = "pr-review"
 
 EXIT_OK = 0
 EXIT_PENDING = 1
@@ -249,12 +250,19 @@ def build_threads(comments: tuple[ReviewComment, ...]) -> tuple[Thread, ...]:
     )
 
 
+def _is_command_line(line: str) -> bool:
+    """单行是否为纯指令（``/resolve``、``@coderabbitai ignore``）。"""
+    return line.startswith(COMMAND_PREFIXES) and len(line.split()) <= COMMAND_MAX_WORDS
+
+
 def _is_command(body: str) -> bool:
-    """纯指令（``/resolve``、``@coderabbitai ignore``）不算回应。"""
-    words = body.split()
-    if not words:
-        return True
-    return words[0].startswith(COMMAND_PREFIXES) and len(words) <= COMMAND_MAX_WORDS
+    """整段是否由纯指令组成。
+
+    卡 6e 复审：只看「总词数 ≤ 2」会把多行纯命令（``/resolve`` + ``@x ignore``，
+    三个词）漏判成实质回复；改为**逐行**判定：每一行都是指令才算纯指令。
+    """
+    lines = [line.strip() for line in body.splitlines() if line.strip()]
+    return not lines or all(_is_command_line(line) for line in lines)
 
 
 def is_substantive(body: str) -> bool:
@@ -266,10 +274,11 @@ def is_substantive(body: str) -> bool:
 
 
 RESOLVED_QUERY = """
-query($owner: String!, $name: String!, $number: Int!) {
+query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      reviewThreads(first: 100) {
+      reviewThreads(first: 100, after: $cursor) {
+        pageInfo { hasNextPage endCursor }
         nodes {
           isResolved
           comments(first: 1) { nodes { databaseId } }
@@ -281,33 +290,92 @@ query($owner: String!, $name: String!, $number: Int!) {
 """
 
 
+def _first_error(errors: object) -> str:
+    if isinstance(errors, Sequence) and not isinstance(errors, (str, bytes)):
+        for item in errors:
+            if isinstance(item, Mapping):
+                message = item.get("message")
+                if isinstance(message, str) and message:
+                    return message
+    return str(errors)[:200]
+
+
+def graphql_data(payload: object) -> object:
+    """取 GraphQL 的 ``data``；**顶层 errors 非空即视为失败**。
+
+    卡 6e 复审：HTTP 200 也可能带 ``errors`` + 部分 ``data``（例如 ``databaseId`` 取回 null），
+    若继续消费，会把"API 出错"误当成"没有问题"。
+    """
+    if not isinstance(payload, Mapping):
+        raise ApiError("GraphQL 响应必须是 JSON 对象")
+    errors = payload.get("errors")
+    if errors:
+        raise ApiError(f"GraphQL 返回 errors：{_first_error(errors)}")
+    return payload.get("data")
+
+
 def fetch_resolved(
-    transport: Transport, repo: str, pr: int, *, token: str | None
+    transport: Transport,
+    repo: str,
+    pr: int,
+    *,
+    token: str | None,
+    max_pages: int = DEFAULT_MAX_PAGES,
 ) -> dict[int, bool]:
-    """取「线程是否 resolved」；无 token 时返回空表（调用方据此标 UNKNOWN）。"""
+    """取「线程是否 resolved」；按游标分页，超过上限显式失败。
+
+    无 token 时返回空表（调用方据此标 UNKNOWN）；不做无 token 的 GraphQL 调用。
+    """
     if not token:
         return {}
     owner, _, name = repo.partition("/")
     if not owner or not name:
         raise ApiError(f"仓库格式必须是 owner/name，收到：{repo}")
-    payload: dict[str, object] = {
-        "query": RESOLVED_QUERY,
-        "variables": {"owner": owner, "name": name, "number": pr},
-    }
-    data = transport.post_json(GRAPHQL_URL, payload=payload, headers=_headers(token))
-    return _resolved_map(data)
-
-
-def _resolved_map(data: object) -> dict[int, bool]:
-    root = _dig(data, ("data", "repository", "pullRequest", "reviewThreads", "nodes"))
     mapping: dict[int, bool] = {}
-    for node in root:
-        first = _dig(node, ("comments", "nodes"))
-        comment_id = _comment_id(first)
+    cursor: str | None = None
+    for _ in range(max_pages):
+        payload: dict[str, object] = {
+            "query": RESOLVED_QUERY,
+            "variables": {
+                "owner": owner,
+                "name": name,
+                "number": pr,
+                "cursor": cursor,
+            },
+        }
+        raw = transport.post_json(GRAPHQL_URL, payload=payload, headers=_headers(token))
+        nodes, has_next, next_cursor = _threads_page(graphql_data(raw))
+        mapping.update(_resolved_of(nodes))
+        if not has_next:
+            return mapping
+        cursor = next_cursor
+        if cursor is None:
+            raise ApiError("reviewThreads 报 hasNextPage 却没有 endCursor")
+    raise ApiError(f"reviewThreads 超过分页上限（{max_pages} 页）")
+
+
+def _threads_page(data: object) -> tuple[list[object], bool, str | None]:
+    """解析一页：节点 + 是否有下一页 + 下一页游标。"""
+    nodes = _dig(data, ("repository", "pullRequest", "reviewThreads", "nodes"))
+    page_info = _dig_mapping(
+        data, ("repository", "pullRequest", "reviewThreads", "pageInfo")
+    )
+    has_next = page_info.get("hasNextPage") is True
+    cursor = page_info.get("endCursor")
+    return nodes, has_next, cursor if isinstance(cursor, str) else None
+
+
+def _resolved_of(nodes: Sequence[object]) -> dict[int, bool]:
+    mapping: dict[int, bool] = {}
+    for node in nodes:
+        if not isinstance(node, Mapping):
+            continue
+        comments = node.get("comments")
+        first_nodes = comments.get("nodes") if isinstance(comments, Mapping) else None
+        comment_id = _comment_id(first_nodes)
         if comment_id is None:
             continue
-        resolved = node.get("isResolved") if isinstance(node, Mapping) else None
-        mapping[comment_id] = resolved is True
+        mapping[comment_id] = node.get("isResolved") is True
     return mapping
 
 
@@ -322,14 +390,26 @@ def _comment_id(nodes: object) -> int | None:
 
 
 def _dig(data: object, keys: Sequence[str]) -> list[object]:
+    current = _dig_value(data, keys)
+    if not isinstance(current, Sequence) or isinstance(current, (str, bytes)):
+        raise ApiError(f"GraphQL 字段 {keys[-1]} 必须是数组")
+    return list(current)
+
+
+def _dig_mapping(data: object, keys: Sequence[str]) -> Mapping[str, object]:
+    current = _dig_value(data, keys)
+    if not isinstance(current, Mapping):
+        raise ApiError(f"GraphQL 字段 {keys[-1]} 必须是对象")
+    return current
+
+
+def _dig_value(data: object, keys: Sequence[str]) -> object:
     current: object = data
     for key in keys:
         if not isinstance(current, Mapping):
             raise ApiError(f"GraphQL 响应缺少 {'.'.join(keys)}")
         current = current.get(key)
-    if not isinstance(current, Sequence) or isinstance(current, (str, bytes)):
-        raise ApiError(f"GraphQL 字段 {keys[-1]} 必须是数组")
-    return list(current)
+    return current
 
 
 def parse_waiver(line: str) -> Waiver | None:
@@ -441,19 +521,80 @@ def run(  # noqa: PLR0913  # reason: 纯逻辑入口，5 个业务输入 + 传�
 
 def _pr_from_event(path: Path) -> int | None:
     """从 GitHub Actions 事件载荷里取 PR 号。"""
-    if not path.is_file():
-        return None
-    try:
-        payload: object = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(payload, Mapping):
+    payload = _event_payload(path)
+    if payload is None:
         return None
     pull_request = payload.get("pull_request")
     if not isinstance(pull_request, Mapping):
         return None
     number = pull_request.get("number")
     return number if isinstance(number, int) and not isinstance(number, bool) else None
+
+
+def _event_payload(path: Path) -> Mapping[str, object] | None:
+    if not path.is_file():
+        return None
+    try:
+        payload: object = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return payload if isinstance(payload, Mapping) else None
+
+
+def head_sha_from_event(path: Path) -> str | None:
+    """取 PR 的 head SHA（审查事件下用它把检查状态回报到 PR 当前提交）。"""
+    payload = _event_payload(path)
+    if payload is None:
+        return None
+    pull_request = payload.get("pull_request")
+    if not isinstance(pull_request, Mapping):
+        return None
+    head = pull_request.get("head")
+    if not isinstance(head, Mapping):
+        return None
+    sha = head.get("sha")
+    return sha if isinstance(sha, str) and sha else None
+
+
+def should_publish() -> bool:
+    """只在「审查事件」触发时回报检查状态。
+
+    ``pull_request`` 事件本身跑在 merge ref 上，其检查已挂到 PR；
+    而 ``pull_request_review*`` 事件跑在默认分支，必须显式把结果回报到 head SHA，
+    否则新增/回复意见都不会改变 PR 上的旧状态（卡 6e 复审意见 1）。
+    """
+    return os.environ.get("GITHUB_EVENT_NAME", "").startswith("pull_request_review")
+
+
+def publish_check(  # noqa: PLR0913  # reason: 回报检查状态需要 repo/sha/结论/明细/token/name 六项
+    transport: Transport,
+    *,
+    repo: str,
+    head_sha: str,
+    code: int,
+    outcomes: tuple[Outcome, ...],
+    token: str | None,
+    name: str = CHECK_NAME,
+) -> None:
+    """把本次判定写成 head SHA 上的 check run（成功/失败）。"""
+    pending = [item for item in outcomes if not item.ok]
+    conclusion = "success" if code == EXIT_OK else "failure"
+    payload: dict[str, object] = {
+        "name": name,
+        "head_sha": head_sha,
+        "status": "completed",
+        "conclusion": conclusion,
+        "output": {
+            "title": f"审查闭环：{len(pending)} 个线程未处理",
+            "summary": "\n".join(
+                f"[{item.status}] {item.path} #{item.comment_id}"
+                for item in (pending or outcomes)
+            )[:60000],
+        },
+    }
+    transport.post_json(
+        f"{API_ROOT}/repos/{repo}/check-runs", payload=payload, headers=_headers(token)
+    )
 
 
 def _emit(outcomes: tuple[Outcome, ...], *, as_json: bool) -> None:
@@ -545,9 +686,10 @@ def main(
         return EXIT_FAIL
 
     active = expiry_filter(waivers, today)
+    client = transport or HttpxTransport()
     try:
         outcomes = run(
-            transport or HttpxTransport(),
+            client,
             repo=args.repo,
             pr=pr,
             token=args.token,
@@ -560,7 +702,44 @@ def main(
         return EXIT_FAIL
 
     _emit(outcomes, as_json=args.json)
-    return _status_code(outcomes)
+    code = _status_code(outcomes)
+    override = _maybe_publish(args, client, outcomes, code)
+    return code if override is None else override
+
+
+def _maybe_publish(
+    args: argparse.Namespace,
+    transport: Transport,
+    outcomes: tuple[Outcome, ...],
+    code: int,
+) -> int | None:
+    """审查事件下把结论回报到 head SHA；返回覆盖用的退出码（None 表示不覆盖）。"""
+    if not should_publish():
+        return None
+    head_sha = _head_sha()
+    if head_sha is None:
+        logging.error("审查事件缺少 PR head SHA，无法回报检查状态")
+        return EXIT_FAIL
+    try:
+        publish_check(
+            transport,
+            repo=args.repo,
+            head_sha=head_sha,
+            code=code,
+            outcomes=outcomes,
+            token=args.token,
+        )
+    except ApiError as exc:
+        logging.error("回报检查状态失败：%s", exc)
+        return EXIT_FAIL
+    return None
+
+
+def _head_sha() -> str | None:
+    event_path = os.environ.get("GITHUB_EVENT_PATH")
+    if not event_path:
+        return None
+    return head_sha_from_event(Path(event_path))
 
 
 def expiry_filter(waivers: Mapping[int, Waiver], today: date) -> dict[int, Waiver]:

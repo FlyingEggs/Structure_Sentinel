@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  # 卡 6e 复审意见 1：审查意见是独立事件，必须单独触发，否则旧状态不会重算
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+  pull_request_review_comment:
+    types: [created, edited, deleted]
   workflow_dispatch:
 
 permissions:
@@ -23,13 +28,17 @@ jobs:
     uses: ./.github/workflows/card-evidence.yml
 
   pr-review:
-    # 卡 6e：存在「未回应的 review 意见」就红（只在 PR 上有意义）
-    if: github.event_name == 'pull_request'
+    # 卡 6e：存在「未回应的 review 意见」就红（PR 事件与审查事件都要重算）
+    if: >-
+      github.event_name == 'pull_request' ||
+      startsWith(github.event_name, 'pull_request_review')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
+      # 审查事件跑在默认分支上，需要往 PR 的 head SHA 回报检查状态
+      checks: write
 
     steps:
       - uses: actions/checkout@v5

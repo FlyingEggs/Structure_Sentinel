@@ -167,4 +167,18 @@ POST https://api.github.com/graphql                                             
 | 修法 | 用例用 `monkeypatch.delenv` 隔离 `GITHUB_EVENT_PATH` / `GITHUB_REPOSITORY`，并在 docstring 写明为什么必须隔离 |
 | 教训 | **凡是读取宿主环境变量的代码，其测试必须显式隔离环境**；否则「本地绿、CI 红」会成为常态 |
 
+### 11.2 第二轮复审整改（PR #4 CodeRabbit，4 条）
+
+首轮绿之后 CodeRabbit 对门禁本身提了 4 条，全部成立、全部已修（本条即"门禁审自己"）：
+
+| # | 位置 | 严重度 | 问题 | 修法 |
+|---|---|---|---|---|
+| 1 | `.github/workflows/ci.yml` | **Major** | 触发面只有 `push`/`pull_request`/`dispatch`；**新增审查意见是独立事件**，旧成功状态会一直保留；回复后旧红也不会自动清除 | 增加 `pull_request_review`（submitted/edited/dismissed）与 `pull_request_review_comment`（created/edited/deleted）触发；job 条件放宽到 `startsWith(event_name, 'pull_request_review')`；授 `checks: write`，脚本在审查事件下把结论**回报到 PR head SHA**（`POST /repos/{repo}/check-runs`） |
+| 2 | `pr_review_check.py:272` | Minor | GraphQL `reviewThreads(first: 100)` 无游标分页 → 第 101+ 个线程被误判 `UNRESOLVED` | 查询加 `after: $cursor` + `pageInfo{hasNextPage,endCursor}` 循环；超 `--max-pages` 显式失败 |
+| 3 | `pr_review_check.py:257` | Minor | 多行纯命令（`/resolve` + `@coderabbitai ignore`）共 3 个词 → 被判实质回复 | 改为**逐行**判定：每行都是指令才算纯指令；含说明的正常回复仍算数 |
+| 4 | `pr_review_check.py:302` | Minor | HTTP 200 也可能带顶层 `errors` + 部分 `data`，被当成功消费 | `graphql_data()` 先检查顶层 `errors`，非空即 `ApiError` |
+
+新增 10 例回归测试（多行命令、命令+说明、GraphQL errors、两页游标、超上限、回报 head SHA、pull_request 事件不回报）。
+
+
 
