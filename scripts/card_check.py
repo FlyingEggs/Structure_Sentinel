@@ -698,6 +698,10 @@ def main(argv: list[str] | None = None) -> int:
     """入口：返回退出码（不调用 ``sys.exit``，便于测试）。"""
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     args = parse_args(argv)
+    if args.write_evidence and args.evidence_only:
+        # 卡 6d：两者同传会「既没校验也没生成」并返回 0（假绿），必须互斥
+        logging.error("--write-evidence 与 --evidence-only 互斥")
+        return EXIT_USAGE
     options = Options(
         strict=args.strict,
         write_evidence=args.write_evidence,

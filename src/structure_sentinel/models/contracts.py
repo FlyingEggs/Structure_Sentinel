@@ -352,6 +352,8 @@ class TradeRecord:
     position_size_pct: float | None
     gate_reason: str
     fill_price: float | None
+    # 卡 6d：决策指纹，用于"日志已写但状态未存"时判重（默认 None 以兼容旧日志）
+    decision_id: str | None = None
 
 
 DEFAULT_CONSTRAINTS = TradingConstraints()

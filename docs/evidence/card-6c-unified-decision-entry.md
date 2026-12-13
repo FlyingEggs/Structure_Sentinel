@@ -2,7 +2,7 @@
 # 证据 · card-6c-unified-decision-entry
 
 - card: docs/task-cards/card-6c-unified-decision-entry.md
-- card_sha256: a63a6adbb1ac9745c2ba62552c634eb6295b2ffa9d9c181b200cffb3e73cc5ba
+- card_sha256: 4866c16750828b6de326dac0619a7fe73e1e43157934354a3e2865539e462ebe
 - tool_version: 1
 - result: pass
 

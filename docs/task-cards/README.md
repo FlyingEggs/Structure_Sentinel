@@ -25,7 +25,7 @@
 | 5 | [card-5-mutation-debt.md](card-5-mutation-debt.md) | 变异债务 387 → 0（11 批 + CI 流水线） | — | 10–15d | 🚧 进行中（4 批清零 547 killed；CI 已接管大批次） |
 | 6b | [card-6b-evidence-gate.md](card-6b-evidence-gate.md) | 证据门禁（卡片即代码，堵死自评结账） | — | 2–3d | ✅ 已完成（1004 tests / 48 例契约测试 / 4 张卡有证据） |
 | 6c | [card-6c-unified-decision-entry.md](card-6c-unified-decision-entry.md) | 统一决策入口 `--plan`（组合根 + 闸门 + 记账） | 4-2、4-3、4-4、4-11 | 1–1.5d | ✅ 已完成（1052 tests / 8 契约 / PR #2） |
-| 6d | [card-6d-review-fixes.md](card-6d-review-fixes.md) | 云端审查整改（CodeRabbit on PR #2，8 条意见） | 6c | 0.5–1d | 📝 待批准 |
+| 6d | [card-6d-review-fixes.md](card-6d-review-fixes.md) | 云端审查整改（CodeRabbit on PR #2，8 条 → 6 个问题） | 6c | 0.5–1d | ✅ 已完成（1061 tests / 6 条全部修复） |
 | 6a | — | 门禁内容加固（覆盖率/diff 覆盖/契约/参数快照/ruff+mypy 收紧） | 6b | 3–4d | 📝 待起草（**必须排在 6b 之后**） |
 
 ## 二、依赖图与关键路径

@@ -1,6 +1,6 @@
 # 卡 6d · 云端审查整改（CodeRabbit on PR #2）
 
-- **状态**：📝 待批准
+- **状态**：✅ 已完成（2026-12-13）
 - **前置**：6c（已合入 `380fbf4`）
 - **触发**：PR #2 有 **8 条** CodeRabbit 意见，合并前未处理（违反 `AGENTS.md`「云端审查提出意见必须逐条修复」）
 - **纪律**：只修**仍然成立**的意见；不成立的必须写明理由跳过（CodeRabbit 自己的指令也允许 skip with reason）；不得为过审而改断言
@@ -61,16 +61,16 @@
 
 ## 6. 验收标准 (Acceptance Criteria)
 
-- [ ] 取数后读取判断时间（时段边界用新时间） <!-- check: uv run pytest tests/test_decision.py -q --no-cov -k now_after_fetch -->
-- [ ] 全空 `CapitalFlow` 被报为缺失，数值 0 不算缺失 <!-- check: uv run pytest tests/test_decision.py -q --no-cov -k all_none -->
-- [ ] `--plan --out` 返回 2 且不写文件 <!-- check: uv run pytest tests/test_decision.py -q --no-cov -k plan_out_rejected -->
-- [ ] `--write-evidence` + `--evidence-only` 互斥返回 4 <!-- check: uv run pytest tests/test_card_check.py -q --no-cov -k mutually_exclusive -->
-- [ ] 日志已写但状态未保存时重试不重复记账 <!-- check: uv run pytest tests/test_decision.py -q --no-cov -k no_duplicate_after_state_failure -->
-- [ ] 旧 `trades.jsonl`（无 `decision_id`）仍可读 <!-- check: uv run pytest tests/test_decision.py -q --no-cov -k legacy_log -->
-- [ ] 全量测试通过 <!-- check: uv run pytest -q -->
-- [ ] 类型检查通过 <!-- check: uv run mypy . -->
-- [ ] 分层契约不破 <!-- check: uv run lint-imports -->
-- [ ] 引擎零改动（本卡不碰 `engine/`） <!-- check: git diff --quiet -- src/structure_sentinel/engine/ -->
+- [x] 取数后读取判断时间（时段边界用新时间） <!-- check: uv run pytest tests/test_decision.py -q --no-cov -k now_after_fetch -->
+- [x] 全空 `CapitalFlow` 被报为缺失，数值 0 不算缺失 <!-- check: uv run pytest tests/test_decision.py -q --no-cov -k all_none -->
+- [x] `--plan --out` 返回 2 且不写文件 <!-- check: uv run pytest tests/test_decision.py -q --no-cov -k plan_out_rejected -->
+- [x] `--write-evidence` + `--evidence-only` 互斥返回 4 <!-- check: uv run pytest tests/test_card_check.py -q --no-cov -k mutually_exclusive -->
+- [x] 日志已写但状态未保存时重试不重复记账 <!-- check: uv run pytest tests/test_decision.py -q --no-cov -k no_duplicate_after_state_failure -->
+- [x] 旧 `trades.jsonl`（无 `decision_id`）仍可读 <!-- check: uv run pytest tests/test_decision.py -q --no-cov -k legacy_log -->
+- [x] 全量测试通过 <!-- check: uv run pytest -q -->
+- [x] 类型检查通过 <!-- check: uv run mypy . -->
+- [x] 分层契约不破 <!-- check: uv run lint-imports -->
+- [x] 引擎零改动（本卡不碰 `engine/`） <!-- check: git diff --quiet -- src/structure_sentinel/engine/ -->
 
 ## 7. 风险与回退
 
@@ -85,3 +85,19 @@
 ## 8. 预估
 
 **0.5–1 天**（4 条 quick fix + 1 条提交协议 + 测试）。
+
+## 9. 实际结论（2026-12-13 交付）
+
+8 条意见 → **6 个独立问题**（另 2 条是 03:55 增量复审对同一行的重发），全部成立、全部已修：
+
+| # | 位置 | 修法 | 回归测试 |
+|---|---|---|---|
+| 1 | `api/cli.py` | 预检拒绝 `--plan --out`（退出码 2） | `test_plan_out_rejected` |
+| 2 | `services/state_store.py` | `UnicodeDecodeError` / `OSError` → `SnapshotValidationError` | `test_invalid_utf8_is_reported_as_validation_error` |
+| 3 | `app/decision.py` | `now` 移到取数+状态加载之后 | `test_now_after_fetch_ordering`（断言顺序 `fetch → clock → pipeline`） |
+| 4 | `app/decision.py` | 日志写前查重 + `TradeRecord.decision_id`，重试走"补登" | `test_no_duplicate_after_state_failure`、`test_legacy_log_without_decision_id_is_readable` |
+| 5 | `services/decision.py` | 全默认模型判为缺失（`value == type(value)()`） | `test_all_none_model_counts_as_gap` |
+| 6 | `scripts/card_check.py` | 两开关互斥 → `EXIT_USAGE` | `test_write_evidence_and_evidence_only_are_mutually_exclusive` |
+
+**验收数据**：`pytest` **1061 passed / 98.54%**；`ruff` 0；`mypy` 142 文件 0；`lint-imports` 8 kept；`engine/` 零 diff。
+

@@ -41,11 +41,19 @@ def load_state(path: Path) -> TradeState:
     if not path.is_file():
         return EMPTY_STATE
     try:
-        raw: Any = json.loads(path.read_bytes())
+        payload = path.read_bytes()
+    except OSError as exc:
+        # 卡 6d：权限/占用等 I/O 故障必须收敛成结构化错误，不能冒调用栈
+        raise SnapshotValidationError(WHERE, f"读取失败：{exc}") from exc
+    try:
+        raw: Any = json.loads(payload)
     except json.JSONDecodeError as exc:
         raise SnapshotValidationError(
             WHERE, f"JSON 解析失败：{exc.msg}（第 {exc.lineno} 行）"
         ) from exc
+    except UnicodeDecodeError as exc:
+        # 卡 6d：非法 UTF-8 字节（如 b"\xff"）抛的是 UnicodeDecodeError，不是 JSONDecodeError
+        raise SnapshotValidationError(WHERE, f"UTF-8 解码失败：{exc.reason}") from exc
     return _state(raw)
 
 

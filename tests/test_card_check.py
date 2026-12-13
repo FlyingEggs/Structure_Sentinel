@@ -436,6 +436,17 @@ def test_evidence_only_passes_when_fresh(tmp_path: Path, sandbox: Path) -> None:
     )
 
 
+def test_write_evidence_and_evidence_only_are_mutually_exclusive(
+    tmp_path: Path,
+) -> None:
+    """两者同传必须报用法错误：否则「既没校验也没生成」还返回 0（假绿）。"""
+    card = make_card(tmp_path, f"- [x] 通过 <!-- check: {PASS_CMD} -->", status=DONE)
+
+    code = card_check.main(["--card", str(card), "--write-evidence", "--evidence-only"])
+
+    assert code == card_check.EXIT_USAGE
+
+
 @pytest.mark.parametrize(
     ("codes", "expected"),
     [

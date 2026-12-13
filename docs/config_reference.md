@@ -177,6 +177,8 @@ uv run python -m structure_sentinel.api --plan --record --data-dir data/state \
 uv run python -m structure_sentinel.api --plan --fail-on-reject --snapshot data/sample_snapshot.json
 ```
 
+> `--out` 仅面板模式支持：计划模式不落盘快照，传了会直接返回退出码 2（不静默忽略）。
+
 ### 11.1 输出字段（`DecisionView`）
 
 | 字段 | 含义 |
@@ -200,7 +202,8 @@ uv run python -m structure_sentinel.api --plan --fail-on-reject --snapshot data/
 
 - 只有 `decision=TRADE` **且** `gate=APPROVE` 才写 `data/state/trades.jsonl` 并 `trades_today += 1`；
 - 幂等：同一决策的指纹写入 `TradeState.last_decision_id`，重复执行 → `notes` 为 `已记账（重复）`，日志不增行；
-- 旧 `data/state/<instrument>.json`（无 `last_decision_id`）**仍可读**，缺失按 `null` 处理。
+- 若上一次"日志已写、状态未存"（`save_state` 抛错），重试只**补登状态**（`notes` 为 `已记账（补登）`），不会重复追加日志；
+- 旧 `data/state/<instrument>.json`（无 `last_decision_id`）与旧 `trades.jsonl`（无 `decision_id`）**仍可读**，缺失按 `null` 处理。
 
 ### 11.4 限制（刻意为之）
 
