@@ -2,7 +2,7 @@
 # 证据 · card-6b-evidence-gate
 
 - card: docs/task-cards/card-6b-evidence-gate.md
-- card_sha256: d055abe28706754cdf1613a9a1438be8acfceee28abde420f673cd39bf0bbd10
+- card_sha256: 74336ddd51366f3f8d0e7cca46245454ff4f7bdb9f15e3f51e5f4ed29df831e5
 - tool_version: 1
 - result: pass
 
@@ -14,7 +14,7 @@
 | 4 | 证据生成具备确定性（同状态重跑字节相同） | `uv run pytest tests/test_card_check.py -q --no-cov -k deterministic` | 0 | pass | 4482557eb570b70a |
 | 5 | 无 `check` 标注的 `[x]` 会被判不合规 | `uv run pytest tests/test_card_check.py -q --no-cov -k missing_check_exits_2` | 0 | pass | 4482557eb570b70a |
 | 6 | 豁免过期会被判失败 | `uv run pytest tests/test_card_check.py -q --no-cov -k expired_exemption` | 0 | pass | 4482557eb570b70a |
-| 7 | `uv run ruff check .` / `uv run ruff format --check .` / `uv run mypy .` 全绿 | `uv run mypy .` | 0 | pass | d8054f4c5c30e00c |
+| 7 | `uv run ruff check .` / `uv run ruff format --check .` / `uv run mypy .` 全绿 | `uv run mypy .` | 0 | pass | 2665c3a1f525ab75 |
 | 8 | `uv run lint-imports` 契约不破 | `uv run lint-imports` | 0 | pass | 8b161b7c7197344b |
 | 9 | 全量测试通过，覆盖率不低于上一卡 | `uv run pytest -q` | 0 | pass | 4482557eb570b70a |
 | 10 | 未新增依赖 | `git diff --quiet -- pyproject.toml uv.lock` | 0 | pass | e3b0c44298fc1c14 |
@@ -66,8 +66,8 @@
 
 ### 7. `uv run ruff check .` / `uv run ruff format --check .` / `uv run mypy .` 全绿
 - exit: 0
-- sha256: d8054f4c5c30e00c4a5f04c3cdac6608beeaa297f260ea25c1c248aceacad089
-- Success: no issues found in 138 source files
+- sha256: 2665c3a1f525ab7506b0beee373a4437d4e3c2703e90db6030806ffd99f68ef2
+- Success: no issues found in 142 source files
 
 ### 8. `uv run lint-imports` 契约不破
 - exit: 0

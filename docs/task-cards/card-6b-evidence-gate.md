@@ -235,6 +235,8 @@ card-4-1	2026-12-31	历史卡，回填排期见 README
 | 9 | 卡内「自证」类项改用 `--list-checks`，不用 `--all --strict` | 「本卡证据」与「本卡验收项」互为前置：`--all` 在证据写出前必然看到 stale，导致 fail→pass 的一次性抖动；证据新鲜度交给 CI 的 `--all --strict` 把关，职责更清晰 |
 | 10 | 新增 `scripts/__init__.py` | 让 `tests/` 能 `from scripts.card_check import ...`，同时给 mypy 一个包根（否则 `import card_check` 无法解析） |
 | 11 | 证据指纹只哈希**前 3 条非空行**，不再哈希全量输出 | 全量输出含耗时（`999 passed in 5.49s`）→ 同状态重跑字节不同，直接违反本卡"确定性"目标；实测第二次生成即失败 |
+| 12 | **只执行已勾选（`[x]`）的 check**，`[ ]` 一律跳过 | 上线后真实踩坑（卡 6c）：未勾选的变异批次 `--run batch12` 被当成普通 check 跑起来，空转十几分钟，并触发 `mutmut_scope` 的 `git checkout pyproject.toml`，把未提交的契约改动冲掉两次。规则原本写的是"`- [ ]` 只记录不判失败"，实现却执行了它——文档与代码不一致，属实现缺陷 |
+| 13 | 新增 `--evidence-only`（只查新鲜度、不执行命令）+ pre-commit 钩子 | 6c 的 PR 红在 `card-evidence`：我在生成 6b 证据后又改了 6b 的卡（补修订记录 #12），证据立刻 stale。CI 才发现，本地无法感知。`--all --strict` 要跑 2–3 分钟，不适合每次提交；`--evidence-only` 秒级，能把这个"改卡忘重生成证据"的失误挡在 commit 之前 |
 
 ## 15. 验收数据（交付时实测，2026-12-12）
 

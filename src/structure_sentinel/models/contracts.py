@@ -244,6 +244,8 @@ class TradeState:
     consecutive_losses: int = 0
     cooldown_until: str | None = None
     updated_at: str | None = None
+    # 卡 6c：最近一次已记账决策的指纹（幂等用）；缺省 None 以兼容旧 state.json
+    last_decision_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

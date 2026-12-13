@@ -48,6 +48,10 @@ def _scanned_files() -> list[Path]:
     files = sorted((PACKAGE_ROOT / "services").glob("*.py"))
     if ENGINE_DIR.is_dir():
         files.extend(sorted(ENGINE_DIR.rglob("*.py")))
+    # 卡 6c：组合根同样不许出现品种名（它只做装配，更不该有品种分支）
+    app_dir = PACKAGE_ROOT / "app"
+    if app_dir.is_dir():
+        files.extend(sorted(app_dir.rglob("*.py")))
     return [
         path
         for path in files

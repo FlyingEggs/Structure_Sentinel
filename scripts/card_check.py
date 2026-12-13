@@ -165,6 +165,7 @@ class Options:
     list_checks: bool = False
     json_output: bool = False
     scope_base: str | None = None
+    evidence_only: bool = False
     timeout: float = DEFAULT_TIMEOUT_S
     exemptions: Path = EXEMPTIONS
 
@@ -331,14 +332,17 @@ def _timeout_result(item: AcceptanceItem, timeout: float) -> CheckResult:
 def run_checks(
     card: Card, *, timeout: float = DEFAULT_TIMEOUT_S
 ) -> tuple[CheckResult, ...]:
-    """按卡片顺序执行全部 check（顺序稳定 → 证据可复现）。
+    """按卡片顺序执行**已勾选**条目的 check（顺序稳定 → 证据可复现）。
 
-    卡片可能写着「用本脚本再校验一次自己」，若不加保护会无限递归；
-    因此子进程里（``DEPTH_ENV`` 存在）跳过这类自引用命令。
+    - 未勾选（``- [ ]``）的条目一律不执行：它们代表"还没做"，不该在生成证据时
+      被偷偷跑起来（卡 6c 实测踩过：未勾选的变异批次被拉起，空跑十几分钟，
+      还顺手把 `pyproject.toml` 冲回原样）；
+    - 卡片可能写着「用本脚本再校验一次自己」，若不加保护会无限递归；
+      因此子进程里（``DEPTH_ENV`` 存在）跳过这类自引用命令。
     """
     results: list[CheckResult] = []
     for item in card.items:
-        if item.command is None:
+        if item.command is None or not item.checked:
             continue
         if _depth() > 0 and SELF_MARKER in item.command:
             results.append(_skipped_result(item))
@@ -543,12 +547,16 @@ def process_card(card_path: Path, options: Options) -> CardReport:
     if problems:
         return CardReport(card_path, EXIT_INCOMPLIANT, tuple(problems), ())
     if options.list_checks:
-        planned = tuple(item for item in card.items if item.command is not None)
+        planned = tuple(
+            item for item in card.items if item.command is not None and item.checked
+        )
         return CardReport(card_path, EXIT_OK, (), (), planned=planned)
     if card.done and not options.write_evidence:
         problem = evidence_problem(card)
         if problem is not None:
             return CardReport(card_path, EXIT_STALE, (problem,), ())
+    if options.evidence_only:
+        return CardReport(card_path, EXIT_OK, (), ())
     results = run_checks(card, timeout=options.timeout)
     if options.write_evidence:
         write_evidence(card, results)
@@ -660,6 +668,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="执行并生成 docs/evidence/<card-stem>.md",
     )
     parser.add_argument("--list-checks", action="store_true", help="只打印命令，不执行")
+    parser.add_argument(
+        "--evidence-only",
+        action="store_true",
+        help="只校验卡片合规与证据新鲜度，不执行任何命令（秒级，供 pre-commit 用）",
+    )
     parser.add_argument("--scope", action="store_true", help="断言改动 ⊆ 卡片 §2 声明")
     parser.add_argument("--base", default="origin/main", help="--scope 的比较基线")
     parser.add_argument(
@@ -691,6 +704,7 @@ def main(argv: list[str] | None = None) -> int:
         list_checks=args.list_checks,
         json_output=args.json,
         scope_base=args.base if args.scope else None,
+        evidence_only=args.evidence_only,
         timeout=args.timeout,
         exemptions=EXEMPTIONS,
     )

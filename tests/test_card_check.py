@@ -381,6 +381,61 @@ def test_output_sha_covers_summary_lines_only(
     assert result.output_sha == card_check.sha256_text("\n".join(result.head))
 
 
+def test_unchecked_item_is_not_executed(tmp_path: Path) -> None:
+    """未勾选的条目不许被执行（否则「还没做」的变异批次会被偷偷拉起）。"""
+    marker = tmp_path / "ran.txt"
+    card = make_card(
+        tmp_path,
+        f"- [ ] 未做 <!-- check: python -c \"open(r'{marker}', 'w').close()\" -->",
+    )
+
+    assert card_check.main(["--card", str(card)]) == card_check.EXIT_OK
+    assert not marker.exists()
+
+
+def test_list_checks_skips_unchecked(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """干跑清单也只列已勾选的条目。"""
+    card = make_card(
+        tmp_path,
+        f"- [x] 已做 <!-- check: {PASS_CMD} -->\n- [ ] 未做 <!-- check: {FAIL_CMD} -->",
+    )
+
+    assert card_check.main(["--card", str(card), "--list-checks"]) == card_check.EXIT_OK
+    out = capsys.readouterr().out
+
+    assert PASS_CMD in out
+    assert FAIL_CMD not in out
+
+
+def test_evidence_only_does_not_execute(tmp_path: Path, sandbox: Path) -> None:
+    """`--evidence-only` 只查新鲜度：命令一个都不跑（供 pre-commit 秒级拦截）。"""
+    marker = tmp_path / "ran.txt"
+    card = make_card(
+        tmp_path,
+        f"- [x] 会写文件 <!-- check: python -c \"open(r'{marker}', 'w').close()\" -->",
+        status=DONE,
+    )
+
+    code = card_check.main(["--card", str(card), "--evidence-only"])
+
+    assert code == card_check.EXIT_STALE
+    assert not marker.exists()
+
+
+def test_evidence_only_passes_when_fresh(tmp_path: Path, sandbox: Path) -> None:
+    """证据新鲜时 `--evidence-only` 必须 0，且同样不执行命令。"""
+    card = make_card(tmp_path, f"- [x] 通过 <!-- check: {PASS_CMD} -->", status=DONE)
+    assert (
+        card_check.main(["--card", str(card), "--write-evidence"]) == card_check.EXIT_OK
+    )
+
+    assert (
+        card_check.main(["--card", str(card), "--evidence-only"]) == card_check.EXIT_OK
+    )
+
+
 @pytest.mark.parametrize(
     ("codes", "expected"),
     [

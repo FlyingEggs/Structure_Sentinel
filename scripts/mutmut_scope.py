@@ -163,6 +163,14 @@ BATCHES: dict[str, Batch] = {
             "tests/test_engine_portfolio_internals.py",
         ),
     ),
+    # 卡 6c：组合根 + 引擎输入翻译
+    "batch12": Batch(
+        sources=(
+            f"{SRC}/app/decision.py",
+            f"{SRC}/services/decision.py",
+        ),
+        tests=("tests/test_decision.py", "tests/test_cli.py"),
+    ),
 }
 
 # 夜间默认只跑"尚未清零"的批次；已清零的批次留给手动 dispatch

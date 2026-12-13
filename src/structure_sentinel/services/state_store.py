@@ -27,6 +27,8 @@ TMP_SUFFIX = ".tmp"
 EMPTY_STATE = TradeState()
 EMPTY_PORTFOLIO_STATE = PortfolioState()
 _INT_FIELDS = ("trades_today", "consecutive_losses")
+# 卡 6c：后加字段必须可缺省，否则旧 state.json 全部读不出来（向后兼容）
+OPTIONAL_STATE_FIELDS = ("last_decision_id",)
 
 
 def state_path(data_dir: Path, instrument: str) -> Path:
@@ -62,7 +64,7 @@ def _state(raw: Any) -> TradeState:
     unknown = sorted(key for key in raw if key not in allowed)
     if unknown:
         raise SnapshotValidationError(f"{WHERE}.{unknown[0]}", "未知字段")
-    missing = sorted(allowed - set(raw))
+    missing = sorted(allowed - set(raw) - set(OPTIONAL_STATE_FIELDS))
     if missing:
         raise SnapshotValidationError(WHERE, f"缺少字段：{', '.join(missing)}")
     for name in _INT_FIELDS:
@@ -76,6 +78,7 @@ def _state(raw: Any) -> TradeState:
         consecutive_losses=raw["consecutive_losses"],
         cooldown_until=_optional_str(raw["cooldown_until"], "cooldown_until"),
         updated_at=_optional_str(raw["updated_at"], "updated_at"),
+        last_decision_id=_optional_str(raw.get("last_decision_id"), "last_decision_id"),
     )
 
 

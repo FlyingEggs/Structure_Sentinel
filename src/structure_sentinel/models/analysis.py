@@ -118,3 +118,27 @@ class Panel:
     scenarios: ScenarioVerdict
     odds: OddsView
     disclaimer: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionView:
+    """卡 6c：一条命令的决策结果（引擎结论 + 闸门结论 + 缺数据清单）。
+
+    ``data_gaps`` 是本结构存在的主要理由：live 适配器目前只填
+    ``market/constraints/quality``，若不显式上报缺失项，"十层全开"会成为错觉。
+    """
+
+    as_of: str
+    symbol: str
+    decision: str
+    no_trade_reason: str | None
+    entry_price: float | None
+    stop_loss: float | None
+    take_profit: float | None
+    position_size_pct: float | None
+    leverage: float | None
+    confidence: float
+    gate_status: str
+    gate_reason: str
+    data_gaps: tuple[str, ...]
+    notes: tuple[str, ...]
