@@ -113,6 +113,18 @@ def test_legacy_state_without_decision_id_is_readable(tmp_path: Path) -> None:
     assert state.last_decision_id is None
 
 
+def test_invalid_utf8_is_reported_as_validation_error(tmp_path: Path) -> None:
+    """卡 6d：非法 UTF-8 字节抛的是 UnicodeDecodeError，必须收敛成结构化错误。"""
+    target = tmp_path / "btc.json"
+    target.write_bytes(b"\xff")
+
+    with pytest.raises(SnapshotValidationError) as error:
+        load_state(target)
+
+    assert error.value.field == "state"
+    assert "UTF-8" in error.value.detail
+
+
 def test_save_leaves_no_temp_file(tmp_path: Path) -> None:
     """原子写不得留下临时文件。"""
     save_state(state_path(tmp_path, "btc"), STATE)

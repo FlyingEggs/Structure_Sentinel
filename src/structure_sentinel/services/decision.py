@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import is_dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -81,8 +82,14 @@ def data_gaps(engine_input: EngineInput) -> tuple[str, ...]:
 
 
 def _value_of(engine_input: EngineInput, name: str) -> object | None:
-    """空元组等同"没提供"：`bars=()` 意味着 L6 无法工作，不是"有 0 根 K 线"。"""
+    """空元组与"全默认模型"都算没提供：`bars=()` 不代表"有 0 根 K 线"。
+
+    卡 6d：金属适配器能产出**全字段为 None** 的 ``CapitalFlow``，仅判 ``None`` 会漏报；
+    用 ``value == type(value)()`` 判定"只有默认值"，数值 0 仍是有效数据。
+    """
     value: object = getattr(engine_input, name)
-    if isinstance(value, tuple) and not value:
+    if isinstance(value, tuple):
+        return value or None
+    if is_dataclass(value) and not isinstance(value, type) and value == type(value)():
         return None
     return value

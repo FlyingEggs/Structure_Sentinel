@@ -19,6 +19,8 @@ from structure_sentinel.models.errors import SnapshotValidationError
 LOG_NAME = "trades.jsonl"
 TMP_NAME = "trades.jsonl.tmp"
 WHERE = "trade_log"
+# 卡 6d：后加字段必须可缺省，否则旧日志行读不出来
+OPTIONAL_RECORD_FIELDS = ("decision_id",)
 
 
 def append(data_dir: Path, record: TradeRecord) -> None:
@@ -60,9 +62,18 @@ def _record(line: bytes, number: int) -> TradeRecord:
         raise SnapshotValidationError(
             f"{WHERE}.{unknown[0]}", f"第 {number} 行存在未知字段"
         )
-    missing = sorted(allowed - set(raw))
+    missing = sorted(allowed - set(raw) - set(OPTIONAL_RECORD_FIELDS))
     if missing:
         raise SnapshotValidationError(
             WHERE, f"第 {number} 行缺少字段：{', '.join(missing)}"
         )
-    return TradeRecord(**raw)
+    return TradeRecord(
+        recorded_at=raw["recorded_at"],
+        symbol=raw["symbol"],
+        decision=raw["decision"],
+        direction=raw["direction"],
+        position_size_pct=raw["position_size_pct"],
+        gate_reason=raw["gate_reason"],
+        fill_price=raw["fill_price"],
+        decision_id=raw.get("decision_id"),
+    )

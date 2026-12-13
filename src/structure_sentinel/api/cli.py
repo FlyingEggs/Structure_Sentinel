@@ -71,6 +71,9 @@ def _preflight(args: argparse.Namespace) -> str | None:
         return "--record 只能与 --plan 一起使用"
     if args.record and not args.data_dir:
         return "--record 需要 --data-dir（状态与交易日志的落地目录）"
+    if args.plan and args.out:
+        # 卡 6d：计划模式不写快照，静默忽略会让后续回放找不到文件
+        return "--out 仅面板模式支持；计划模式不落盘快照，请去掉 --out"
     return None
 
 

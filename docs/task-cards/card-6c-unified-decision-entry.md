@@ -213,6 +213,22 @@ forbidden_modules = ["structure_sentinel.api"]
 | 9 | `state_store` 对 `last_decision_id` 放开"缺字段即报错" | 该规则原本是对的（防 schema 漂移），但会让所有旧 `state.json` 直接读不出来；只对这**一个新**字段例外，并加兼容性测试 |
 | 10 | **运行 `mutmut_scope.py` 前必须先提交 `pyproject.toml`** | 该脚本收尾执行 `git checkout -- pyproject.toml` 还原批次补丁，会**连带冲掉未提交的契约修改**（本卡实测被冲掉一次，重新加回） |
 
+## 13. 云端审查整改（PR #2 CodeRabbit，2026-12-13）
+
+PR #2 合并时存在 **8 条** CodeRabbit 意见未处理（违反 `AGENTS.md`）。逐条结论如下，修复实现见卡 6d。
+
+| # | 位置 | 结论 | 说明 |
+|---|---|---|---|
+| 1 | `api/cli.py:61` | **已修** | `--plan --out` 静默忽略 → 预检阶段拒绝（退出码 2），不再假装成功 |
+| 2 | `api/cli.py:117` → `services/state_store.py` | **已修** | 非法 UTF-8（`b"\xff"`）抛 `UnicodeDecodeError` 而非 `JSONDecodeError`，会冒调用栈；现在解码错误与 `OSError` 都收敛成 `SnapshotValidationError`（退出码 2） |
+| 3 | `app/decision.py:61` | **已修** | `now` 在取数**之前**读取 → 跨时段边界时用旧时间判新数据；改为取数与状态加载之后读取 |
+| 4 | `app/decision.py:187` | **已修** | 先写日志后存状态，`save_state` 失败后重试会重复记账；改为"日志内带 `decision_id` + 写前查重"，重试走"补登"路径 |
+| 5 | `services/decision.py:86` | **已修** | `data_gaps` 只认 `None`/空元组，全默认的 `CapitalFlow`/`MacroState` 会被漏报；改为 `value == type(value)()` 判"只有默认值"，数值 0 仍算有效数据 |
+| 6 | `scripts/card_check.py:558` | **已修** | `--write-evidence` + `--evidence-only` 同传时既没校验也没生成却返回 0（假绿）；改为互斥，返回 `EXIT_USAGE` |
+
+另 2 条为同一文件同一行的重复复审（03:55 增量复审重发），随上表一并处理。
+
+
 ## 12. 验收数据（交付时实测，2026-12-12）
 
 | 项 | 结果 |

@@ -57,8 +57,11 @@ class DecisionRequest:
 
 
 def run_decision(request: DecisionRequest) -> DecisionView:
-    """取数 → 十层 → 闸门 →（可选）记账，返回可渲染的决策视图。"""
-    now = (request.clock or utc_now)()
+    """取数 → 十层 → 闸门 →（可选）记账，返回可渲染的决策视图。
+
+    卡 6d：``now`` 必须在**取数完成之后**再读——否则跨时段边界的取数会拿旧时间判新数据
+    （金属 21:00 收盘场景），把本该 ``REJECT`` 的算成 ``APPROVE``。
+    """
     adapter = adapter_for(
         request.instrument,
         api_key=request.api_key,
@@ -75,6 +78,7 @@ def run_decision(request: DecisionRequest) -> DecisionView:
     )
     gaps = data_gaps(engine_input)
     state = _load_state(request.state_dir, request.instrument)
+    now = (request.clock or utc_now)()
     plan = run_pipeline(engine_input, adapter.params, trade_state=state, now=now)
     gate = evaluate_gate(
         plan,
@@ -183,6 +187,10 @@ def _write_record(
     fingerprint = decision_id(plan)
     if current.last_decision_id == fingerprint:
         return ("已记账（重复）",)
+    if _already_logged(state_dir, fingerprint):
+        # 卡 6d：日志已写、状态未存（save_state 曾失败）→ 只补登状态，不再追加日志
+        _mark_recorded(path, current, fingerprint, now)
+        return ("已记账（补登）",)
     fill = paper_trader.execute(adapter.translate_order(plan))
     trade_log.append(
         state_dir,
@@ -194,8 +202,24 @@ def _write_record(
             position_size_pct=plan.position_size_pct,
             gate_reason=gate.reason,
             fill_price=fill.price,
+            decision_id=fingerprint,
         ),
     )
+    _mark_recorded(path, current, fingerprint, now)
+    return (f"已记账：成交价 {fill.price}",)
+
+
+def _already_logged(state_dir: Path, fingerprint: str) -> bool:
+    """日志里是否已有该决策（提交协议的自证点）。"""
+    return any(
+        record.decision_id == fingerprint for record in trade_log.load_all(state_dir)
+    )
+
+
+def _mark_recorded(
+    path: Path, current: TradeState, fingerprint: str, now: datetime
+) -> None:
+    """记录一次已成交：计数 +1、写入指纹、更新时间。"""
     state_store.save_state(
         path,
         replace(
@@ -205,7 +229,6 @@ def _write_record(
             last_decision_id=fingerprint,
         ),
     )
-    return (f"已记账：成交价 {fill.price}",)
 
 
 def render_text(view: DecisionView) -> str:

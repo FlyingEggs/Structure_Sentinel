@@ -24,16 +24,20 @@ from structure_sentinel.app.decision import (
     render_text,
     run_decision,
 )
+from structure_sentinel.execution import trade_log
 from structure_sentinel.models.analysis import DecisionView
 from structure_sentinel.models.contracts import (
+    CapitalFlow,
     DataQuality,
     EngineInput,
     EventWindow,
     GateResult,
     GateStatus,
+    MacroState,
     OrderInstruction,
     SessionState,
     TradePlan,
+    TradeRecord,
     TradeState,
 )
 from structure_sentinel.models.errors import SnapshotValidationError
@@ -588,3 +592,107 @@ def test_cli_plan_json_is_parseable(
     payload = json.loads(capsys.readouterr().out)
     assert payload["symbol"] == "BTCUSDT"
     assert payload["data_gaps"]
+
+
+# —— 卡 6d：PR #2 云端审查整改 ——
+
+
+def test_now_after_fetch_ordering(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """判断时间必须在取数之后读取：跨时段边界的取数不能拿旧时间判新数据。"""
+    order: list[str] = []
+    real_build = app_decision.build_engine_input
+
+    def _build(**kwargs: object) -> EngineInput:
+        order.append("fetch")
+        return real_build(**kwargs)  # type: ignore[arg-type]  # reason: 关键字透传
+
+    def _clock() -> datetime:
+        order.append("clock")
+        return FIXED_NOW
+
+    def _pipeline(*args: object, **kwargs: object) -> TradePlan:
+        order.append("pipeline")
+        raise RuntimeError("stop-here")
+
+    monkeypatch.setattr(app_decision, "build_engine_input", _build)
+    monkeypatch.setattr(app_decision, "run_pipeline", _pipeline)
+
+    with pytest.raises(RuntimeError):
+        run_decision(DecisionRequest(snapshot_path=sample_snapshot_path, clock=_clock))
+
+    assert order == ["fetch", "clock", "pipeline"]
+
+
+def test_all_none_model_counts_as_gap(sample_snapshot_path: Path) -> None:
+    """全字段为默认值的模型等于"没提供"：否则金属的空 CapitalFlow 会被漏报。"""
+    market = load_snapshot(sample_snapshot_path)
+
+    empty_capital = EngineInput(market=market, capital=CapitalFlow())
+    filled_capital = EngineInput(market=market, capital=CapitalFlow(etf_flow=0.0))
+
+    assert "capital" in data_gaps(empty_capital)
+    assert "capital" not in data_gaps(filled_capital)  # 0 是有效数据
+    assert "macro" in data_gaps(EngineInput(market=market, macro=MacroState()))
+
+
+def test_plan_out_rejected(
+    sample_snapshot_path: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`--plan --out` 不许静默忽略：计划模式不写快照，直接报错。"""
+    target = tmp_path / "replay.json"
+
+    code = main(
+        ["--plan", "--snapshot", str(sample_snapshot_path), "--out", str(target)]
+    )
+
+    assert code == EXIT_INPUT_ERROR
+    assert "--out" in capsys.readouterr().err
+    assert not target.exists()
+
+
+def test_no_duplicate_after_state_failure(tmp_path: Path, make_trade_plan: Any) -> None:
+    """日志已写但状态未存（save_state 曾失败）时，重试只补登、不再追加日志。"""
+    request = DecisionRequest(
+        snapshot_path=tmp_path / "unused.json", state_dir=tmp_path, record=True
+    )
+    plan: TradePlan = make_trade_plan()
+    fingerprint = decision_id(plan)
+    trade_log.append(
+        tmp_path,
+        TradeRecord(
+            recorded_at=FIXED_NOW.isoformat(),
+            symbol=plan.symbol,
+            decision=plan.decision,
+            direction=plan.direction,
+            position_size_pct=plan.position_size_pct,
+            gate_reason="APPROVED",
+            fill_price=plan.entry_price,
+            decision_id=fingerprint,
+        ),
+    )
+
+    notes = _write_record(request, _StubAdapter(), plan, APPROVED, FIXED_NOW)
+
+    assert notes == ("已记账（补登）",)
+    records = trade_log.load_all(tmp_path)
+    assert len(records) == 1  # 没有重复追加
+    state = json.loads((tmp_path / "btc.json").read_text(encoding="utf-8"))
+    assert state["trades_today"] == 1
+    assert state["last_decision_id"] == fingerprint
+
+
+def test_legacy_log_without_decision_id_is_readable(tmp_path: Path) -> None:
+    """旧 trades.jsonl（无 decision_id）必须仍可读，该字段按 None 处理。"""
+    legacy = (
+        '{"recorded_at": "2025-12-10T20:30:00+00:00", "symbol": "BTCUSDT", '
+        '"decision": "TRADE", "direction": "SHORT", "position_size_pct": 0.01, '
+        '"gate_reason": "APPROVED", "fill_price": 100.0}\n'
+    )
+    (tmp_path / "trades.jsonl").write_text(legacy, encoding="utf-8")
+
+    records = trade_log.load_all(tmp_path)
+
+    assert len(records) == 1
+    assert records[0].decision_id is None
