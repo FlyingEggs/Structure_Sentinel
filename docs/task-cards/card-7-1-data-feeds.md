@@ -22,39 +22,55 @@
 
 ## 2. 需要你提供/确认的清单（本卡开工前必须齐）
 
+> **实测更新（2026-12-13）**：`api.binance.com` 在本机**连不上**，但
+> `data-api.binance.vision`（币安官方公共数据域）**可用且无需任何 key**：
+> `GET /api/v3/klines?symbol=BTCUSDT&interval=1h&limit=100` 返回 12 列数组。
+> 因此 **K 线不需要花钱、也不需要你的币安 API key**。而 `fapi`（合约）域名本机不可达（404/连不上）。
+
 | # | 项目 | 用途 | 阻塞程度 |
 |---|---|---|---|
-| 1 | **CoinGlass API key**（`COINGLASS_API_KEY`）+ 确认套餐含 **K 线/OHLC** 端点 | 填 `bars`（解 L6 与 L0.5 的 ADX/ATR） | 🔴 **硬阻塞**：无 key 无法确认真实路径与字段，只能写猜测代码 |
-| 2 | **FRED API key**（`FRED_API_KEY`，免费：fredaccount.stlouisfed.org/apikeys） | 填 `macro`（DXY / 10Y / 实际利率） | 🔴 硬阻塞（若选下面的替代方案则不需要） |
-| 3 | **事件日历由谁维护**：接受"手工 JSON + 每年更新一次"吗？ | 填 `events`（FOMC/CPI/NFP/期权到期） | 🟡 需决策：手工 JSON（推荐，零依赖）vs 接外部日历源（多一个数据源要接） |
-| 4 | BTC 的 **ETF 流向**是否必须（当前只能从 CoinGlass 拿，`etf.example.test` 是占位） | 填 `capital.etf_flow` | 🟢 不阻塞：缺了只影响 L4 的一路 |
+| 1 | **FRED API key**（`FRED_API_KEY`，免费：<https://fredaccount.stlouisfed.org/apikeys>） | 填 `macro`（DXY / 10Y / 实际利率），解 L0 | 🔴 **唯一硬阻塞**；不接受申请则本卡降级为"L0 用本地 JSON 兜底" |
+| 2 | 确认 K 线用 **Binance spot 公共域**（`data-api.binance.vision`，无 key） | 填 `bars`，解 L6 与 L0.5 | 🟡 需你确认这台机器/CI 能持续访问该域名（本机已实测可用） |
+| 3 | **币安 API key：不需要，也不要提供** | — | ✅ 明确排除：那是交易私钥（可下单），本项目不下单；用了只是扩大泄露面 |
+| 4 | CoinGlass key（若你已有） | 资金费率 / 清算热图 / ETF 流向（L3/L4） | 🟢 可选：没有则这两层继续用快照数据 |
+| 5 | 事件日历由谁维护：接受"手工 JSON + 每年更新一次"吗？ | 填 `events`（FOMC/CPI/NFP/期权到期） | 🟡 需决策：手工 JSON（推荐，零依赖）vs 接外部日历源 |
 
-> 若你**不想申请 FRED**：可选 `stooq`/`yahoo` 之类公共源替代，但会增加一个抓取器与解析口径；
-> 我建议先用 FRED（它已有客户端，只差接线）。
 
 ## 3. 修改范围 (In-Scope)
 
+- [ ] 新增 `src/structure_sentinel/services/sources/binance.py`（**公共行情，无需 key**：`/api/v3/klines`）
 - [ ] 新增 `src/structure_sentinel/services/sources/calendar.py`（本地事件日历读 `data/calendar/<year>.json`）
 - [ ] 新增 `data/calendar/2026.json`（FOMC/CPI/NFP 时点，结构见 §4.3）
-- [ ] 修改 `src/structure_sentinel/services/sources/coinglass.py`：新增 OHLC 端点 + `map_bars()`（纯函数）
 - [ ] 修改 `src/structure_sentinel/services/adapters/btc.py`：`fetch_engine_input()` 填 `bars` / `macro` / `events`
-- [ ] 修改 `src/structure_sentinel/services/gates.py`（或 `adapters/wiring.py`）：FRED 客户的装配位置
-- [ ] 新增 `tests/test_sources_calendar.py`、扩充 `tests/test_adapters.py` / `tests/test_sources_coinglass.py`
-- [ ] 新增 fixtures：`tests/fixtures/coinglass_ohlc.json`、`tests/fixtures/fred_dxy.json`（已有）、`tests/fixtures/calendar_2026.json`
+- [ ] 修改 `src/structure_sentinel/services/adapters/wiring.py`：FRED 与 Binance 客户的装配位置
+- [ ] 新增 `tests/test_sources_binance.py`、`tests/test_sources_calendar.py`、扩充 `tests/test_adapters.py` / `tests/test_decision.py`
+- [ ] 新增 fixtures：`tests/fixtures/binance_klines_btc.json`、`tests/fixtures/calendar_2026.json`（FRED 三个 fixture 已存在）
 - [ ] 修改 `docs/config_reference.md`（新增 `data/calendar/` 与两个环境变量说明）
 
 ## 4. 设计要点
 
-### 4.1 `bars`（解 L6 + L0.5）
+### 4.1 `bars`（解 L6 + L0.5）—— 走 Binance 公共行情，**无需 key**
 
 ```
-CoinGlass OHLC(fetch) → map_bars(payload) → tuple[PriceBar, ...]（按时间升序，只留最近 N 根）
+GET https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1h&limit=100
+  → [[openTime, open, high, low, close, volume, closeTime, ...], ...]
+  → map_bars(payload) → tuple[PriceBar, ...]（按时间升序，只留最近 N 根）
 ```
 
+实测返回（本机已验证）：
+
+```
+[1797148800000, "48656.86", "48656.86", "48200.00", "48241.74", "592.20812", ...]
+   ↑ openTime(ms)  ↑open      ↑high      ↑low       ↑close     ↑volume
+```
+
+- 指标索引映射：`close=4`、`high=2`、`low=3`、`volume=5`（**用命名常量，不写裸数字**）；
 - `PriceBar(close, volume, high, low)` 已有契约（`models/contracts.py:190`），**不改契约**；
-- 条数：`max(params.bars_required, thresholds.bars_confirmation * 2)`（`bars_required` 已在参数里，BTC=100）；
-- 端点路径与字段名**必须先用你的 key 实测**再写死；实施第一步就是拿 key 打一次真实请求，把响应存成 fixture；
-- 字段缺失/非数值 → `DataSourceError`（结构化字段路径），**禁止填 0**。
+- 条数：`max(params.bars_required, thresholds.bars_confirmation * 2)`（BTC 参数 `bars_required=100`）；
+- 域名选择：**必须**用 `data-api.binance.vision`（`api.binance.com` 本机不可达；`fapi.binance.com` 也不可达）；
+- 任一行长度不足 6、或字段非数值 → `DataSourceError`（结构化字段路径，含行号），**禁止填 0**；
+- 服务器返回空数组 → `DataSourceError`（"没数据"不能当成"0 根 K 线"）。
+
 
 ### 4.2 `macro`（解 L0）
 
@@ -102,7 +118,8 @@ FredClient.fetch_series("DFII10")    → real_yield
 
 全部用 **fake transport**，不依赖真 key（真 key 只用于 §7 的实施前置）：
 
-- [ ] `map_bars` 把 fixture 转成升序 `PriceBar`，字段缺失报结构化错误 <!-- check: uv run pytest tests/test_sources_coinglass.py -q --no-cov -k bars -->
+- [ ] `map_bars` 把 fixture 转成升序 `PriceBar`，字段缺失报结构化错误 <!-- check: uv run pytest tests/test_sources_binance.py -q --no-cov -k map_bars -->
+- [ ] 空数组 / 行长度不足 / 非数值 → `DataSourceError`（不填 0） <!-- check: uv run pytest tests/test_sources_binance.py -q --no-cov -k rejects_bad_rows -->
 - [ ] 适配器 `fetch_engine_input()` 的 `bars` 非空且条数 = `max(bars_required, 2*确认根数)` <!-- check: uv run pytest tests/test_adapters.py -q --no-cov -k bars_supplied -->
 - [ ] FRED 三序列 → `macro` 三个字段 + `dxy_change_pct` 由两点算出 <!-- check: uv run pytest tests/test_adapters.py -q --no-cov -k macro -->
 - [ ] 单序列缺失 → 该字段 `None` 且不抛错 <!-- check: uv run pytest tests/test_adapters.py -q --no-cov -k macro_partial -->
@@ -117,20 +134,22 @@ FredClient.fetch_series("DFII10")    → real_yield
 
 ## 7. 实施前置（人工，做完我才动代码）
 
-1. 你把 `COINGLASS_API_KEY`、`FRED_API_KEY` 配到本机环境变量；
-2. 我**先用真实 key 打一次** OHLC 与 FRED 三序列，把响应存成 fixture，并确认端点与字段；
-   **若端点不在套餐内**：停下来向你报告，改走替代方案（不猜、不硬编码假字段）。
+1. **你提供 FRED key**（或回一句"先用本地 JSON 兜底"——那我就把 macro 做成可选的本地文件 + 后续补 key）；
+2. 我**先用真实请求**打一次 Binance klines（无 key，本机已通）与 FRED 三序列，把响应存成 fixture，并确认字段与条数；
+3. **若 Binance 域名在你 CI 环境不可达**：我在 PR 里加一步 `curl` 验证并报告，不静默降级。
+
 
 ## 8. 风险与回退
 
 | 风险 | 处理 |
 |---|---|
-| CoinGlass 套餐不含 OHLC | 实施前置即暴露；备选：用 `price/current` 轮询攒 K 线（不推荐）或换源 |
+| `data-api.binance.vision` 在 CI 上不可达 | 实施时先在 CI 里 `curl` 一次；不可达则 K 线改走 CoinGlass（需 key）或本地 fixture 兜底，并在 `data_gaps` 如实体现 |
+| `fapi`（合约）域名不可达 → 拿不到资金费率 | 本卡**不改**资金费率来源（仍用 CoinGlass 或快照）；L4 的缺口继续在 `data_gaps` 里显式列出 |
 | FRED 限频/缺观测 | 单序列失败只置 `None`；不整体阻断 |
 | 手工日历过期 | 文件按年存放；跨年读两个文件；缺失只记 `data_gaps`，不阻断 |
 | 把 key 泄进 fixture | fixture 只存响应体；**提交前用 `git grep` 检查 key 未出现** |
 
-**回退**：删 `calendar.py` / `data/calendar/` 与适配器那三处赋值即可；`engine/` 与既有测试零影响。
+**回退**：删 `binance.py` / `calendar.py` / `data/calendar/` 与适配器那三处赋值即可；`engine/` 与既有测试零影响。
 
 ## 9. 预估
 
