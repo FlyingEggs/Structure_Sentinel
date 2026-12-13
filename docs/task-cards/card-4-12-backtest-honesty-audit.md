@@ -85,6 +85,16 @@
 - [ ] `git diff --stat` 仅含 `backtest/audit/`、测试、`scripts/run_backtest.py`、文档
 - [ ] 定向变异：`backtest/audit/` 各模块 survived = 0（跑法见卡 5「收窄配方」）
 
+### 10.1 机器判定（卡 6b 回填，2026-12-12）
+
+> 本节由卡 6b 追加：把可自动化的验收项绑上命令，`scripts/card_check.py` 会执行它们并生成
+> `docs/evidence/card-4-12-backtest-honesty-audit.md`。
+
+- [x] 四项审计检验测试通过（含对抗样本） <!-- check: uv run pytest tests/test_backtest_audit_stats.py tests/test_backtest_audit_checks.py tests/test_backtest_audit_report.py tests/test_backtest_audit_adversarial.py -q --no-cov -->
+- [x] 全量测试通过（覆盖率 ≥ 98%） <!-- check: uv run pytest -q -->
+- [x] 类型检查通过 <!-- check: uv run mypy . -->
+- [x] 分层契约不破 <!-- check: uv run lint-imports -->
+
 ## 6. 回退方案
 
 整包删除 `backtest/audit/` 即可；4-7 的回测与报表不受影响（审计只读产物）。

@@ -1,0 +1,21 @@
+# 存量卡回填期豁免（卡 6b §9）
+#
+# 格式：card-stem<TAB>到期日<TAB>原因
+#   - card-stem = 卡片文件名去掉 .md（例如 card-4-1-instrument-adapter-skeleton）
+#   - 到期日内：--all 跳过该卡并打印 SKIP
+#   - 到期日已过：card_check.py 返回退出码 3（强制还债，不允许无限豁免）
+#
+# 回填做法：给卡片 §10 追加 `<!-- check: 命令 -->` 标注 →
+#   uv run python scripts/card_check.py --card <card> --write-evidence
+#   → 删除本文件中对应行。
+#
+card-4-1-instrument-adapter-skeleton	2026-12-31	历史卡（卡 6b 之前完成），验收项为散文，待回填机读标注
+card-4-1b-instrument-params-json	2026-12-31	历史卡，同上
+card-4-2-engine-trade-plan-l6-l7-l8	2026-12-31	历史卡，同上（引擎 10 个等价变异体已在卡内 §7 记录）
+card-4-3-execution-risk-gate-paper	2026-12-31	历史卡，同上（执行层 3 个等价变异体已记录）
+card-4-4-discipline-tail-risk-state	2026-12-31	历史卡，同上
+card-4-5-us-stock-adapter	2026-12-31	历史卡，同上（本轮已把该卡 6 个模块变异清零，需补证据）
+card-4-7-backtest-infrastructure	2026-12-31	历史卡，同上（变异挂卡 5，见卡 5 §3.4）
+card-4-8-macro-market-state	2026-12-31	历史卡，同上（变异复跑挂卡 5 批 7）
+card-4-9-eth-adapter	2026-12-31	历史卡，同上（变异复核挂卡 5）
+

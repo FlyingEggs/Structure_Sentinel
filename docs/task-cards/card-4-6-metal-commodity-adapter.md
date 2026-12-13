@@ -62,6 +62,17 @@
 - [ ] `git diff --stat` 仅含上述 12 个文件
 - [ ] 定向变异：两个 adapter + 三个 client survived = 0
 
+### 10.1 机器判定（卡 6b 回填，2026-12-12）
+
+> 本节由卡 6b 追加：把可自动化的验收项绑上命令，`scripts/card_check.py` 会执行它们并生成
+> `docs/evidence/card-4-6-metal-commodity-adapter.md`。上面的散文条目保留为历史记录（未勾选表示未被机器判定）。
+
+- [x] 三个新模块的测试通过 <!-- check: uv run pytest tests/test_adapters_metal.py tests/test_adapters_commodity.py tests/test_session_rules.py -q --no-cov -->
+- [x] 全量测试通过（覆盖率 ≥ 96%） <!-- check: uv run pytest -q -->
+- [x] 类型检查通过 <!-- check: uv run mypy . -->
+- [x] 分层契约不破 <!-- check: uv run lint-imports -->
+- [x] 引擎零改动（以证据生成时刻为准） <!-- check: git diff --quiet -- src/structure_sentinel/engine/ -->
+
 ## 6. 回退方案
 删除两个 adapter 与注册表 4 行即可回退；约束数据缺失时 `quality_gate` 会拒绝交易，不会产生"裸奔下单"。
 
