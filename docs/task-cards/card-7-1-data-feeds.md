@@ -29,7 +29,10 @@
 
 | # | 项目 | 用途 | 阻塞程度 |
 |---|---|---|---|
-| 1 | **FRED API key**（`FRED_API_KEY`，免费：<https://fredaccount.stlouisfed.org/apikeys>） | 填 `macro`（DXY / 10Y / 实际利率），解 L0 | 🔴 **唯一硬阻塞**；不接受申请则本卡降级为"L0 用本地 JSON 兜底" |
+| 1 | **FRED API key** ✅ **已提供并实测可用**（DTWEXBGS 5460 行 / DGS10 16943 行 / DFII10 6246 行） | 填 `macro`（DXY / 10Y / 实际利率），解 L0 | 🟢 已解除 |
+
+> **凭证纪律**：key 只在环境变量 `FRED_API_KEY` 里，**禁止**写进仓库任何文件、fixture、日志或提交信息。
+> 由于密钥曾在对话中出现，建议实施完成后到 FRED 后台轮换一次（该 key 只读、免费，风险低但没必要留着）。
 | 2 | 确认 K 线用 **Binance spot 公共域**（`data-api.binance.vision`，无 key） | 填 `bars`，解 L6 与 L0.5 | 🟡 需你确认这台机器/CI 能持续访问该域名（本机已实测可用） |
 | 3 | **币安 API key：不需要，也不要提供** | — | ✅ 明确排除：那是交易私钥（可下单），本项目不下单；用了只是扩大泄露面 |
 | 4 | CoinGlass key（若你已有） | 资金费率 / 清算热图 / ETF 流向（L3/L4） | 🟢 可选：没有则这两层继续用快照数据 |
@@ -41,8 +44,9 @@
 - [ ] 新增 `src/structure_sentinel/services/sources/binance.py`（**公共行情，无需 key**：`/api/v3/klines`）
 - [ ] 新增 `src/structure_sentinel/services/sources/calendar.py`（本地事件日历读 `data/calendar/<year>.json`）
 - [ ] 新增 `data/calendar/2026.json`（FOMC/CPI/NFP 时点，结构见 §4.3）
+- [ ] 修改 `src/structure_sentinel/services/sources/fred.py`：`fetch_series` 增加 `limit` / `sort_order` 入参（默认 `desc, limit=2`），保持"升序返回"的既有契约
 - [ ] 修改 `src/structure_sentinel/services/adapters/btc.py`：`fetch_engine_input()` 填 `bars` / `macro` / `events`
-- [ ] 修改 `src/structure_sentinel/services/adapters/wiring.py`：FRED 与 Binance 客户的装配位置
+- [ ] 修改 `src/structure_sentinel/services/adapters/wiring.py`：FRED 与 Binance 客户的装配位置（`FRED_API_KEY` 只从环境变量读）
 - [ ] 新增 `tests/test_sources_binance.py`、`tests/test_sources_calendar.py`、扩充 `tests/test_adapters.py` / `tests/test_decision.py`
 - [ ] 新增 fixtures：`tests/fixtures/binance_klines_btc.json`、`tests/fixtures/calendar_2026.json`（FRED 三个 fixture 已存在）
 - [ ] 修改 `docs/config_reference.md`（新增 `data/calendar/` 与两个环境变量说明）
@@ -72,18 +76,30 @@ GET https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1h&lim
 - 服务器返回空数组 → `DataSourceError`（"没数据"不能当成"0 根 K 线"）。
 
 
-### 4.2 `macro`（解 L0）
+### 4.2 `macro`（解 L0）—— FRED，已实测可用
 
 ```
-FredClient.fetch_series("DTWEXBGS")  → dxy            （广义美元指数）
-FredClient.fetch_series("DGS10")     → us10y_yield
-FredClient.fetch_series("DFII10")    → real_yield
-变化率：最近两点比值 → dxy_change_pct（L0 需要"上行/下行"，只有点位不够）
+GET /fred/series/observations?series_id=DTWEXBGS&file_type=json&sort_order=desc&limit=2
+  → {"observations": [{"date": "2026-12-04", "value": "124.5892"}, {"date": "2026-12-03", "value": "124.6154"}]}
 ```
 
-- `FredClient(transport, api_key=...)` 已存在，**只需接线**（顺手把 `api_key` 从环境变量读进适配器）；
-- 任一系列取不到 → 该字段 `None`，并在 `data_gaps` 里如实体现（**不整体失败**：宏观缺一天不该阻断交易判定）；
-- 缺观测（FRED 的 `"."`）→ 客户端已抛错，保持。
+实测结论（本机已用你的 key 打通三个序列）：
+
+| 序列 | 含义 | 最新点 |
+|---|---|---|
+| `DTWEXBGS` | 广义美元指数（**不是** ICE 的 DXY，数值量级不同，文档要写清） | 2026-12-04 = 124.5892 |
+| `DGS10` | 10 年期国债收益率（%） | 已有到 2026-12-11 |
+| `DFII10` | 10 年期实际利率（%） | 已有到 2026-12-11 |
+
+映射与口径：
+
+- `dxy = 最新 DTWEXBGS`；`us10y_yield = 最新 DGS10`；`real_yield = 最新 DFII10`；
+- `dxy_change_pct = (最新 / 前一点 − 1) × 100`（L0 判"上行/下行"需要变化率，只有点位不够）；
+- **必须 `sort_order=desc&limit=2` 再反转**：默认 `asc` 会拉全量历史（DGS10 有 16943 行），纯浪费；
+  这需要给 `FredClient` 增加 `limit` / `sort_order` 两个入参（本卡内的最小改造）；
+- 某序列失败 → 该字段 `None`（**不整体阻断**：宏观缺一天不该挡住交易判定）；
+- 缺失观测（FRED 用 `"."`）→ 客户端已抛错，保持。
+
 
 ### 4.3 `events`（解 L10）
 
