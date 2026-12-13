@@ -1,6 +1,6 @@
 # 卡 6e · 审查闭环门禁（未回应的 review 意见直接拦合）
 
-- **状态**：📝 待批准
+- **状态**：✅ 已完成（2026-12-13）
 - **前置**：6b（证据门禁范式）、6d（本次事故来源）
 - **方案依据**：`AGENTS.md` §6「云端审查提出意见必须逐条修复」
 - **触发**：PR #2 合并时 **8 条** CodeRabbit 意见一条未处理（CI 全绿就合了）
@@ -95,17 +95,17 @@ POST https://api.github.com/graphql                                             
 
 ## 6. 验收标准 (Acceptance Criteria)
 
-- [ ] 未回应的 reviewer 线程 → 退出码 1，且输出含评论 id 与路径 <!-- check: uv run pytest tests/test_pr_review_check.py -q --no-cov -k unaddressed -->
-- [ ] 有非 bot 回复 → 退出码 0 <!-- check: uv run pytest tests/test_pr_review_check.py -q --no-cov -k replied -->
-- [ ] 纯指令回复（`/resolve`、`@coderabbitai ignore`）不算回应 <!-- check: uv run pytest tests/test_pr_review_check.py -q --no-cov -k command_reply_not_counted -->
-- [ ] 已豁免（未到期）→ 退出码 0 且打印 WAIVED <!-- check: uv run pytest tests/test_pr_review_check.py -q --no-cov -k waived -->
-- [ ] 豁免过期 → 退出码 3 <!-- check: uv run pytest tests/test_pr_review_check.py -q --no-cov -k waiver_expired -->
-- [ ] 无 token 时 resolved 标 `UNKNOWN` 并按未处理算 <!-- check: uv run pytest tests/test_pr_review_check.py -q --no-cov -k unknown_without_token -->
-- [ ] API 失败（非 200）→ 退出码 3，不静默放行 <!-- check: uv run pytest tests/test_pr_review_check.py -q --no-cov -k api_failure -->
-- [ ] `ci.yml` 的 `pr-review` job 只在 `pull_request` 上运行 <!-- check: uv run pytest tests/test_pr_review_check.py -q --no-cov -k workflow_gate -->
-- [ ] 全量测试通过 <!-- check: uv run pytest -q -->
-- [ ] 类型检查通过 <!-- check: uv run mypy . -->
-- [ ] 未新增依赖 <!-- check: git diff --quiet -- pyproject.toml uv.lock -->
+- [x] 未回应的 reviewer 线程 → 退出码 1，且输出含评论 id 与路径 <!-- check: uv run pytest tests/test_pr_review_check.py -q --no-cov -k unaddressed -->
+- [x] 有非 bot 回复 → 退出码 0 <!-- check: uv run pytest tests/test_pr_review_check.py -q --no-cov -k replied -->
+- [x] 纯指令回复（`/resolve`、`@coderabbitai ignore`）不算回应 <!-- check: uv run pytest tests/test_pr_review_check.py -q --no-cov -k command_reply_not_counted -->
+- [x] 已豁免（未到期）→ 退出码 0 且打印 WAIVED <!-- check: uv run pytest tests/test_pr_review_check.py -q --no-cov -k waived -->
+- [x] 豁免过期 → 退出码 3 <!-- check: uv run pytest tests/test_pr_review_check.py -q --no-cov -k waiver_expired -->
+- [x] 无 token 时 resolved 标 `UNKNOWN` 并按未处理算 <!-- check: uv run pytest tests/test_pr_review_check.py -q --no-cov -k unknown_without_token -->
+- [x] API 失败（非 200）→ 退出码 3，不静默放行 <!-- check: uv run pytest tests/test_pr_review_check.py -q --no-cov -k api_failure -->
+- [x] `ci.yml` 的 `pr-review` job 只在 `pull_request` 上运行 <!-- check: uv run pytest tests/test_pr_review_check.py -q --no-cov -k workflow_gate -->
+- [x] 全量测试通过 <!-- check: uv run pytest -q -->
+- [x] 类型检查通过 <!-- check: uv run mypy . -->
+- [x] 未新增依赖 <!-- check: git diff --quiet -- pyproject.toml uv.lock -->
 
 ## 7. 实现约束 (Constraints)
 
@@ -140,3 +140,18 @@ POST https://api.github.com/graphql                                             
 | 2 | 无 token 时 fail-loud（1/3）而不是 fail-open | "查不到"≠"没问题"；今天的事故正是 fail-open 造成的 |
 | 3 | 豁免带到期日 | 与 evidence 豁免同纪律，避免新开一道自评后门 |
 | 4 | 不自动 resolve | 机器替人签字等于没有签字（铁律 6 的精神） |
+
+## 11. 交付记录（2026-12-13）
+
+| 项 | 结果 |
+|---|---|
+| 新增文件 | `scripts/pr_review_check.py`、`tests/test_pr_review_check.py`（19 例）、`docs/reviews/{README.md,waivers.txt}` |
+| 修改 | `.github/workflows/ci.yml`（新增 `pr-review` job，仅 `pull_request`，`pull-requests: read`） |
+| 判定实现 | REST 分页（≤5 页，超限报错）+ GraphQL `reviewThreads.isResolved` + 线程归并 + 豁免（带到期日） |
+| 无 token 行为 | 标 `UNKNOWN` 并按未处理算（fail-loud，有专门用例） |
+| 验收 | `pytest` **1080 passed / 98.54%**；`ruff` 0；`mypy` 144 文件 0；`lint-imports` 8 kept |
+| 已知限制 | 本门禁只判「有没有回应」，不判「回应是否有效」；有效性靠卡 6b 机读验收 + 人工 review |
+
+**上线注意**：`pr-review` 首次要在某个 PR 上跑过一次，才会出现在 ruleset 的 required checks 候选里；
+届时需在 Settings → Rules 手动加为第三个必填检查。
+

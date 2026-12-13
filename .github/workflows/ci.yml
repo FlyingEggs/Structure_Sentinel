@@ -21,3 +21,34 @@ jobs:
   card-evidence:
     # 卡片即代码：✅ 卡必须有 check 标注 + 已提交的证据（卡 6b）
     uses: ./.github/workflows/card-evidence.yml
+
+  pr-review:
+    # 卡 6e：存在「未回应的 review 意见」就红（只在 PR 上有意义）
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --all-extras --dev
+
+      # resolved 状态只有 GraphQL 有；无 token 时脚本会按「未处理」算，不会 fail-open
+      - name: Review loop check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: uv run python scripts/pr_review_check.py
