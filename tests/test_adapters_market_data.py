@@ -1,0 +1,543 @@
+"""卡 7-1：适配器的数据供电（K 线 / 宏观 / 事件）—— 全部用桩，不触网。"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from dataclasses import replace
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+
+from structure_sentinel.models.errors import SnapshotValidationError
+from structure_sentinel.models.market import MarketSnapshot
+from structure_sentinel.services.adapters import btc as btc_module
+from structure_sentinel.services.adapters import get_params
+from structure_sentinel.services.adapters.btc import BtcAdapter
+from structure_sentinel.services.snapshot_io import load_snapshot
+from structure_sentinel.services.sources import DataSourceError
+from structure_sentinel.services.sources.binance import BinanceClient
+from structure_sentinel.services.sources.fred import FredClient
+from structure_sentinel.services.sources.http import HttpxTransport
+from structure_sentinel.services.thresholds import DEFAULT_THRESHOLDS
+
+NOW = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+BAR_COUNT = 100
+EXPECTED_LIMIT = 100
+CONFIRMATION_LIMIT = 2 * DEFAULT_THRESHOLDS.bars_confirmation
+CPI_RELEASE_ID = 10
+
+
+class _Source:
+    """假数据源：`fetch()` 返回给定快照。"""
+
+    def __init__(self, snapshot: MarketSnapshot) -> None:
+        self._snapshot = snapshot
+
+    def fetch(self) -> MarketSnapshot:
+        return self._snapshot
+
+
+class _Binance:
+    def __init__(self, *, boom: bool = False) -> None:
+        self.limits: list[int] = []
+        self.symbols: list[str] = []
+        self._boom = boom
+
+    def fetch_klines(
+        self, symbol: str, *, limit: int = 0, **_: object
+    ) -> tuple[Any, ...]:
+        self.symbols.append(symbol)
+        self.limits.append(limit)
+        if self._boom:
+            raise DataSourceError("boom.klines")
+        return tuple(object() for _ in range(BAR_COUNT))
+
+
+class _Fred:
+    def __init__(
+        self, *, series: Mapping[str, tuple[float, ...]], boom: str | None = None
+    ) -> None:
+        self._series = series
+        self._boom = boom
+
+    def fetch_series(self, series_id: str, **_: object) -> tuple[float, ...]:
+        if series_id == self._boom:
+            raise DataSourceError(f"boom.{series_id}")
+        return self._series.get(series_id, ())
+
+    def fetch_release_dates(self, release_id: int, **_: object) -> tuple[str, ...]:
+        return ("2026-12-15",) if release_id == CPI_RELEASE_ID else ()
+
+
+def _adapter(snapshot_path: Path, **kwargs: Any) -> BtcAdapter:
+    snapshot = load_snapshot(snapshot_path)
+    return BtcAdapter(
+        source_factory=lambda *a, **k: _Source(snapshot),
+        clock=lambda: NOW,
+        **kwargs,
+    )
+
+
+def test_bars_supplied(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """适配器必须填入 K 线，且条数 = max(bars_required, 2×确认根数)。"""
+    binance = _Binance()
+    monkeypatch.setattr(btc_module, "_binance_client", lambda: binance)
+
+    engine_input = _adapter(sample_snapshot_path).fetch_engine_input()
+
+    assert len(engine_input.bars) == BAR_COUNT
+    assert binance.limits == [EXPECTED_LIMIT]
+    assert binance.symbols == ["BTCUSDT"]
+
+
+def test_bars_failure_degrades(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """K 线失败 → 空元组，不抛错（缺口由 data_gaps 上报）。"""
+    monkeypatch.setattr(btc_module, "_binance_client", lambda: _Binance(boom=True))
+
+    assert _adapter(sample_snapshot_path).fetch_engine_input().bars == ()
+
+
+def test_macro_from_fred(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """三序列 → macro 三字段 + DXY 两点变化率。"""
+    fred = _Fred(
+        series={
+            "DTWEXBGS": (100.0, 110.0),
+            "DGS10": (4.2,),
+            "DFII10": (1.8,),
+        }
+    )
+    monkeypatch.setattr(btc_module, "_fred_key", lambda: "test-key")
+    monkeypatch.setattr(btc_module, "_fred_client", lambda transport: fred)
+
+    macro = _adapter(sample_snapshot_path).fetch_engine_input().macro
+
+    assert macro is not None
+    assert macro.dxy == pytest.approx(110.0)
+    assert macro.us10y_yield == pytest.approx(4.2)
+    assert macro.real_yield == pytest.approx(1.8)
+    assert macro.dxy_change_pct == pytest.approx(10.0)
+
+
+def test_macro_partial(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """单序列失败只让该字段为 None，其余照常。"""
+    fred = _Fred(series={"DTWEXBGS": (100.0, 110.0)}, boom="DGS10")
+    monkeypatch.setattr(btc_module, "_fred_key", lambda: "test-key")
+    monkeypatch.setattr(btc_module, "_fred_client", lambda transport: fred)
+
+    macro = _adapter(sample_snapshot_path).fetch_engine_input().macro
+
+    assert macro is not None
+    assert macro.us10y_yield is None
+    assert macro.dxy == pytest.approx(110.0)
+
+
+def test_macro_without_key_is_none(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """没有 FRED key → macro 为 None（不伪造宏观）。"""
+    monkeypatch.setattr(btc_module, "_fred_key", lambda: None)
+
+    assert _adapter(sample_snapshot_path).fetch_engine_input().macro is None
+
+
+def test_macro_all_series_failing_is_none(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """三条序列全失败 → macro 为 None（不是三个 None 的 MacroState）。"""
+
+    class AllBoom(_Fred):
+        def fetch_series(self, series_id: str, **_: object) -> tuple[float, ...]:
+            raise DataSourceError(f"boom.{series_id}")
+
+    monkeypatch.setattr(btc_module, "_fred_key", lambda: "test-key")
+    monkeypatch.setattr(
+        btc_module, "_fred_client", lambda transport: AllBoom(series={})
+    )
+
+    assert _adapter(sample_snapshot_path).fetch_engine_input().macro is None
+
+
+def test_events_from_calendar(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """事件窗口来自日历（CPI 日期 → 13:30Z 窗口）。"""
+    monkeypatch.setattr(btc_module, "_fred_key", lambda: "test-key")
+    monkeypatch.setattr(btc_module, "_fred_client", lambda transport: _Fred(series={}))
+
+    windows = _adapter(sample_snapshot_path).event_windows()
+
+    assert [window.name for window in windows if window.name == "CPI"] == ["CPI"]
+
+
+def test_events_failure_is_empty(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """日历失败 → 空元组（L10 回退，不阻断）。"""
+
+    class BoomFred(_Fred):
+        def fetch_release_dates(self, release_id: int, **_: object) -> tuple[str, ...]:
+            raise DataSourceError("boom.calendar")
+
+    monkeypatch.setattr(btc_module, "_fred_key", lambda: "test-key")
+    monkeypatch.setattr(
+        btc_module, "_fred_client", lambda transport: BoomFred(series={})
+    )
+
+    assert _adapter(sample_snapshot_path).event_windows() == ()
+
+
+# —— 工厂与边界（覆盖率：这些函数是真实运行路径，测试期被替换，需要单独点名）——
+# 模块导入时抓住原函数引用：conftest 的离线 fixture 只替换模块属性，不影响这里的引用。
+REAL_FRED_KEY = btc_module._fred_key
+REAL_FRED_CLIENT = btc_module._fred_client
+REAL_BINANCE_CLIENT = btc_module._binance_client
+REAL_TRANSPORT = btc_module._default_transport
+
+
+def test_fred_key_reads_env_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """key 只来自环境变量；空串等同没有（不许当成 key）。"""
+    monkeypatch.setenv("FRED_API_KEY", "abc")
+    assert REAL_FRED_KEY() == "abc"
+
+    monkeypatch.setenv("FRED_API_KEY", "")
+    assert REAL_FRED_KEY() is None
+
+    monkeypatch.delenv("FRED_API_KEY")
+    assert REAL_FRED_KEY() is None
+
+
+def test_fred_client_carries_env_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """工厂必须把环境里的 key 交给客户端（否则宏观永远拿不到）。"""
+    monkeypatch.setenv("FRED_API_KEY", "abc")
+    # conftest 把 _fred_key 打桩成"永远没有 key"，这里还原成真实实现再验证传递
+    monkeypatch.setattr(btc_module, "_fred_key", REAL_FRED_KEY)
+    transport = object()
+
+    client = REAL_FRED_CLIENT(transport)  # type: ignore[arg-type]  # reason: 本用例只验证 key 传递
+
+    assert isinstance(client, FredClient)
+    # 私有属性是这里唯一的观测点（客户端没有公开的 key 读取口）
+    assert client._api_key == "abc"  # noqa: SLF001  # reason: 只验证 key 传递
+
+
+def test_series_forwards_limit_and_desc_order() -> None:
+    """单序列取数必须显式要求 desc + limit（否则会拉全量历史）。"""
+    seen: list[tuple[str, int | None, str | None]] = []
+
+    class Recorder:
+        def fetch_series(
+            self,
+            series_id: str,
+            *,
+            limit: int | None = None,
+            sort_order: str | None = None,
+        ) -> tuple[float, ...]:
+            seen.append((series_id, limit, sort_order))
+            return (1.0,)
+
+    client = cast("FredClient", Recorder())
+    btc_module._series(client, "DGS10", limit=1)  # noqa: SLF001  # reason: 纯接线单元测试
+
+    assert seen == [("DGS10", 1, "desc")]
+
+
+def test_bars_limit_covers_confirmation_window(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """K 线条数取 max(参数要求, 2×确认根数)：参数更小时也要够确认用。"""
+    binance = _Binance()
+    monkeypatch.setattr(btc_module, "_binance_client", lambda: binance)
+    params = replace(get_params("btc"), bars_required=1)
+    snapshot = load_snapshot(sample_snapshot_path)
+
+    adapter = BtcAdapter(
+        params,
+        source_factory=lambda *a, **k: _Source(snapshot),
+        clock=lambda: NOW,
+    )
+    adapter.fetch_engine_input()
+
+    assert binance.limits == [CONFIRMATION_LIMIT]
+
+
+def test_binance_client_is_real_client() -> None:
+    """默认工厂必须产出真实客户端（否则接线会静默失效）。"""
+    assert isinstance(REAL_BINANCE_CLIENT(), BinanceClient)
+
+
+def test_default_transport_is_httpx() -> None:
+    """未注入传输时默认是 httpx 实现。"""
+    assert isinstance(REAL_TRANSPORT(), HttpxTransport)
+
+
+def test_injected_transport_is_reused(sample_snapshot_path: Path) -> None:
+    """注入了传输就必须复用（否者测试会真的连网）。"""
+    injected = object()
+
+    adapter = _adapter(sample_snapshot_path, transport=injected)
+
+    assert adapter._market_transport() is injected  # noqa: SLF001  # reason: 只验证注入点
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [((100.0, 110.0), 10.0), ((100.0, 90.0), -10.0)],
+)
+def test_change_pct_uses_ratio_of_two_points(
+    values: tuple[float, ...], expected: float
+) -> None:
+    """两点变化率 = (新/旧 − 1) × 100。"""
+    assert btc_module._change_pct(values) == pytest.approx(expected)  # noqa: SLF001  # reason: 纯函数单元测试
+
+
+@pytest.mark.parametrize("values", [(100.0,), (0.0, 110.0)])
+def test_change_pct_is_none_without_valid_base(values: tuple[float, ...]) -> None:
+    """不足两点或基期为 0 时返回 None（绝不编造 0%）。"""
+    assert btc_module._change_pct(values) is None  # noqa: SLF001  # reason: 纯函数单元测试
+
+
+def test_change_pct_uses_first_and_last() -> None:
+    """变化率必须用「最新 / 最早」；用中间点会低估趋势。"""
+    assert btc_module._change_pct((90.0, 100.0, 110.0)) == pytest.approx(  # noqa: SLF001  # reason: 纯函数
+        110.0 / 90.0 * 100.0 - 100.0
+    )
+
+
+def test_market_transport_defaults_to_httpx(sample_snapshot_path: Path) -> None:
+    """未注入传输时必须回落到 httpx 实现（否则 K 线/宏观永远拿不到数）。"""
+    adapter = _adapter(sample_snapshot_path)
+
+    assert isinstance(adapter._market_transport(), HttpxTransport)  # noqa: SLF001  # reason: 注入点
+
+
+def test_bars_failure_is_logged(
+    sample_snapshot_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """K 线失败必须留下可读告警（否则"L6 不生效"无从排查）。"""
+    monkeypatch.setattr(btc_module, "_binance_client", lambda: _Binance(boom=True))
+
+    with caplog.at_level(logging.WARNING, logger=btc_module.__name__):
+        _adapter(sample_snapshot_path).fetch_engine_input()
+
+    record = _single_warning(caplog, "K 线不可用，L6/L0.5 本轮不生效：%s")
+    assert str(_args_of(record)[0]) == "boom.klines"
+
+
+def _single_warning(
+    caplog: pytest.LogCaptureFixture, message: str
+) -> logging.LogRecord:
+    """按消息模板抓唯一一条 WARNING（同时有 K 线/宏观/日历三类告警时也能定位）。"""
+    matched = [
+        item
+        for item in caplog.records
+        if item.levelno == logging.WARNING and item.msg == message
+    ]
+    assert len(matched) == 1
+    return matched[0]
+
+
+def _args_of(record: logging.LogRecord) -> tuple[object, ...]:
+    """``record.args`` 在类型上可能是 Mapping，这里统一成位置参数元组。"""
+    return tuple(cast("tuple[object, ...]", record.args))
+
+
+def test_fred_client_factory_passes_transport() -> None:
+    """工厂必须把传输交给客户端（传成 None 会变成真网络）。"""
+    transport = object()
+
+    client = REAL_FRED_CLIENT(transport)  # type: ignore[arg-type]  # reason: 只验证传递
+
+    assert client._transport is transport  # noqa: SLF001  # reason: 唯一可观测点
+
+
+def test_event_windows_reuses_injected_transport(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """事件日历必须复用手头的传输（不许自己 new 一个真网络客户端）。"""
+    seen: list[object] = []
+    injected = object()
+
+    def _factory(transport: object) -> _Fred:
+        seen.append(transport)
+        return _Fred(series={})
+
+    monkeypatch.setattr(btc_module, "_fred_client", _factory)
+    monkeypatch.setattr(btc_module, "_fred_key", lambda: "test-key")
+
+    _adapter(sample_snapshot_path, transport=injected).event_windows()
+
+    assert seen == [injected]
+
+
+def test_macro_reuses_injected_transport(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """宏观取数同样必须复用注入的传输（一次都不许回落到真网络）。"""
+    seen: list[object] = []
+    injected = object()
+
+    def _factory(transport: object) -> _Fred:
+        seen.append(transport)
+        return _Fred(series={"DTWEXBGS": (100.0, 110.0)})
+
+    monkeypatch.setattr(btc_module, "_fred_client", _factory)
+    monkeypatch.setattr(btc_module, "_fred_key", lambda: "test-key")
+
+    _adapter(sample_snapshot_path, transport=injected).fetch_engine_input()
+
+    assert seen
+    assert all(item is injected for item in seen)
+
+
+def test_macro_limits_are_two_one_one(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DXY 只要 2 点算变化率，收益率系列各 1 点（多拉历史纯浪费）。"""
+
+    class Recorder(_Fred):
+        def __init__(self) -> None:
+            super().__init__(series={})
+            self.limits: dict[str, object] = {}
+
+        def fetch_series(self, series_id: str, **kwargs: object) -> tuple[float, ...]:
+            self.limits[series_id] = kwargs.get("limit")
+            return (1.0,)
+
+    recorder = Recorder()
+    monkeypatch.setattr(btc_module, "_fred_key", lambda: "test-key")
+    monkeypatch.setattr(btc_module, "_fred_client", lambda transport: recorder)
+
+    _adapter(sample_snapshot_path).fetch_engine_input()
+
+    assert recorder.limits == {
+        "DTWEXBGS": btc_module.BARS_BUFFER,
+        "DGS10": 1,
+        "DFII10": 1,
+    }
+
+
+def test_macro_missing_dxy_is_none_but_others_kept(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DXY 缺、收益率在：dxy 为 None，其余照常（不能因一个空序列整体降级）。"""
+    fred = _Fred(series={"DGS10": (4.2,), "DFII10": (1.8,)})
+    monkeypatch.setattr(btc_module, "_fred_key", lambda: "test-key")
+    monkeypatch.setattr(btc_module, "_fred_client", lambda transport: fred)
+
+    macro = _adapter(sample_snapshot_path).fetch_engine_input().macro
+
+    assert macro is not None
+    assert macro.dxy is None
+    assert macro.dxy_change_pct is None
+    assert macro.us10y_yield == pytest.approx(4.2)
+
+
+def test_macro_uses_latest_dxy_point(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """dxy 取序列末值（最早的点是基期，不是当前值）。"""
+    fred = _Fred(series={"DTWEXBGS": (90.0, 100.0, 110.0)})
+    monkeypatch.setattr(btc_module, "_fred_key", lambda: "test-key")
+    monkeypatch.setattr(btc_module, "_fred_client", lambda transport: fred)
+
+    macro = _adapter(sample_snapshot_path).fetch_engine_input().macro
+
+    assert macro is not None
+    assert macro.dxy == pytest.approx(110.0)
+
+
+def test_series_failure_is_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """单序列失败必须告警且带序列名（否则宏观静默缺项）。"""
+
+    class Boom:
+        def fetch_series(self, series_id: str, **_: object) -> tuple[float, ...]:
+            raise DataSourceError("boom.series")
+
+    with caplog.at_level(logging.WARNING, logger=btc_module.__name__):
+        result = btc_module._series(  # noqa: SLF001  # reason: 纯接线单元测试
+            cast("FredClient", Boom()), "DGS10", limit=1
+        )
+
+    assert result == ()
+    record = _single_warning(caplog, "宏观序列 %s 不可用：%s")
+    args = _args_of(record)
+    assert args[0] == "DGS10"
+    assert str(args[1]) == "boom.series"
+
+
+def test_missing_key_is_logged(
+    sample_snapshot_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """缺 FRED key 必须告警且指出变量名（否则用户不知道要配什么）。"""
+    monkeypatch.setattr(btc_module, "_fred_key", lambda: None)
+
+    with caplog.at_level(logging.WARNING, logger=btc_module.__name__):
+        _adapter(sample_snapshot_path).fetch_engine_input()
+
+    record = _single_warning(caplog, "缺少 %s，L0 宏观本轮不生效")
+    assert _args_of(record) == (btc_module.FRED_API_KEY_ENV,)
+
+
+def test_calendar_failure_is_logged(
+    sample_snapshot_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """日历失败必须告警且带原因（否则 L10 回退无人知晓）。"""
+
+    class BoomFred(_Fred):
+        def fetch_release_dates(self, release_id: int, **_: object) -> tuple[str, ...]:
+            raise DataSourceError("boom.calendar")
+
+    monkeypatch.setattr(btc_module, "_fred_key", lambda: "test-key")
+    monkeypatch.setattr(
+        btc_module, "_fred_client", lambda transport: BoomFred(series={})
+    )
+
+    with caplog.at_level(logging.WARNING, logger=btc_module.__name__):
+        assert _adapter(sample_snapshot_path).event_windows() == ()
+
+    record = _single_warning(caplog, "事件日历不可用，L10 本轮回退为空窗口：%s")
+    assert str(_args_of(record)[0]) == "boom.calendar"
+
+
+def test_events_are_part_of_engine_input(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """事件窗口必须真的进 EngineInput.events（漏填等于 L10 永不生效）。"""
+    monkeypatch.setattr(btc_module, "_fred_key", lambda: "test-key")
+    monkeypatch.setattr(btc_module, "_fred_client", lambda transport: _Fred(series={}))
+
+    events = _adapter(sample_snapshot_path).fetch_engine_input().events
+
+    assert "CPI" in [window.name for window in events]
+
+
+def test_translate_order_reports_incomplete_plan(
+    sample_snapshot_path: Path, make_trade_plan: Any
+) -> None:
+    """计划不完整时字段名与说明都要准确（脚本依赖它们判断原因）。"""
+    adapter = _adapter(sample_snapshot_path)
+
+    with pytest.raises(SnapshotValidationError) as error:
+        adapter.translate_order(make_trade_plan(entry_price=None))
+
+    assert error.value.field == "trade_plan"
+    assert error.value.detail == "适配器收到不完整计划：缺少入场价或仓位"

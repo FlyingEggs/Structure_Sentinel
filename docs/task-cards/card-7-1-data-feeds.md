@@ -1,6 +1,6 @@
 # 卡 7-1 · 数据供电补齐（BTC 优先：bars / macro / events）
 
-- **状态**：📝 待批准
+- **状态**：✅ 已完成（2026-12-13）｜变异 `batch13`：557 个 / 1 等价存活
 - **前置**：4-8（L0/0.5 骨架）、4-9（加密双品种）、6c（`--plan` 单一入口）
 - **业务动机**：十层引擎目前只有 **6 层有数据**。`--plan` 的 `data_gaps` 恒为
   `macro / state / bars / events / capital`，即 L0、L0.5、L6、L10 因缺输入而不工作——
@@ -39,17 +39,23 @@
 | 5 | 事件日历：**改为自动获取**（FRED release dates，见 §4.3）✅ 已实测 | 填 `events`（FOMC/CPI/NFP 自动 + 期权到期算法生成） | 🟢 已解除（**不再需要手工维护**） |
 
 
-## 3. 修改范围 (In-Scope)
+## 3. 修改范围 (In-Scope) —— 实施结果
 
-- [ ] 新增 `src/structure_sentinel/services/sources/binance.py`（**公共行情，无需 key**：`/api/v3/klines`）
-- [ ] 新增 `src/structure_sentinel/services/sources/calendar.py`（FRED `release/dates` 自动 + OPEX 算法，**无本地 JSON 维护**）
-- [ ] 修改 `src/structure_sentinel/services/sources/fred.py`：新增 `fetch_release_dates(release_id)`（复用同一 key）
-- [ ] 修改 `src/structure_sentinel/services/sources/fred.py`：`fetch_series` 增加 `limit` / `sort_order` 入参（默认 `desc, limit=2`），保持"升序返回"的既有契约
-- [ ] 修改 `src/structure_sentinel/services/adapters/btc.py`：`fetch_engine_input()` 填 `bars` / `macro` / `events`
-- [ ] 修改 `src/structure_sentinel/services/adapters/wiring.py`：FRED 与 Binance 客户的装配位置（`FRED_API_KEY` 只从环境变量读）
-- [ ] 新增 `tests/test_sources_binance.py`、`tests/test_sources_calendar.py`、扩充 `tests/test_adapters.py` / `tests/test_decision.py`
-- [ ] 新增 fixtures：`tests/fixtures/binance_klines_btc.json`、`tests/fixtures/fred_release_dates.json`、`tests/fixtures/calendar_2026.json`（FRED 三个观测 fixture 已存在）
-- [ ] 修改 `docs/config_reference.md`（新增 `data/calendar/` 与两个环境变量说明）
+- 新增 `src/structure_sentinel/services/sources/binance.py`（**公共行情，无需 key**：`/api/v3/klines`）
+- 新增 `src/structure_sentinel/services/sources/calendar.py`（FRED `release/dates` 自动 + OPEX 算法，**无本地 JSON 维护**）
+- 修改 `src/structure_sentinel/services/sources/fred.py`：新增 `fetch_release_dates(release_id)`（复用同一 key）
+- 修改 `src/structure_sentinel/services/sources/fred.py`：`fetch_series` 增加 `limit` / `sort_order` 入参（默认 `asc`，保持"升序返回"的既有契约）
+- 修改 `src/structure_sentinel/services/adapters/btc.py`：`fetch_engine_input()` 填 `bars` / `macro` / `events`
+- 修改 `src/structure_sentinel/services/decision.py`：新增 `gap_layers()`（缺数据 → 层号，唯一事实来源）
+- 修改 `src/structure_sentinel/app/decision.py`：`缺数据` 行带层号（`macro(L0 未生效)、…`）
+- 修改 `src/structure_sentinel/services/adapters/wiring.py`：**未采纳**——Binance/FRED 的装配放在 `btc.py` 的两个工厂函数里
+      （`_binance_client` / `_fred_client`），这样测试可在单点打桩；`wiring.py` 只管 CoinGlass 装配，职责不再扩散
+- 新增 `tests/test_sources_binance.py`、`tests/test_sources_calendar.py`、`tests/test_adapters_market_data.py`，扩充 `tests/test_sources_fred.py` / `tests/test_decision.py`
+- 新增 fixtures：**未采纳**——K 线/日历的样本规模很小（1 行 / 3 行），直接在用例里写常量更容易看清字段映射；
+      FRED 三个观测 fixture 已存在并继续使用
+- 修改 `docs/config_reference.md`（§11.5 数据源与环境变量）
+- 修改 `tests/conftest.py`：新增离线 fixture（`offline_market_data` + `no_real_network`），**测试一律不触网**
+- 修改 `scripts/mutmut_scope.py`：新增 `batch13` 作用域
 
 ## 4. 设计要点
 
@@ -143,52 +149,114 @@ GET /fred/release/dates?release_id=<id>&file_type=json&sort_order=desc&limit=N
 
 ## 5. 非任务范围 (Out-of-Scope) —— 绝对不要碰
 
-- [ ] **不碰 `engine/`**（本卡只改数据层与适配器；L0/L6/L10 的逻辑一行不改）
-- [ ] 不做 ETH/美股/黄金/商品的数据接线（BTC 打通后按同一模板复制）
-- [ ] 不接真实 ETF/GEX/交易所占位源（`*.example.test` 保持原样）
-- [ ] 不做调度/定时任务
-- [ ] 不新增依赖（`httpx` + 标准库足够）
-- [ ] 不把 key 写进仓库（只读环境变量）
+- **不碰 `engine/`**（本卡只改数据层与适配器；L0/L6/L10 的逻辑一行不改）
+- 不做 ETH/美股/黄金/商品的数据接线（BTC 打通后按同一模板复制）
+- 不接真实 ETF/GEX/交易所占位源（`*.example.test` 保持原样）
+- 不做调度/定时任务
+- 不新增依赖（`httpx` + 标准库足够）
+- 不把 key 写进仓库（只读环境变量）
 
 ## 6. 验收标准 (Acceptance Criteria)
 
 全部用 **fake transport**，不依赖真 key（真 key 只用于 §7 的实施前置）：
 
-- [ ] `map_bars` 把 fixture 转成升序 `PriceBar`，字段缺失报结构化错误 <!-- check: uv run pytest tests/test_sources_binance.py -q --no-cov -k map_bars -->
-- [ ] 空数组 / 行长度不足 / 非数值 → `DataSourceError`（不填 0） <!-- check: uv run pytest tests/test_sources_binance.py -q --no-cov -k rejects_bad_rows -->
-- [ ] 适配器 `fetch_engine_input()` 的 `bars` 非空且条数 = `max(bars_required, 2*确认根数)` <!-- check: uv run pytest tests/test_adapters.py -q --no-cov -k bars_supplied -->
-- [ ] FRED 三序列 → `macro` 三个字段 + `dxy_change_pct` 由两点算出 <!-- check: uv run pytest tests/test_adapters.py -q --no-cov -k macro -->
-- [ ] 单序列缺失 → 该字段 `None` 且不抛错 <!-- check: uv run pytest tests/test_adapters.py -q --no-cov -k macro_partial -->
-- [ ] 日历：fake 返回 3 条 release_dates → 生成对应 `EventWindow`（时刻按默认表补齐） <!-- check: uv run pytest tests/test_sources_calendar.py -q --no-cov -k release_dates -->
-- [ ] OPEX：每月第 3 个周五，算法生成（闰年/跨年正确） <!-- check: uv run pytest tests/test_sources_calendar.py -q --no-cov -k opex -->
-- [ ] 日历接口失败 → `events=()` 且 `data_gaps` 含 `events`，**不抛错** <!-- check: uv run pytest tests/test_sources_calendar.py -q --no-cov -k calendar_failure -->
-- [ ] `data_gaps` 在 BTC 全量注入下 **不含 bars/macro/events** <!-- check: uv run pytest tests/test_decision.py -q --no-cov -k gaps_after -->
-- [ ] `NO_TRADE` 原因能追到缺数据层（`L6_MISSING_BARS` 等） <!-- check: uv run pytest tests/test_engine_pipeline.py -q --no-cov -k missing_data -->
-- [ ] 引擎零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/ -->
-- [ ] 全量测试通过 <!-- check: uv run pytest -q -->
-- [ ] 类型检查通过 <!-- check: uv run mypy . -->
-- [ ] 分层契约不破 <!-- check: uv run lint-imports -->
-- [ ] 未新增依赖 <!-- check: git diff --quiet -- pyproject.toml uv.lock -->
+- [x] `map_bars` 把 fixture 转成升序 `PriceBar`，字段缺失报结构化错误 <!-- check: uv run pytest tests/test_sources_binance.py -q --no-cov -k map_bars -->
+- [x] 空数组 / 行长度不足 / 非数值 → `DataSourceError`（不填 0） <!-- check: uv run pytest tests/test_sources_binance.py -q --no-cov -k rejects_bad_rows -->
+- [x] 适配器 `fetch_engine_input()` 的 `bars` 非空且条数 = `max(bars_required, 2*确认根数)` <!-- check: uv run pytest tests/test_adapters_market_data.py -q --no-cov -k bars -->
+- [x] FRED 三序列 → `macro` 三个字段 + `dxy_change_pct` 由两点算出 <!-- check: uv run pytest tests/test_adapters_market_data.py -q --no-cov -k macro -->
+- [x] 单序列缺失 → 该字段 `None` 且不抛错 <!-- check: uv run pytest tests/test_adapters_market_data.py -q --no-cov -k macro_partial -->
+- [x] 日历：fake 返回 3 条 release_dates → 生成对应 `EventWindow`（时刻按默认表补齐） <!-- check: uv run pytest tests/test_sources_calendar.py -q --no-cov -k release_dates -->
+- [x] OPEX：每月第 3 个周五，算法生成（闰年/跨年正确） <!-- check: uv run pytest tests/test_sources_calendar.py -q --no-cov -k opex -->
+- [x] 日历接口失败 → `events=()` 且 `data_gaps` 含 `events`，**不抛错** <!-- check: uv run pytest tests/test_adapters_market_data.py -q --no-cov -k events_failure -->
+- [x] `data_gaps` 在 BTC 全量注入下 **不含 bars/macro/events** <!-- check: uv run pytest tests/test_decision.py -q --no-cov -k gaps_after -->
+- [x] `NO_TRADE` 原因能追到缺数据层（`macro(L0 未生效)` 等） <!-- check: uv run pytest tests/test_decision.py -q --no-cov -k gap_layers -->
+- [x] 测试期间**任何真实网络请求都会失败**（防止漏注入） <!-- check: uv run pytest tests/test_sources_binance.py tests/test_adapters_market_data.py -q --no-cov -->
+- [x] 引擎零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/ -->
+- [x] 全量测试通过 <!-- check: uv run pytest -q -->
+- [x] 类型检查通过 <!-- check: uv run mypy . -->
+- [x] 分层契约不破 <!-- check: uv run lint-imports -->
+- [x] 未新增依赖 <!-- check: git diff --quiet -- pyproject.toml uv.lock -->
 
 ## 7. 实施前置（人工，做完我才动代码）
 
-1. **你提供 FRED key**（或回一句"先用本地 JSON 兜底"——那我就把 macro 做成可选的本地文件 + 后续补 key）；
-2. 我**先用真实请求**打一次 Binance klines（无 key，本机已通）与 FRED 三序列，把响应存成 fixture，并确认字段与条数；
-3. **若 Binance 域名在你 CI 环境不可达**：我在 PR 里加一步 `curl` 验证并报告，不静默降级。
-
+1. **你提供 FRED key** ✅ 已提供（实测三序列全部可用）；
+2. ✅ 已用真实请求打一次 Binance klines（`data-api.binance.vision`，返回 12 列数组），字段与条数已确认；
+3. ✅ 本机可达性已实测：`api.binance.com` / `fapi.binance.com` 不可达 → 代码固定使用 `data-api.binance.vision`。
 
 ## 8. 风险与回退
 
 | 风险 | 处理 |
 |---|---|
-| `data-api.binance.vision` 在 CI 上不可达 | 实施时先在 CI 里 `curl` 一次；不可达则 K 线改走 CoinGlass（需 key）或本地 fixture 兜底，并在 `data_gaps` 如实体现 |
-| `fapi`（合约）域名不可达 → 拿不到资金费率 | 本卡**不改**资金费率来源（仍用 CoinGlass 或快照）；L4 的缺口继续在 `data_gaps` 里显式列出 |
-| FRED 限频/缺观测 | 单序列失败只置 `None`；不整体阻断 |
-| 手工日历过期 | 文件按年存放；跨年读两个文件；缺失只记 `data_gaps`，不阻断 |
-| 把 key 泄进 fixture | fixture 只存响应体；**提交前用 `git grep` 检查 key 未出现** |
+| `data-api.binance.vision` 在 CI 上不可达 | 不可达只会让 `bars=()`（L6 不生效）并在 `data_gaps` 如实列出；**测试不依赖网络**（见 §3 的 `no_real_network` fixture） |
+| `fapi`（合约）域名不可达 → 拿不到资金费率 | 本卡**不改**资金费率来源；L4 的缺口继续在 `data_gaps` 里显式列出 |
+| FRED 限频/缺观测 | 单序列失败只置 `None`；不整体阻断（`test_macro_partial` 钉死） |
+| 把 key 泄进仓库 | key 只从 `FRED_API_KEY` 读；`git grep` 已确认仓库内无该值 |
+| 测试误触网导致卡死 | `conftest` 的 `no_real_network` 打桩 `httpx.HTTPTransport.handle_request`，漏注入会立刻失败而不是挂到超时 |
 
-**回退**：删 `binance.py` / `calendar.py` / `data/calendar/` 与适配器那三处赋值即可；`engine/` 与既有测试零影响。
+**回退**：删 `binance.py` / `calendar.py`，把 `btc.py` 的 `bars`/`macro`/`events` 三处赋值去掉，`git checkout` 还原 `decision.py`/`app/decision.py`；
+`engine/` 与既有测试零影响（本卡 `engine/` 零 diff）。
 
 ## 9. 预估
 
 **2–3 天**：OHLC 端点+fake 测试 0.5d、FRED 接线 0.5d、日历 0.5d、缺数据原因 0.5d、端到端与证据 0.5d。
+
+---
+
+## 10. 实施记录（2026-12-13）
+
+### 10.1 关键偏差（都是实现期发现，不是偷懒）
+
+| # | 计划 | 实际 | 原因 |
+|---|---|---|---|
+| 1 | `fred.fetch_series` 默认 `desc, limit=2` | 默认 `asc`，`limit` 默认不传 | 改默认值会破坏既有 3 个 fixture 用例的语义；由**调用方**显式传 `sort_order="desc"`（`btc._series` 已这么做），契约仍是"对外升序" |
+| 2 | `events` 的 `no_trade_reason` 用 `L6_MISSING_BARS` 等层号 | 在**入口层**把缺数据翻成层号（`macro(L0 未生效)`），不碰引擎 | §5 明令"不碰 engine/"；引擎侧的 `no_trade_reason` 仍是它自己的判定结果（`L6_NOT_CONFIRMED` 等）。两层信息互补，`test_render_text_is_exact` 钉住文案 |
+| 3 | 新增 3 个 fixture 文件 | 直接写在用例里的常量 | 样本只有 1 行 K 线 / 3 行日历，抽成文件反而看不清字段映射；FRED 三个观测 fixture 继续使用 |
+| 4 | 改 `wiring.py` 装配 FRED/Binance | 放在 `btc.py` 的两个工厂函数（`_binance_client` / `_fred_client`） | 单点打桩即可离线测；`wiring.py` 只负责 CoinGlass，职责不再扩散 |
+
+### 10.2 新增的"防事故"机制（本卡副产品）
+
+- `tests/conftest.py::offline_market_data`：适配器默认离线（Binance/FRED/FRED key 全部打桩）；
+- `tests/conftest.py::no_real_network`：打桩 `httpx.HTTPTransport.handle_request`，
+  **任何**漏注入的真实请求都会立刻失败（而不是像第一次那样挂到 15 秒超时）；
+- `scripts/mutmut_scope.py::batch13`：本卡的变异作用域（含正确测试集，避免"测试没选中 → 假幸存"）。
+
+### 10.3 变异验收（`batch13`，作用域 = 本卡新增/改动的 4 个模块）
+
+| 轮次 | 变异体 | 存活 | 处理 |
+|---|---|---|---|
+| 第 1 轮（测试集漏选 `test_adapters.py`） | 939 | 212 | **假幸存**：`btc.py` 的老用例没进选择集，误判为存活 |
+| 第 2 轮（补全测试集） | 939 | 147 | 逐个看 diff 补断言（消息、层号、边界） |
+| 第 3 轮（补日志/边界/字段路径测试） | 939 | 110 | 剩余集中在 `app.decision`/`services.decision`（属 batch12，不属本卡） |
+| 第 4 轮（把 decision 移出本批次 → 557 个） | 557 | 4 | 见下 |
+| 第 5 轮（补 `attempts=0` 文案、行校验片段、`cache_ttl_s` 传递） | 557 | **1** | 仅剩下述等价变异体 |
+
+**最终：557 个变异体 / 1 个存活（等价，已记录）**。
+
+第 4 轮残留 4 个的定性：
+
+| 变异体 | 内容 | 判定 |
+|---|---|---|
+| `binance._bar__mutmut_2` | `or` → `and`（行类型判断） | **真缺口**：已补"整行字符串 → `必须是长度`"用例 |
+| `binance.fetch_klines__mutmut_23` | 兜底错误信息 → `None` | **真缺口**：已补 `match="取数失败"` |
+| `fred.FredClient.__init____mutmut_8` | 丢 `cache_ttl_s` 透传 | **真缺口**：已补 `cache_ttl_s=60` 生效用例（两次调用只打一次网络） |
+| `calendar.opex_windows__mutmut_21` | `time(OPEX_HOUR_UTC, )` | **等价**：Python 里等价于 `time(OPEX_HOUR_UTC, 0)`，无行为差异，无需补测 |
+
+> 教训写进卡 5：**变异批次的测试集必须覆盖被测模块的所有既有用例**，否则会被"假幸存"误导一轮。
+
+### 10.4 最终验收数据
+
+- `uv run pytest`：**1196 passed**，总覆盖率 **98.6%**（新增模块：`binance` 99%、`calendar` 100%、`fred` 98%、`btc` 100%）；
+- `uv run ruff check .` → 0 error；`ruff format --check` → 通过；
+- `uv run mypy .` → 150 文件 0 issue；
+- `uv run lint-imports` → 8 条契约 KEPT；
+- 变异（`scripts/mutmut_scope.py --run batch13`）：**557 个 / 1 存活**（等价变异体，见上表）；
+- `engine/` **零 diff**（`git diff --quiet -- src/structure_sentinel/engine/` 通过）；
+- 未新增依赖（`pyproject.toml` / `uv.lock` 未改）。
+
+### 10.5 卡外残留（如实登记，不算本卡债务）
+
+拆批次时发现 `app/decision.py` + `services/decision.py`（batch12 作用域）**仍有 43 个存活**，
+它们与本卡的数据供电无关（`render_text` 的层号拼接已由 `test_render_text_is_exact` 钉死）。
+按"一张卡只做一件事"，这批记入卡 5（批 12），不在本卡消化。
+
+

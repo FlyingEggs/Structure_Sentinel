@@ -186,8 +186,12 @@ uv run python -m structure_sentinel.api --plan --fail-on-reject --snapshot data/
 | `decision` / `no_trade_reason` | 引擎结论与层号原因（如 `L5_ODDS_BELOW_THRESHOLD`） |
 | `gate_status` / `gate_reason` | `APPROVE` / `REJECT` / `NEED_CONFIRM` + 原因 |
 | `entry_price` / `stop_loss` / `take_profit` / `position_size_pct` / `leverage` | `NO_TRADE` 时全为 `null` |
-| `data_gaps` | **未提供的输入**：`macro` / `state` / `bars` / `events` / `capital`（file 模式恒为五项全缺） |
+| `data_gaps` | **未提供的输入**：`macro` / `state` / `bars` / `events` / `capital`（file 模式恒为五项全缺；有 `bars` 时 `state` 不再单列，L0.5 自行推导） |
 | `notes` | 记账结果或"为什么没记账" |
+
+> 人读文本里的 `缺数据` 行会带上层号（如 `macro(L0 未生效)、bars(L6 未生效)`），
+> 让人一眼看出"哪一层因为缺数据没跑起来"；JSON 只保留原始字段名，层映射由
+> `services.decision.gap_layers()` 提供（唯一事实来源）。
 
 ### 11.2 退出码
 
@@ -209,4 +213,18 @@ uv run python -m structure_sentinel.api --plan --fail-on-reject --snapshot data/
 
 - `--live-trading` 一律拒绝（实盘属卡 4-10，需二次批准）；
 - file 模式只支持加密品种（`btc`/`eth`）：其他品种的合约约束需 live 报价派生；
-- `bars` 未接入前，L6 确认信号不会生效——`data_gaps` 会明说，不会假装通过。
+- live 模式下 `bars` 走 Binance 公共域、`macro`/`events` 需 `FRED_API_KEY`；
+  任一源不可用只让对应字段降级为空，`data_gaps` 会明说，不会假装通过。
+
+### 11.5 live 数据源与环境变量（卡 7-1）
+
+| 项 | 值 | 说明 |
+|---|---|---|
+| K 线 | `GET https://data-api.binance.vision/api/v3/klines` | 币安官方公共数据域，**无需 key**（`api.binance.com` 与 `fapi` 在国内/部分网络不可达，故不用） |
+| K 线条数 | `max(params.bars_required, 2 × thresholds.bars_confirmation)` | BTC 默认 100 根 1h |
+| 宏观序列 | `DTWEXBGS` / `DGS10` / `DFII10` | 广义美元指数 / 10Y 名义 / 10Y 实际（**`DTWEXBGS` 不是 ICE 的 DXY**，量级不同，勿混用） |
+| 事件日历 | FRED `release/dates`（`release_id` 10=CPI、50=NFP、101=FOMC）+ OPEX 算法 | 每月第 3 个周五 20:00 UTC 为期权到期，纯算法生成 |
+| `FRED_API_KEY` | 环境变量 | **只从环境读**，缺失时 `macro` 与 `events` 降级为空并在 `data_gaps` 显式列出；**禁止**写进仓库/日志/fixture |
+
+> FRED 只给日期不给时刻，窗口时刻按发布惯例补齐：CPI/NFP `13:30Z`（30 分钟），FOMC `19:00Z`（60 分钟）。
+> 这三行是**口径常量**（`services/sources/calendar.py` 的 `DEFAULT_TIMES_UTC`），不是观测值。

@@ -47,10 +47,13 @@ from structure_sentinel.services.decision import (
     _value_of,
     build_engine_input,
     data_gaps,
+    gap_layers,
 )
 from structure_sentinel.services.snapshot_io import load_snapshot
 
 FIXED_NOW = datetime(2025, 12, 10, 20, 30, tzinfo=timezone.utc)
+START_ISO = "2025-12-10T20:00:00+00:00"
+END_ISO = "2025-12-10T20:30:00+00:00"
 APPROVED = GateResult(status="APPROVE", reason="APPROVED", adjusted_plan=None)
 LIVE_PRICE = 111.0
 ENTRY = 48_400.0
@@ -338,12 +341,52 @@ def test_render_text_is_exact() -> None:
         "置信度    : 0.00\n"
         "入场/止损/止盈: None / None / None\n"
         "仓位/杠杆 : None / None\n"
-        "缺数据    : macro、bars\n"
+        "缺数据    : macro(L0 未生效)、bars(L6 未生效)\n"
         "备注      : 未成交，无需记账\n"
         "说明      : 本结论仅为结构判定，不构成买卖建议；纸交易不触网、不下单。"
     )
 
     assert render_text(VIEW) == expected
+
+
+def test_gap_layers_map_every_field_to_a_layer() -> None:
+    """每个缺数据项都必须能映射到层号，否则「追到层」就是空话（卡 7-1 §4.4）。"""
+    assert gap_layers(("macro", "state", "bars", "events", "capital")) == (
+        "macro(L0 未生效)",
+        "state(L0.5 未生效)",
+        "bars(L6 未生效)",
+        "events(L10 未生效)",
+        "capital(L4 未生效)",
+    )
+
+
+def test_state_gap_is_covered_by_bars(sample_snapshot_path: Path) -> None:
+    """有 bars 时 L0.5 自己会推导，不算缺 state（否则会误报一层不生效）。"""
+    market = load_snapshot(sample_snapshot_path)
+
+    with_bars = EngineInput(
+        market=market,
+        constraints=CRYPTO_CONSTRAINTS,
+        bars=(object(),),  # type: ignore[arg-type]  # reason: 只验证 state 去重
+    )
+
+    assert "state" not in data_gaps(with_bars)
+    assert "bars" not in data_gaps(with_bars)
+
+
+def test_gaps_after_full_injection_are_empty(sample_snapshot_path: Path) -> None:
+    """bars/macro/events/capital 全注入后 data_gaps 必须清空（卡 7-1 的核心目标）。"""
+    market = load_snapshot(sample_snapshot_path)
+    full = EngineInput(
+        market=market,
+        constraints=CRYPTO_CONSTRAINTS,
+        bars=(object(),),  # type: ignore[arg-type]  # reason: 只验证缺口统计
+        macro=MacroState(dxy=1.0, us10y_yield=4.0, real_yield=1.5, dxy_change_pct=0.5),
+        events=(EventWindow(name="CPI", starts_at=START_ISO, ends_at=END_ISO),),
+        capital=CapitalFlow(etf_flow=1.0),
+    )
+
+    assert data_gaps(full) == ()
 
 
 def test_render_text_without_gaps_and_notes() -> None:
@@ -488,6 +531,71 @@ def test_no_trade_is_not_recorded(tmp_path: Path, sample_snapshot_path: Path) ->
 
     assert view.notes == ("未成交，无需记账",)
     assert not (tmp_path / "trades.jsonl").exists()
+
+
+def test_record_without_state_dir_is_rejected() -> None:
+    """要求记账却没给状态目录 → 报错（不许静默丢弃成交记录）。"""
+    plan = TradePlan(
+        symbol="BTCUSDT",
+        timestamp="2025-12-10T20:30:00Z",
+        direction="LONG",
+        decision="TRADE",
+        no_trade_reason=None,
+        confidence=CONFIDENCE,
+        entry_price=ENTRY,
+        stop_loss=STOP,
+        take_profit=TAKE_PROFIT,
+        max_holding_deadline=None,
+        position_size_pct=SIZE,
+        leverage=LEVERAGE,
+        order_type="LIMIT",
+        reasoning={},
+    )
+    adapter = _StubAdapter()
+
+    with pytest.raises(SnapshotValidationError) as error:
+        _record_if_needed(
+            DecisionRequest(snapshot_path=Path("unused.json"), record=True),
+            adapter,
+            plan,
+            APPROVED,
+            FIXED_NOW,
+        )
+
+    assert error.value.field == "decision.state_dir"
+
+
+def test_record_if_needed_writes_when_allowed(tmp_path: Path) -> None:
+    """要求 + TRADE + APPROVE + 有目录 → 真正落账（走 _write_record 分支）。"""
+    plan = TradePlan(
+        symbol="BTCUSDT",
+        timestamp="2025-12-10T20:30:00Z",
+        direction="LONG",
+        decision="TRADE",
+        no_trade_reason=None,
+        confidence=CONFIDENCE,
+        entry_price=ENTRY,
+        stop_loss=STOP,
+        take_profit=TAKE_PROFIT,
+        max_holding_deadline=None,
+        position_size_pct=SIZE,
+        leverage=LEVERAGE,
+        order_type="LIMIT",
+        reasoning={},
+    )
+
+    notes = _record_if_needed(
+        DecisionRequest(
+            snapshot_path=Path("unused.json"), state_dir=tmp_path, record=True
+        ),
+        _StubAdapter(),
+        plan,
+        APPROVED,
+        FIXED_NOW,
+    )
+
+    assert notes[0].startswith("已记账：成交价")
+    assert (tmp_path / "trades.jsonl").exists()
 
 
 def test_live_rejected_without_writing_files(

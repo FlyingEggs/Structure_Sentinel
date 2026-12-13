@@ -44,7 +44,7 @@
 
 | 层 | 名称 | 自动化 | 机器负责 | 人负责 | 本仓落点 |
 |---|---|---|---|---|---|
-| L0 | 大趋势 | 🟡 半自动 | DXY/10Y/实际利率/纳指期货抓取 + 周线均线规则 | 鹰派/鸽派定性、措辞微变 | 新增 `engine/layers/trend.py` + `services/sources/fred.py` |
+| L0 | 大趋势 | 🟢 全自动（数据已接） | DTWEXBGS/DGS10/DFII10 抓取（FRED）+ 周线均线规则 | 鹰派/鸽派定性、措辞微变 | `engine/layers/trend.py` + `services/sources/fred.py`（卡 4-8 / 7-1） |
 | L0.5 | 市场状态 | 🟢 全自动 | ADX(14)、ATR%、HH/HL 结构、波动分位 | — | 新增 `engine/layers/market_state.py` |
 | L1 | 时间框架 | ⚪ 配置 | — | 全部（INTRADAY/SWING/TREND） | `InstrumentParams.timeframe` |
 | L2 | 事件定价 | 🟡 半自动 | 隐含概率分档判定 | 预期差方向、措辞解读 | 现有 `services/event_pricing.py`（薄封装） |
@@ -505,14 +505,15 @@ def run_pipeline(inp: EngineInput, params: InstrumentParams, th: Thresholds) -> 
 | 数据源 | 覆盖 | 频率 | 限流/降级 | 卡片 |
 |---|---|---|---|---|
 | Coinglass | BTC/ETH 清算热图/费率/CVD | 实时 | 套餐限流 + 短缓存 | 现有 |
-| Binance | 行情/费率/基差/OI | 实时 | 1200 req/min | 后续 |
+| Binance 公共行情 | BTC/ETH 1h K 线（`data-api.binance.vision`，**无 key**） | 实时 | 1200 req/min；失败降级为 `bars=()` | 7-1 ✅ |
+| Binance（合约） | 费率/基差/OI | 实时 | 1200 req/min | 后续 |
 | Hyperliquid | OI | 实时 | 按 API | 后续 |
 | GEX/期权链 | 美股 Gamma | 盘中 | 按套餐 | 4-5 |
 | ETF 流向 | 加密/美股/黄金 | 日频 | 按 API | 后续 |
 | 东方财富 | 商品席位龙虎榜 | 日频（盘后） | 按 API | 4-6 |
 | 交易所行情 | 商品期货 | 实时 | 期货公司 | 4-6 |
-| FRED | DXY/10Y/实际利率 | 日频 | 免费 | 4-8 |
-| 事件日历 | 全品种 | 日频 | 按 API | 4-4 |
+| FRED | 广义美元/10Y/实际利率 + release dates | 日频 | 免费（需 `FRED_API_KEY`） | 4-8、7-1 ✅ |
+| 事件日历 | CPI/NFP/FOMC（FRED 自动）+ OPEX（算法） | 日频 | 按 API；失败降级为 `events=()` | 7-1 ✅ |
 
 **封装规范**（沿用现有 `HttpTransport` 端口 + `FakeTransport` / `MockTransport` 测试先例）：
 

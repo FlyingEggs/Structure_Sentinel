@@ -31,7 +31,11 @@ from structure_sentinel.models.contracts import (
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.services import state_store
 from structure_sentinel.services.adapters import InstrumentAdapter, adapter_for
-from structure_sentinel.services.decision import build_engine_input, data_gaps
+from structure_sentinel.services.decision import (
+    build_engine_input,
+    data_gaps,
+    gap_layers,
+)
 from structure_sentinel.services.sources import SourceMode
 from structure_sentinel.services.sources.coinglass import utc_now
 from structure_sentinel.services.sources.http import HttpTransport
@@ -233,7 +237,8 @@ def _mark_recorded(
 
 def render_text(view: DecisionView) -> str:
     """人读文本（字段顺序固定，便于 diff 与复盘对照）。"""
-    gaps = "、".join(view.data_gaps) if view.data_gaps else "（无）"
+    # 缺数据必须标出「哪一层因此不生效」，否则用户看不出影响（卡 7-1 §4.4）
+    gaps = "、".join(gap_layers(view.data_gaps)) if view.data_gaps else "（无）"
     lines = [
         f"Structure_Sentinel 决策  {view.symbol}  as_of={view.as_of}",
         f"结论      : {view.decision}"
