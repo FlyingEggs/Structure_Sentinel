@@ -29,7 +29,7 @@
 | 6e | [card-6e-review-loop-gate.md](card-6e-review-loop-gate.md) | 审查闭环门禁（未回应的 review 意见直接拦合） | 6b、6d | 0.5d | ✅ 已完成（1080 tests / 19 例契约测试） |
 | 6f | [card-6f-test-env-isolation.md](card-6f-test-env-isolation.md) | 测试环境隔离（禁止依赖宿主环境变量） | 6e | 0.5h | ✅ 已完成（1089 tests / 注入 CI 环境仍全绿） |
 | 7-1 | [card-7-1-data-feeds.md](card-7-1-data-feeds.md) | 数据供电补齐（BTC：bars/macro/events，解 L0/L0.5/L6/L10） | 4-8、4-9、6c | 2–3d | ✅ 已完成（1196 tests / 变异 557:1 等价） |
-| 6a | — | 门禁内容加固（覆盖率/diff 覆盖/契约/参数快照/ruff+mypy 收紧） | 6b | 3–4d | 📝 待起草（**必须排在 6b 之后**） |
+| 6a | [card-6a-quality-gate-hardening.md](card-6a-quality-gate-hardening.md) | 门禁内容加固（分支/逐文件/改动行覆盖 + 3 条契约 + 扫描扩面 + ruff/mypy 收紧） | 6b | 2–3d | 📝 待批准（已起草，等裁决 §8 三问） |
 
 ## 二、依赖图与关键路径
 
