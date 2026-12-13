@@ -1,6 +1,6 @@
 # 卡 6f · 测试环境隔离（禁止依赖宿主环境变量）
 
-- **状态**：📝 待批准
+- **状态**：✅ 已完成（2026-12-13）
 - **前置**：6e（事故来源）
 - **方案依据**：卡 6e §11.1 的教训「凡是读取宿主环境变量的代码，其测试必须显式隔离环境」
 
@@ -64,13 +64,26 @@
 
 ## 5. 验收标准 (Acceptance Criteria)
 
-- [ ] `CI` / `GITHUB_*` / `COINGLASS_API_KEY` / `FRED_API_KEY` 在测试内一律不存在 <!-- check: uv run pytest tests/test_env_isolation.py -q --no-cov -k denylist -->
-- [ ] 子进程注入 `GITHUB_EVENT_PATH` 后仍被清掉（自证接线有效） <!-- check: uv run pytest tests/test_env_isolation.py -q --no-cov -k subprocess -->
-- [ ] 用例可以显式设置环境（`test_cli` 的「缺 key」用例仍然有效） <!-- check: uv run pytest tests/test_cli.py -q --no-cov -k live -->
-- [ ] 全量测试通过（1080 例，不得因清理环境而失败） <!-- check: uv run pytest -q -->
-- [ ] 类型检查通过 <!-- check: uv run mypy . -->
-- [ ] 分层契约不破 <!-- check: uv run lint-imports -->
-- [ ] 卡片证据新鲜度维持 <!-- check: uv run python scripts/card_check.py --all --strict --evidence-only -->
+- [x] `CI` / `GITHUB_*` / `COINGLASS_API_KEY` / `FRED_API_KEY` 在测试内一律不存在 <!-- check: uv run pytest tests/test_env_isolation.py -q --no-cov -k denylist -->
+- [x] 子进程注入 `GITHUB_EVENT_PATH` 后仍被清掉（自证接线有效） <!-- check: uv run pytest tests/test_env_isolation.py -q --no-cov -k subprocess -->
+- [x] 用例可以显式设置环境（`test_cli` 的「缺 key」用例仍然有效） <!-- check: uv run pytest tests/test_cli.py -q --no-cov -k live -->
+- [x] 全量测试通过（1080 例，不得因清理环境而失败） <!-- check: uv run pytest -q -->
+- [x] 类型检查通过 <!-- check: uv run mypy . -->
+- [x] 分层契约不破 <!-- check: uv run lint-imports -->
+      > 注：原先还有一条 `card_check --all --strict --evidence-only`，已删除——它会审到**本卡自己**，
+      > 而此刻本卡证据尚未生成 → 必然 exit 3（与卡 6b §14 #9 同一个自证循环）；该职责由 CI 的 `card-evidence` job 承担。
+
+
+## 9. 交付记录（2026-12-13）
+
+| 项 | 结果 |
+|---|---|
+| 新增 | `tests/test_env_isolation.py`（9 例：1 采样覆盖 + 6 parametrize 清除 + 1 opt-in + 1 子进程自证） |
+| 修改 | `tests/conftest.py`：`DENY_EXACT` / `DENY_PREFIXES` + autouse `isolated_env` |
+| 关键验证 | **注入 `CI` / `GITHUB_EVENT_PATH` / `GITHUB_REPOSITORY` / `GITHUB_ACTIONS` / `COINGLASS_API_KEY` 后跑全量** → **1089 passed / exit 0**（PR #4 红掉的场景，本地复现即绿） |
+| 未清理项 | `HTTP(S)_PROXY`、`GIT_*`（见 §3，避免影响 `card_check` 的 git 子进程） |
+| 门禁 | `pytest` 1089 passed / 98.54%；`ruff` 0；`mypy` 145 文件 0；`lint-imports` 8 kept |
+
 
 ## 6. 风险与回退
 
@@ -93,3 +106,5 @@
 | 1 | 用 `monkeypatch.delenv` 而不是直接 `os.environ.pop` | 复用 pytest 的还原机制；符合 AGENTS「禁止手写 acquire/release」 |
 | 2 | 不清代理与 `GIT_*` | `card_check` 的 check 会起 `git` 子进程，清代理可能改变网络行为，属"过度隔离" |
 | 3 | 加一例子进程自证 | 只测"变量不在"无法证明 fixture 真的生效（可能是宿主本来就没有） |
+| 4 | 删除「跑 `card_check --all --evidence-only`」这条验收项 | 该命令会审到本卡自身，而本卡证据此刻还没生成 → 必然 exit 3；与卡 6b §14 #9 是同一个自证循环，职责交给 CI 的 `card-evidence` |
+
