@@ -17,3 +17,7 @@ jobs:
   quality-gate:
     # 复用 templates 提供的统一门禁：ruff / format / mypy / import-linter / pytest
     uses: ./.github/workflows/quality-gate.yml
+
+  card-evidence:
+    # 卡片即代码：✅ 卡必须有 check 标注 + 已提交的证据（卡 6b）
+    uses: ./.github/workflows/card-evidence.yml

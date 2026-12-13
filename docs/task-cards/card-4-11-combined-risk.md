@@ -53,6 +53,17 @@
 - [ ] `git diff --stat` 仅含上述 6 个文件
 - [ ] 定向变异：`engine/layers/portfolio.py` survived = 0
 
+### 10.1 机器判定（卡 6b 回填，2026-12-12）
+
+> 本节由卡 6b 追加：把可自动化的验收项绑上命令，`scripts/card_check.py` 会执行它们并生成
+> `docs/evidence/card-4-11-combined-risk.md`。
+
+- [x] 组合层测试通过 <!-- check: uv run pytest tests/test_engine_portfolio.py tests/test_engine_portfolio_internals.py -q --no-cov -->
+- [x] 单品种回归（pipeline 行为不变） <!-- check: uv run pytest tests/test_engine_pipeline.py -q --no-cov -->
+- [x] 全量测试通过（覆盖率 ≥ 96%） <!-- check: uv run pytest -q -->
+- [x] 类型检查通过 <!-- check: uv run mypy . -->
+- [x] 分层契约不破 <!-- check: uv run lint-imports -->
+
 ## 6. 回退方案
 组合层是引擎流水线的最后一层，可用 `PortfolioParams.max_total_risk_pct=1.0` + `max_open_positions=99` 关闭；
 回退 = 删除该层调用与 `data/portfolio.json`。

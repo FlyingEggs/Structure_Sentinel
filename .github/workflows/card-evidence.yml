@@ -1,0 +1,52 @@
+name: Card Evidence (cards are code)
+
+# 为什么存在：卡片验收项原本是散文，「完成」靠人肉声明。
+# 这条流水线要求：✅ 卡必须带 <!-- check --> 标注，且 docs/evidence/ 里有对应证据；
+# 证据必须是**提交物**——CI 现场生成的一律不算（否则等于自己给自己发证）。
+#
+# 退出码契约（卡 6b §5.2）：0 全绿 / 1 命令失败 / 2 卡片不合规 / 3 证据缺失或过期 / 4 用法错误
+#
+# 用 workflow_call 而非独立 trigger：由 ci.yml 调用，避免同一 PR 上重复跑两遍。
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: card-evidence-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  card-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --all-extras --dev
+
+      # 只校验 ✅ 卡：进行中的卡允许没有证据
+      - name: Check cards (strict)
+        run: uv run python scripts/card_check.py --all --strict
+
+      # 证据必须由提交带来：脚本若在校验过程中写出/改动文件，说明证据是现造的
+      - name: Evidence must be committed (not generated here)
+        run: |
+          if [ -n "$(git status --porcelain docs/evidence/)" ]; then
+            echo "::error::docs/evidence/ 在校验过程中被改动——证据必须随提交提供"
+            git status --porcelain docs/evidence/
+            exit 1
+          fi

@@ -23,7 +23,7 @@
 | 4-10 | [card-4-10-live-trader-gated.md](card-4-10-live-trader-gated.md) | LiveTrader + 实盘灰度 | 4-3/4-4/4-6/4-7 | 待评估 | **禁止开工（需二次批准）** |
 | 4-11 | [card-4-11-combined-risk.md](card-4-11-combined-risk.md) | 组合级风控（跨品种总风险/单品种上限/相关性归零保护） | 4-6 | 3–5d | ✅ 已完成（857 tests / 98.53%） |
 | 5 | [card-5-mutation-debt.md](card-5-mutation-debt.md) | 变异债务 387 → 0（11 批 + CI 流水线） | — | 10–15d | 🚧 进行中（4 批清零 547 killed；CI 已接管大批次） |
-| 6b | [card-6b-evidence-gate.md](card-6b-evidence-gate.md) | 证据门禁（卡片即代码，堵死自评结账） | — | 2–3d | 📝 待批准 |
+| 6b | [card-6b-evidence-gate.md](card-6b-evidence-gate.md) | 证据门禁（卡片即代码，堵死自评结账） | — | 2–3d | ✅ 已完成（1004 tests / 48 例契约测试 / 4 张卡有证据） |
 | 6a | — | 门禁内容加固（覆盖率/diff 覆盖/契约/参数快照/ruff+mypy 收紧） | 6b | 3–4d | 📝 待起草（**必须排在 6b 之后**） |
 
 ## 二、依赖图与关键路径
