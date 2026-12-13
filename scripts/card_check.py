@@ -331,14 +331,17 @@ def _timeout_result(item: AcceptanceItem, timeout: float) -> CheckResult:
 def run_checks(
     card: Card, *, timeout: float = DEFAULT_TIMEOUT_S
 ) -> tuple[CheckResult, ...]:
-    """按卡片顺序执行全部 check（顺序稳定 → 证据可复现）。
+    """按卡片顺序执行**已勾选**条目的 check（顺序稳定 → 证据可复现）。
 
-    卡片可能写着「用本脚本再校验一次自己」，若不加保护会无限递归；
-    因此子进程里（``DEPTH_ENV`` 存在）跳过这类自引用命令。
+    - 未勾选（``- [ ]``）的条目一律不执行：它们代表"还没做"，不该在生成证据时
+      被偷偷跑起来（卡 6c 实测踩过：未勾选的变异批次被拉起，空跑十几分钟，
+      还顺手把 `pyproject.toml` 冲回原样）；
+    - 卡片可能写着「用本脚本再校验一次自己」，若不加保护会无限递归；
+      因此子进程里（``DEPTH_ENV`` 存在）跳过这类自引用命令。
     """
     results: list[CheckResult] = []
     for item in card.items:
-        if item.command is None:
+        if item.command is None or not item.checked:
             continue
         if _depth() > 0 and SELF_MARKER in item.command:
             results.append(_skipped_result(item))
@@ -543,7 +546,9 @@ def process_card(card_path: Path, options: Options) -> CardReport:
     if problems:
         return CardReport(card_path, EXIT_INCOMPLIANT, tuple(problems), ())
     if options.list_checks:
-        planned = tuple(item for item in card.items if item.command is not None)
+        planned = tuple(
+            item for item in card.items if item.command is not None and item.checked
+        )
         return CardReport(card_path, EXIT_OK, (), (), planned=planned)
     if card.done and not options.write_evidence:
         problem = evidence_problem(card)
