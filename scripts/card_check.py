@@ -165,6 +165,7 @@ class Options:
     list_checks: bool = False
     json_output: bool = False
     scope_base: str | None = None
+    evidence_only: bool = False
     timeout: float = DEFAULT_TIMEOUT_S
     exemptions: Path = EXEMPTIONS
 
@@ -554,6 +555,8 @@ def process_card(card_path: Path, options: Options) -> CardReport:
         problem = evidence_problem(card)
         if problem is not None:
             return CardReport(card_path, EXIT_STALE, (problem,), ())
+    if options.evidence_only:
+        return CardReport(card_path, EXIT_OK, (), ())
     results = run_checks(card, timeout=options.timeout)
     if options.write_evidence:
         write_evidence(card, results)
@@ -665,6 +668,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="执行并生成 docs/evidence/<card-stem>.md",
     )
     parser.add_argument("--list-checks", action="store_true", help="只打印命令，不执行")
+    parser.add_argument(
+        "--evidence-only",
+        action="store_true",
+        help="只校验卡片合规与证据新鲜度，不执行任何命令（秒级，供 pre-commit 用）",
+    )
     parser.add_argument("--scope", action="store_true", help="断言改动 ⊆ 卡片 §2 声明")
     parser.add_argument("--base", default="origin/main", help="--scope 的比较基线")
     parser.add_argument(
@@ -696,6 +704,7 @@ def main(argv: list[str] | None = None) -> int:
         list_checks=args.list_checks,
         json_output=args.json,
         scope_base=args.base if args.scope else None,
+        evidence_only=args.evidence_only,
         timeout=args.timeout,
         exemptions=EXEMPTIONS,
     )

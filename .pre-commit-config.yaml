@@ -30,3 +30,9 @@ repos:
         language: system
         types: [python]
         pass_filenames: false
+      - id: card-evidence
+        name: 卡片证据新鲜度 (card_check --evidence-only)
+        entry: uv run python scripts/card_check.py --all --strict --evidence-only
+        language: system
+        pass_filenames: false
+        files: ^docs/(task-cards|evidence)/|^scripts/card_check\.py$
