@@ -2,21 +2,21 @@
 # 证据 · card-6e-review-loop-gate
 
 - card: docs/task-cards/card-6e-review-loop-gate.md
-- card_sha256: 919eee0e0545b38ce7197667d3dddef2724ba57f140c905518c1a45190ba2381
+- card_sha256: 09d91c42921988b81fe6629c17262ad119c611970572b5232b0152735bf8cd54
 - tool_version: 1
 - result: pass
 
 | # | 验收项 | 命令 | 退出码 | 结论 | 输出 sha256 |
 |---|---|---|---|---|---|
-| 1 | 未回应的 reviewer 线程 → 退出码 1，且输出含评论 id 与路径 | `uv run pytest tests/test_pr_review_check.py -q --no-cov -k unaddressed` | 0 | pass | 4482557eb570b70a |
-| 2 | 有非 bot 回复 → 退出码 0 | `uv run pytest tests/test_pr_review_check.py -q --no-cov -k replied` | 0 | pass | 4482557eb570b70a |
-| 3 | 纯指令回复（`/resolve`、`@coderabbitai ignore`）不算回应 | `uv run pytest tests/test_pr_review_check.py -q --no-cov -k command_reply_not_counted` | 0 | pass | 4482557eb570b70a |
-| 4 | 已豁免（未到期）→ 退出码 0 且打印 WAIVED | `uv run pytest tests/test_pr_review_check.py -q --no-cov -k waived` | 0 | pass | 4482557eb570b70a |
-| 5 | 豁免过期 → 退出码 3 | `uv run pytest tests/test_pr_review_check.py -q --no-cov -k waiver_expired` | 0 | pass | 4482557eb570b70a |
-| 6 | 无 token 时 resolved 标 `UNKNOWN` 并按未处理算 | `uv run pytest tests/test_pr_review_check.py -q --no-cov -k unknown_without_token` | 0 | pass | 4482557eb570b70a |
-| 7 | API 失败（非 200）→ 退出码 3，不静默放行 | `uv run pytest tests/test_pr_review_check.py -q --no-cov -k api_failure` | 0 | pass | 4482557eb570b70a |
-| 8 | `ci.yml` 的 `pr-review` job 只在 `pull_request` 上运行 | `uv run pytest tests/test_pr_review_check.py -q --no-cov -k workflow_gate` | 0 | pass | 4482557eb570b70a |
-| 9 | 全量测试通过 | `uv run pytest -q` | 0 | pass | 4482557eb570b70a |
+| 1 | 未回应的 reviewer 线程 → 退出码 1，且输出含评论 id 与路径 | `uv run pytest tests/test_pr_review_check.py -q --no-cov -k unaddressed` | 0 | pass | 9ee9203ef08eee18 |
+| 2 | 有非 bot 回复 → 退出码 0 | `uv run pytest tests/test_pr_review_check.py -q --no-cov -k replied` | 0 | pass | 9ee9203ef08eee18 |
+| 3 | 纯指令回复（`/resolve`、`@coderabbitai ignore`）不算回应 | `uv run pytest tests/test_pr_review_check.py -q --no-cov -k command_reply_not_counted` | 0 | pass | 9ee9203ef08eee18 |
+| 4 | 已豁免（未到期）→ 退出码 0 且打印 WAIVED | `uv run pytest tests/test_pr_review_check.py -q --no-cov -k waived` | 0 | pass | 9ee9203ef08eee18 |
+| 5 | 豁免过期 → 退出码 3 | `uv run pytest tests/test_pr_review_check.py -q --no-cov -k waiver_expired` | 0 | pass | 9ee9203ef08eee18 |
+| 6 | 无 token 时 resolved 标 `UNKNOWN` 并按未处理算 | `uv run pytest tests/test_pr_review_check.py -q --no-cov -k unknown_without_token` | 0 | pass | 9ee9203ef08eee18 |
+| 7 | API 失败（非 200）→ 退出码 3，不静默放行 | `uv run pytest tests/test_pr_review_check.py -q --no-cov -k api_failure` | 0 | pass | 9ee9203ef08eee18 |
+| 8 | `ci.yml` 的 `pr-review` job 只在 `pull_request` 上运行 | `uv run pytest tests/test_pr_review_check.py -q --no-cov -k workflow_gate` | 0 | pass | 9ee9203ef08eee18 |
+| 9 | 全量测试通过 | `uv run pytest -q` | 0 | pass | 9ee9203ef08eee18 |
 | 10 | 类型检查通过 | `uv run mypy .` | 0 | pass | a1e4697824160b03 |
 | 11 | 未新增依赖 | `git diff --quiet -- pyproject.toml uv.lock` | 0 | pass | e3b0c44298fc1c14 |
 
@@ -24,65 +24,65 @@
 
 ### 1. 未回应的 reviewer 线程 → 退出码 1，且输出含评论 id 与路径
 - exit: 0
-- sha256: 4482557eb570b70a315ad81d91f448743451a88b6a18b46f336a7cb9637fea29
+- sha256: 9ee9203ef08eee1898aefd8e055159c9b05d85b9b622f41a46ff38c7c6ca8e64
 - ============================= test session starts =============================
-- platform win32 -- Python 3.15.2, pytest-9.2.0, pluggy-1.7.0
+- platform win32 -- Python 3.11.18, pytest-9.2.0, pluggy-1.7.0
 - rootdir: <root>
 
 ### 2. 有非 bot 回复 → 退出码 0
 - exit: 0
-- sha256: 4482557eb570b70a315ad81d91f448743451a88b6a18b46f336a7cb9637fea29
+- sha256: 9ee9203ef08eee1898aefd8e055159c9b05d85b9b622f41a46ff38c7c6ca8e64
 - ============================= test session starts =============================
-- platform win32 -- Python 3.15.2, pytest-9.2.0, pluggy-1.7.0
+- platform win32 -- Python 3.11.18, pytest-9.2.0, pluggy-1.7.0
 - rootdir: <root>
 
 ### 3. 纯指令回复（`/resolve`、`@coderabbitai ignore`）不算回应
 - exit: 0
-- sha256: 4482557eb570b70a315ad81d91f448743451a88b6a18b46f336a7cb9637fea29
+- sha256: 9ee9203ef08eee1898aefd8e055159c9b05d85b9b622f41a46ff38c7c6ca8e64
 - ============================= test session starts =============================
-- platform win32 -- Python 3.15.2, pytest-9.2.0, pluggy-1.7.0
+- platform win32 -- Python 3.11.18, pytest-9.2.0, pluggy-1.7.0
 - rootdir: <root>
 
 ### 4. 已豁免（未到期）→ 退出码 0 且打印 WAIVED
 - exit: 0
-- sha256: 4482557eb570b70a315ad81d91f448743451a88b6a18b46f336a7cb9637fea29
+- sha256: 9ee9203ef08eee1898aefd8e055159c9b05d85b9b622f41a46ff38c7c6ca8e64
 - ============================= test session starts =============================
-- platform win32 -- Python 3.15.2, pytest-9.2.0, pluggy-1.7.0
+- platform win32 -- Python 3.11.18, pytest-9.2.0, pluggy-1.7.0
 - rootdir: <root>
 
 ### 5. 豁免过期 → 退出码 3
 - exit: 0
-- sha256: 4482557eb570b70a315ad81d91f448743451a88b6a18b46f336a7cb9637fea29
+- sha256: 9ee9203ef08eee1898aefd8e055159c9b05d85b9b622f41a46ff38c7c6ca8e64
 - ============================= test session starts =============================
-- platform win32 -- Python 3.15.2, pytest-9.2.0, pluggy-1.7.0
+- platform win32 -- Python 3.11.18, pytest-9.2.0, pluggy-1.7.0
 - rootdir: <root>
 
 ### 6. 无 token 时 resolved 标 `UNKNOWN` 并按未处理算
 - exit: 0
-- sha256: 4482557eb570b70a315ad81d91f448743451a88b6a18b46f336a7cb9637fea29
+- sha256: 9ee9203ef08eee1898aefd8e055159c9b05d85b9b622f41a46ff38c7c6ca8e64
 - ============================= test session starts =============================
-- platform win32 -- Python 3.15.2, pytest-9.2.0, pluggy-1.7.0
+- platform win32 -- Python 3.11.18, pytest-9.2.0, pluggy-1.7.0
 - rootdir: <root>
 
 ### 7. API 失败（非 200）→ 退出码 3，不静默放行
 - exit: 0
-- sha256: 4482557eb570b70a315ad81d91f448743451a88b6a18b46f336a7cb9637fea29
+- sha256: 9ee9203ef08eee1898aefd8e055159c9b05d85b9b622f41a46ff38c7c6ca8e64
 - ============================= test session starts =============================
-- platform win32 -- Python 3.15.2, pytest-9.2.0, pluggy-1.7.0
+- platform win32 -- Python 3.11.18, pytest-9.2.0, pluggy-1.7.0
 - rootdir: <root>
 
 ### 8. `ci.yml` 的 `pr-review` job 只在 `pull_request` 上运行
 - exit: 0
-- sha256: 4482557eb570b70a315ad81d91f448743451a88b6a18b46f336a7cb9637fea29
+- sha256: 9ee9203ef08eee1898aefd8e055159c9b05d85b9b622f41a46ff38c7c6ca8e64
 - ============================= test session starts =============================
-- platform win32 -- Python 3.15.2, pytest-9.2.0, pluggy-1.7.0
+- platform win32 -- Python 3.11.18, pytest-9.2.0, pluggy-1.7.0
 - rootdir: <root>
 
 ### 9. 全量测试通过
 - exit: 0
-- sha256: 4482557eb570b70a315ad81d91f448743451a88b6a18b46f336a7cb9637fea29
+- sha256: 9ee9203ef08eee1898aefd8e055159c9b05d85b9b622f41a46ff38c7c6ca8e64
 - ============================= test session starts =============================
-- platform win32 -- Python 3.15.2, pytest-9.2.0, pluggy-1.7.0
+- platform win32 -- Python 3.11.18, pytest-9.2.0, pluggy-1.7.0
 - rootdir: <root>
 
 ### 10. 类型检查通过

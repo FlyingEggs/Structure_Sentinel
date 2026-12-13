@@ -253,8 +253,17 @@ def test_pagination_limit_is_reported() -> None:
         )
 
 
-def test_missing_pr_is_usage_error(caplog: pytest.LogCaptureFixture) -> None:
-    """既没 --pr 也没事件环境 → 用法错误 2。"""
+def test_missing_pr_is_usage_error(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """既没 --pr 也没事件环境 → 用法错误 2。
+
+    卡 6e 事故复盘：CI 里 ``GITHUB_EVENT_PATH`` 一定存在，若不隔离环境变量，
+    这条用例会真的读到 PR 号、继续跑网络分支，从而在 CI 上假失败。
+    """
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+
     code = pr_check.main(["--repo", "owner/repo"], transport=FakeTransport([]))
 
     assert code == pr_check.EXIT_USAGE

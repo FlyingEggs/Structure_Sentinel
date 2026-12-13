@@ -155,3 +155,16 @@ POST https://api.github.com/graphql                                             
 **上线注意**：`pr-review` 首次要在某个 PR 上跑过一次，才会出现在 ruleset 的 required checks 候选里；
 届时需在 Settings → Rules 手动加为第三个必填检查。
 
+### 11.1 交付后事故与修正（PR #4，2026-12-13）
+
+首跑 CI：`quality-gate` 与 `card-evidence` **双红**，`pr-review` 绿（7s）。根因与修法：
+
+| 项 | 内容 |
+|---|---|
+| 现象 | 两个必填检查同时红；本地 Windows（3.15 / 3.11）全绿 |
+| 根因 | 用例 `test_missing_pr_is_usage_error` 断言「缺 `--pr` → 退出码 2」，但 **CI 里 `GITHUB_EVENT_PATH` 恒存在**，脚本会从事件载荷读到 PR 号 → 实际返回 0 → 断言失败 → 全量 pytest 红 → `card-evidence` 内的 `pytest -q` 也红 |
+| 证据 | 本地注入 `GITHUB_EVENT_PATH` 后再跑，`exit=0`（而非 `EXIT_USAGE=2`），与 CI 表现一致 |
+| 修法 | 用例用 `monkeypatch.delenv` 隔离 `GITHUB_EVENT_PATH` / `GITHUB_REPOSITORY`，并在 docstring 写明为什么必须隔离 |
+| 教训 | **凡是读取宿主环境变量的代码，其测试必须显式隔离环境**；否则「本地绿、CI 红」会成为常态 |
+
+
