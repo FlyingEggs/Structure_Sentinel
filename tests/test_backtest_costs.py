@@ -53,7 +53,8 @@ def test_zero_cost_keeps_price() -> None:
 def test_unknown_direction_is_rejected() -> None:
     """方向必须是 LONG/SHORT。"""
     with pytest.raises(ValueError, match="未知方向"):
-        fill_price(PRICE, "NONE", CostModel(), opening=True)  # type: ignore[arg-type]  # reason: 故意传非法值验证报错
+        # 故意传非法方向：fill_price 的 direction 是 str，由内部校验拒绝
+        fill_price(PRICE, "NONE", CostModel(), opening=True)
 
 
 def test_commission_is_charged_twice() -> None:

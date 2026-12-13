@@ -156,7 +156,7 @@ def test_returns_of_ignores_open_trades() -> None:
     """未平仓成交不计入审计样本。"""
     open_trade = replace(_outcome(0.5, 0), exit_price=None, exit_time=None)
     result = _result(GOOD_RETURNS)
-    padded = replace(result, outcomes=result.outcomes + (open_trade,))
+    padded = replace(result, outcomes=(*result.outcomes, open_trade))
 
     assert len(returns_of(padded)) == len(GOOD_RETURNS)
 

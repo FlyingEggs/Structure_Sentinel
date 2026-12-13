@@ -59,7 +59,7 @@ class AuditInput:
     fields: Mapping[str, Sequence[float]] = field(default_factory=dict)
     bar_seconds: float = DEFAULT_BAR_SECONDS
     expansion_confirmed: str | None = None
-    cost_model: CostModel = CostModel()
+    cost_model: CostModel = field(default_factory=CostModel)
     costs_verified_against: str | None = None
     seed: int = 0
 

@@ -278,9 +278,9 @@ def test_client_returns_data_section() -> None:
     assert CftcClient(_Recorder({"data": {"net_long": 1.0}})).fetch("GC") == {
         "net_long": 1.0
     }
-    with pytest.raises(DataSourceError, match="cftc.data"):
+    with pytest.raises(DataSourceError, match=r"cftc\.data"):
         CftcClient(_Recorder({"no_data": 1})).fetch("GC")
-    with pytest.raises(DataSourceError, match="exchange.data"):
+    with pytest.raises(DataSourceError, match=r"exchange\.data"):
         ExchangeClient(_Recorder({"data": [1]})).fetch("RB")
 
 
@@ -330,7 +330,7 @@ def test_metal_param_templates_are_exact() -> None:
     )
     expected_xag = replace(expected_gold, instrument="xag", symbol="XAGUSD")
 
-    assert METAL_INSTRUMENTS == {"gold": expected_gold, "xag": expected_xag}
+    assert {"gold": expected_gold, "xag": expected_xag} == METAL_INSTRUMENTS
 
 
 def test_commodity_param_templates_are_exact() -> None:
@@ -356,10 +356,10 @@ def test_commodity_param_templates_are_exact() -> None:
     )
     expected_meal = replace(expected_rebar, instrument="soybean_meal", symbol="M")
 
-    assert COMMODITY_INSTRUMENTS == {
+    assert {
         "rebar": expected_rebar,
         "soybean_meal": expected_meal,
-    }
+    } == COMMODITY_INSTRUMENTS
 
 
 def test_multiplier_and_flag_are_exact() -> None:

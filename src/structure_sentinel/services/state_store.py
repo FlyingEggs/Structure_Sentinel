@@ -3,13 +3,12 @@
 约定：
 - 文件缺失 = 新的一天（返回 ``EMPTY_STATE``），不阻断启动；
 - 损坏文件 / 未知字段 / 缺字段 / 负数一律结构化报错——纪律状态失真比报错更危险；
-- 原子写（临时文件 + ``os.replace``），字节 I/O 以避免编码相关的等价变异。
+- 原子写（临时文件 + ``Path.replace``），字节 I/O 以避免编码相关的等价变异。
 """
 
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Mapping
 from dataclasses import asdict, fields
 from pathlib import Path
@@ -62,7 +61,7 @@ def save_state(path: Path, state: TradeState) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + TMP_SUFFIX)
     tmp.write_bytes(json.dumps(asdict(state)).encode())
-    os.replace(tmp, path)
+    tmp.replace(path)
 
 
 def _state(raw: Any) -> TradeState:
@@ -153,7 +152,7 @@ def save_portfolio_state(data_dir: Path, state: PortfolioState) -> None:
     }
     tmp = path.with_name(path.name + TMP_SUFFIX)
     tmp.write_bytes(json.dumps(payload, ensure_ascii=False).encode())
-    os.replace(tmp, path)
+    tmp.replace(path)
 
 
 def _portfolio_params(raw: Any) -> PortfolioParams:

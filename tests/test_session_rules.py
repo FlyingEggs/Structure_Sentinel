@@ -65,7 +65,7 @@ def test_full_day_window_covers_everything() -> None:
 
 def test_naive_datetime_is_treated_as_utc() -> None:
     """无时区按 UTC 处理（与项目其它地方的约定一致）。"""
-    naive = datetime(2026, 1, 6, 2, 0)  # noqa: DTZ001  # reason: 故意构造 naive 时间验证兜底
+    naive = datetime(2026, 1, 6, 2, 0)  # reason: 故意构造 naive 时间验证兜底
 
     assert in_trading_hours(naive, DAY_NIGHT) is True
 

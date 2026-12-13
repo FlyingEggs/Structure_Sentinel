@@ -92,7 +92,7 @@ def offline_market_data(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _offline_key() -> None:
     """离线默认：没有 FRED key（L0 降级为未提供）。"""
-    return None
+    return
 
 
 def _blocked_network(self: object, request: object) -> None:

@@ -4,6 +4,9 @@
 - 只做翻译，不做决策；本包不得 import ``engine`` / ``execution`` / ``api``；
 - 品种差异只能由参数与适配器表达，引擎侧不允许出现 ``if symbol == ...``；
 - "双来源"冲突在这里收敛为单一实现：杠杆取 min、质量闸门唯一入口。
+
+端口 ``InstrumentAdapter`` 自卡 6a 起定义在 ``models.ports``（端口属领域，不属实现），
+本模块 re-export 以保持既有 ``from ...services.adapters import InstrumentAdapter`` 可用。
 """
 
 from __future__ import annotations
@@ -12,19 +15,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Protocol
 
 from structure_sentinel.models.contracts import (
     DataQuality,
-    EngineInput,
-    EventWindow,
     InstrumentParams,
-    OrderInstruction,
-    SessionState,
-    TradePlan,
     TradingConstraints,
 )
 from structure_sentinel.models.errors import SnapshotValidationError
+from structure_sentinel.models.ports import InstrumentAdapter
 from structure_sentinel.services.adapters.btc import BTC_PARAMS, BtcAdapter
 from structure_sentinel.services.adapters.commodity import (
     COMMODITY_INSTRUMENTS,
@@ -49,36 +47,6 @@ __all__ = [
     "get_params",
     "quality_gate",
 ]
-
-
-class InstrumentAdapter(Protocol):
-    """品种适配器端口：引擎只依赖这五个能力。"""
-
-    @property
-    def params(self) -> InstrumentParams:
-        """本适配器负责的品种参数。"""
-        ...
-
-    def fetch_engine_input(self) -> EngineInput:
-        """拉取一次数据并翻译成引擎输入。"""
-        ...
-
-    def session_state(self, now: datetime) -> SessionState:
-        """判断给定时刻是否可交易。"""
-        ...
-
-    def event_windows(self) -> tuple[EventWindow, ...]:
-        """事件黑名单窗口。"""
-        ...
-
-    def anchor_symbols(self) -> tuple[str, ...]:
-        """相关性锚定资产。"""
-        ...
-
-    def translate_order(self, plan: TradePlan) -> OrderInstruction:
-        """把计划翻译成品种特有的下单指令（只有执行层会调用）。"""
-        ...
-
 
 AdapterFactory = Callable[..., InstrumentAdapter]
 

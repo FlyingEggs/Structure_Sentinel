@@ -64,7 +64,7 @@ def split_by_time(
         )
     if len(bars) < MIN_BARS_FOR_SPLIT:
         raise SnapshotValidationError(f"{WHERE}.timestamp", "样本不足以切分样本外")
-    cut = int(round(len(bars) * (1.0 - out_fraction)))
+    cut = round(len(bars) * (1.0 - out_fraction))
     cut = min(max(cut, 1), len(bars) - 1)
     return bars[:cut], bars[cut:]
 

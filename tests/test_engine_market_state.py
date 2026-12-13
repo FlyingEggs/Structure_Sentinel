@@ -127,7 +127,7 @@ def test_empty_bars_is_rejected() -> None:
 def test_non_positive_close_is_rejected() -> None:
     """收盘价为 0 时 ATR% 无意义，必须报错。"""
     bars = _flat_bars(ADX_PERIOD + 1)
-    bars = bars[:-1] + (replace(bars[-1], close=0.0),)
+    bars = (*bars[:-1], replace(bars[-1], close=0.0))
 
     with pytest.raises(SnapshotValidationError, match="收盘价必须为正"):
         compute_atr_pct(bars)
@@ -188,7 +188,7 @@ def test_evaluate_market_state_assembles_contract() -> None:
 def test_volatility_percentile_is_monotonic_in_atr() -> None:
     """波动放大后，分位不得下降（否则分位方向就反了）。"""
     calm = _flat_bars(2 * ADX_PERIOD)
-    wild = calm[:-1] + (PriceBar(close=110.0, volume=1.0, high=120.0, low=100.0),)
+    wild = (*calm[:-1], PriceBar(close=110.0, volume=1.0, high=120.0, low=100.0))
 
     calm_state = evaluate_market_state(calm)
     wild_state = evaluate_market_state(wild)
@@ -209,7 +209,8 @@ def test_percentile_short_series_uses_all_available_history() -> None:
 
 def test_percentile_n15_keeps_period_fourteen() -> None:
     """15 根：period=min(14,14)=14，历史只 1 点（含末两根放大的 TR）→ 100。"""
-    bars = _flat_bars(13) + (
+    bars = (
+        *_flat_bars(13),
         PriceBar(close=100.0, volume=1.0, high=102.0, low=98.0),
         PriceBar(close=100.0, volume=1.0, high=104.0, low=96.0),
     )
@@ -219,7 +220,8 @@ def test_percentile_n15_keeps_period_fourteen() -> None:
 
 def test_percentile_n17_mid_range_is_exact() -> None:
     """17 根：历史 = [16/14, 20/14, 24/14]（period=14 的滑窗均值），当前 1.5 → 2/3。"""
-    bars = _flat_bars(14) + (
+    bars = (
+        *_flat_bars(14),
         PriceBar(close=100.0, volume=1.0, high=101.5, low=98.5),
         PriceBar(close=100.0, volume=1.0, high=102.5, low=97.5),
         PriceBar(close=100.0, volume=1.0, high=102.5, low=97.5),

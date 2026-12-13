@@ -228,7 +228,7 @@ def test_fred_client_carries_env_key(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert isinstance(client, FredClient)
     # 私有属性是这里唯一的观测点（客户端没有公开的 key 读取口）
-    assert client._api_key == "abc"  # noqa: SLF001  # reason: 只验证 key 传递
+    assert client._api_key == "abc"  # reason: 只验证 key 传递
 
 
 def test_series_forwards_limit_and_desc_order() -> None:
@@ -247,7 +247,7 @@ def test_series_forwards_limit_and_desc_order() -> None:
             return (1.0,)
 
     client = cast("FredClient", Recorder())
-    btc_module._series(client, "DGS10", limit=1)  # noqa: SLF001  # reason: 纯接线单元测试
+    btc_module._series(client, "DGS10", limit=1)  # reason: 纯接线单元测试
 
     assert seen == [("DGS10", 1, "desc")]
 
@@ -287,7 +287,7 @@ def test_injected_transport_is_reused(sample_snapshot_path: Path) -> None:
 
     adapter = _adapter(sample_snapshot_path, transport=injected)
 
-    assert adapter._market_transport() is injected  # noqa: SLF001  # reason: 只验证注入点
+    assert adapter._market_transport() is injected  # reason: 只验证注入点
 
 
 @pytest.mark.parametrize(
@@ -298,18 +298,22 @@ def test_change_pct_uses_ratio_of_two_points(
     values: tuple[float, ...], expected: float
 ) -> None:
     """两点变化率 = (新/旧 − 1) × 100。"""
-    assert btc_module._change_pct(values) == pytest.approx(expected)  # noqa: SLF001  # reason: 纯函数单元测试
+    assert btc_module._change_pct(values) == pytest.approx(
+        expected
+    )  # reason: 纯函数单元测试
 
 
 @pytest.mark.parametrize("values", [(100.0,), (0.0, 110.0)])
 def test_change_pct_is_none_without_valid_base(values: tuple[float, ...]) -> None:
     """不足两点或基期为 0 时返回 None（绝不编造 0%）。"""
-    assert btc_module._change_pct(values) is None  # noqa: SLF001  # reason: 纯函数单元测试
+    assert btc_module._change_pct(values) is None  # reason: 纯函数单元测试
 
 
 def test_change_pct_uses_first_and_last() -> None:
     """变化率必须用「最新 / 最早」；用中间点会低估趋势。"""
-    assert btc_module._change_pct((90.0, 100.0, 110.0)) == pytest.approx(  # noqa: SLF001  # reason: 纯函数
+    assert btc_module._change_pct(
+        (90.0, 100.0, 110.0)
+    ) == pytest.approx(  # reason: 纯函数
         110.0 / 90.0 * 100.0 - 100.0
     )
 
@@ -318,7 +322,7 @@ def test_market_transport_defaults_to_httpx(sample_snapshot_path: Path) -> None:
     """未注入传输时必须回落到 httpx 实现（否则 K 线/宏观永远拿不到数）。"""
     adapter = _adapter(sample_snapshot_path)
 
-    assert isinstance(adapter._market_transport(), HttpxTransport)  # noqa: SLF001  # reason: 注入点
+    assert isinstance(adapter._market_transport(), HttpxTransport)  # reason: 注入点
 
 
 def test_bars_failure_is_logged(
@@ -360,7 +364,7 @@ def test_fred_client_factory_passes_transport() -> None:
 
     client = REAL_FRED_CLIENT(transport)  # type: ignore[arg-type]  # reason: 只验证传递
 
-    assert client._transport is transport  # noqa: SLF001  # reason: 唯一可观测点
+    assert client._transport is transport  # reason: 唯一可观测点
 
 
 def test_event_windows_reuses_injected_transport(
@@ -469,7 +473,7 @@ def test_series_failure_is_logged(
             raise DataSourceError("boom.series")
 
     with caplog.at_level(logging.WARNING, logger=btc_module.__name__):
-        result = btc_module._series(  # noqa: SLF001  # reason: 纯接线单元测试
+        result = btc_module._series(  # reason: 纯接线单元测试
             cast("FredClient", Boom()), "DGS10", limit=1
         )
 

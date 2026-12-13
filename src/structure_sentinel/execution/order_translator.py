@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from structure_sentinel.models.contracts import OrderInstruction, TradePlan
 from structure_sentinel.models.errors import SnapshotValidationError
-from structure_sentinel.services.adapters import InstrumentAdapter
+from structure_sentinel.models.ports import InstrumentAdapter
 
 WHERE = "trade_plan"
 

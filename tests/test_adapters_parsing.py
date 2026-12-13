@@ -41,7 +41,7 @@ def test_require_number_reads_float() -> None:
 @pytest.mark.parametrize("value", [None, "text", True])
 def test_require_number_rejects_missing_or_non_numeric(value: object) -> None:
     """缺失/字符串/布尔都不算数值（bool 是 int 的子类，必须显式排除）。"""
-    with pytest.raises(DataSourceError, match="x.bad|缺失或非数值"):
+    with pytest.raises(DataSourceError, match=r"x.bad|缺失或非数值"):
         require_number({"bad": value}, "bad", "x")
 
 

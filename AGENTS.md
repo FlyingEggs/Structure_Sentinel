@@ -16,25 +16,40 @@
 - **禁止**为了凑覆盖率而编写“无意义断言”的假测试。对于核心业务代码（支付、权限等），必须能够通过 `mutmut` 变异测试的考验。
 
 ## 3. 质量阈值（量化）
-- 函数圈复杂度 ≤ 10；嵌套深度 ≤ 3 层。
-- 新增代码的测试覆盖率不得低于 80%。
-- `ruff` 检查必须以 **0 error** 通过。
+- 函数圈复杂度 ≤ 10；嵌套深度 ≤ 3 层（`ruff` 的 `C90` / `PL` 规则族强制）。
+- **分支**覆盖率 ≥ **97%**（`pytest --cov-branch --cov-fail-under=97`，卡 6a 起）。
+- **逐文件**覆盖率 ≥ **90%**（`scripts/coverage_guard.py`；allowlist 必须写理由）。
+- **改动行**覆盖率 ≥ **95%**（`scripts/diff_coverage.py`；无新依赖，卡 6a 自写）。
+- `ruff` 检查必须以 **0 error** 通过（含 `T20` 禁 `print`、`PGH003` 禁裸 `type: ignore`）。
+- `mypy` 必须 0 issue（含 `warn_unused_ignores` / `no_implicit_optional` / `disallow_any_generics`；
+  `strict_equality` 只对产品代码开启）。
+- 新增模块的变异测试 `survived = 0`（等价变异体必须在卡里记录理由）。
 
 ## 4. 工作流
 - 先读相关文件，再提出修改计划；计划中必须列出将要修改的文件清单。
 - 功能变更只做一件事；格式化/重构单独提交。
-- 每次任务完成后，必须运行下方【验证命令】中的全部三条命令，确保绿灯。
+- 每次任务完成后，必须运行下方【验证命令】中的全部命令，确保绿灯。
+- 门禁全景（每条规则对应哪条命令）见 `docs/quality-gates.md`。
 - 在新项目第一次提交前，提醒用户运行 uv sync 和 pre-commit install，确保本地门禁已激活。
 
 ## 5. 验证命令（原样执行，不得替换）
-- Lint与格式检查：`uv run ruff check .`
+- Lint：`uv run ruff check .`
+- 格式：`uv run ruff format --check .`
 - 类型检查：`uv run mypy .`
-- 测试：`uv run pytest`
+- 分层契约：`uv run lint-imports`
+- 测试（含分支覆盖 ≥97%）：`uv run pytest`
+- 逐文件覆盖 ≥90%：`uv run python scripts/coverage_guard.py --coverage-json coverage.json --min 90`
+  （先跑 `uv run pytest -q --cov-report=json` 产出 `coverage.json`）
+- 改动行覆盖 ≥95%：`uv run python scripts/diff_coverage.py --base origin/main --coverage-json coverage.json`
 
 ## 6. 提交前自检清单
 - [ ] Lint 0 error (ruff check)
+- [ ] 格式检查通过 (ruff format --check)
 - [ ] 类型检查通过 (mypy)
-- [ ] 测试全部通过 (pytest)
+- [ ] 分层契约 0 broken (lint-imports)
+- [ ] 测试全部通过 (pytest) 且分支覆盖 ≥97%
+- [ ] 逐文件覆盖 ≥90%（有豁免必须写理由）
+- [ ] 改动行覆盖 ≥95%（改动 >5 行可执行语句时）
 - [ ] 变更范围与任务描述一致，没有触碰无关文件
 
 > ⚠️ **云端双重 AI 审查警告**：
