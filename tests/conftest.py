@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -17,6 +18,36 @@ from structure_sentinel.services.sources import DataSourceError
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 FIXED_NOW = datetime(2025, 12, 10, 20, 30, tzinfo=timezone.utc)
+
+# 卡 6f：「环境注入型」变量清单——测试不得依赖宿主环境
+DENY_EXACT: frozenset[str] = frozenset(
+    {
+        "CI",
+        "COINGLASS_API_KEY",
+        "FRED_API_KEY",
+        "GITLAB_CI",
+        "BUILDKITE",
+        "TRAVIS",
+        "CIRCLECI",
+        "JENKINS_URL",
+    }
+)
+DENY_PREFIXES: tuple[str, ...] = ("GITHUB_",)
+# 刻意不清 HTTP(S)_PROXY 与 GIT_*：card_check 的 check 会起 git 子进程，
+# 清代理/仓库变量会改变网络与仓库行为，属过度隔离（见卡 6f §3、§8）
+
+
+@pytest.fixture(autouse=True)
+def isolated_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """默认清空环境注入型变量：想让用例看到某个变量，必须自己 setenv。
+
+    事故来源（卡 6e §11.1）：PR #4 上 CI 恒有 ``GITHUB_EVENT_PATH``，
+    而本地没有 → 用例「缺 --pr 应返回 2」在 CI 假失败，`quality-gate` 与
+    `card-evidence` 同时红。默认隔离后，这类差异在本地就能暴露。
+    """
+    for name in list(os.environ):
+        if name in DENY_EXACT or name.startswith(DENY_PREFIXES):
+            monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture
