@@ -557,30 +557,33 @@ class _Futures:
     def __init__(self, *, boom: str | tuple[str, ...] | None = None) -> None:
         self._boom = {boom} if isinstance(boom, str) else set(boom or ())
         self.calls: list[str] = []
+        self.symbols: list[str] = []
 
-    def _maybe_boom(self, name: str) -> None:
+    def _maybe_boom(self, name: str, symbol: str) -> None:
         self.calls.append(name)
+        self.symbols.append(symbol)
         if name in self._boom:
             raise DataSourceError(f"boom.{name}")
 
     def funding_rate(self, symbol: str, **_: object) -> float:
-        self._maybe_boom("funding_rate")
+        self._maybe_boom("funding_rate", symbol)
         return -0.0035
 
     def open_interest_usd(self, symbol: str, **_: object) -> tuple[float, ...]:
-        self._maybe_boom("open_interest_usd")
-        return (5_000_000_000.0, 5_100_000_000.0)
+        """三个点：让 ``oi[-1]`` 与 ``oi[1]``（中间点）区分得开。"""
+        self._maybe_boom("open_interest_usd", symbol)
+        return (5_000_000_000.0, 5_050_000_000.0, 5_100_000_000.0)
 
     def taker_delta(self, symbol: str, **_: object) -> float:
-        self._maybe_boom("taker_delta")
+        self._maybe_boom("taker_delta", symbol)
         return -12_000_000.0
 
     def taker_ratio(self, symbol: str, **_: object) -> float:
-        self._maybe_boom("taker_ratio")
+        self._maybe_boom("taker_ratio", symbol)
         return 0.92
 
     def long_short_ratio(self, symbol: str, **_: object) -> float:
-        self._maybe_boom("long_short_ratio")
+        self._maybe_boom("long_short_ratio", symbol)
         return 2.18
 
 
@@ -607,7 +610,8 @@ def test_capital_filled_from_free_futures(
     sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """免费合约源填出 funding：费率/买卖差(代理)/OI 变化/多空比都要对上。"""
-    monkeypatch.setattr(btc_module, "_futures_client", _Futures)
+    futures = _Futures()
+    monkeypatch.setattr(btc_module, "_futures_client", lambda: futures)
 
     funding = _adapter(sample_snapshot_path).fetch_engine_input().market.funding
 
@@ -623,6 +627,8 @@ def test_capital_filled_from_free_futures(
     assert funding.short_liquidation_share is None
     assert funding.etf_net_flow_usd is None
     assert funding.etf_net_flow_positive_days is None
+    # 五个端点都必须带上品种参数里的 symbol（写错 symbol 就是查了别的币）
+    assert futures.symbols == ["BTCUSDT"] * len(FUTURES_SOURCES)
 
 
 def test_capital_partial_failure_keeps_others(
@@ -723,11 +729,8 @@ def test_each_single_source_failure_blanks_only_that_field(
             assert value is None, f"{field} 应当在 {boom} 挂掉时为 None"
         else:
             assert value == pytest.approx(expected), f"{field} 不应受 {boom} 影响"
-    assert any(boom in record.getMessage() for record in caplog.records)
-    assert any(
-        f"合约{LABEL_BY_SOURCE[boom]}不可用" in record.getMessage()
-        for record in caplog.records
-    )
+    messages = [record.getMessage() for record in caplog.records]
+    assert f"合约{LABEL_BY_SOURCE[boom]}不可用，L4 该项留空：boom.{boom}" in messages
 
 
 @pytest.mark.parametrize("keep", FUTURES_SOURCES)
@@ -766,6 +769,8 @@ def _profile_lookback() -> int:
 
 
 BIN_WIDTH = 50.0
+# 探针分桶数：与默认 24 / 168 都不同，才能看出参数有没有真的传下去
+PROBE_BINS = 3
 
 
 def _profile_bars() -> tuple[PriceBar, ...]:
@@ -917,9 +922,10 @@ def test_fuel_source_volume_profile_logs_proxy_nature(
 
     messages = [record.getMessage() for record in caplog.records]
     assert len(zones) == len(expected)
-    assert any("成交密集区代理" in message for message in messages)
-    assert any("非清算热图" in message for message in messages)
-    assert any(f"{len(expected)} 个价格桶" in message for message in messages)
+    assert (
+        "L3 燃料改用成交密集区代理（source=volume_profile, quality=MEDIUM）："
+        f"{len(expected)} 个价格桶，非清算热图"
+    ) in messages
     assert not any("成交密集区不可用" in message for message in messages)
 
 
@@ -937,7 +943,46 @@ def test_fuel_source_volume_profile_empty_logs_reason(
         _profile_adapter(sample_snapshot_path).fetch_engine_input()
 
     messages = [record.getMessage() for record in caplog.records]
-    assert any("成交密集区不可用" in message for message in messages)
-    assert any("不伪造清算区" in message for message in messages)
-    assert any(f"不足 {_profile_bins()} 根" in message for message in messages)
+    assert (
+        "成交密集区不可用（K 线不足 "
+        f"{_profile_bins()} 根或价格区间退化），L3 本轮燃料为空；不伪造清算区"
+    ) in messages
     assert not any("成交密集区代理" in message for message in messages)
+
+
+def _tail_profile_bars() -> tuple[PriceBar, ...]:
+    """9 根"远古"高价 + 3 根近期窄幅：回看窗口一变，桶中心就跟着变。
+
+    用来证明适配器把 ``fuel_bins`` / ``fuel_lookback_bars`` **真的**传给了
+    ``build_zones``（丢任意一个都会被默认值悄悄接住）。
+    """
+    old = tuple(
+        PriceBar(close=200.0, volume=1.0, high=200.0, low=200.0) for _ in range(9)
+    )
+    recent = (
+        PriceBar(close=100.0, volume=1.0, high=100.0, low=100.0),
+        PriceBar(close=104.0, volume=1.0, high=104.0, low=104.0),
+        PriceBar(close=101.0, volume=1.0, high=101.0, low=101.0),
+    )
+    return old + recent
+
+
+def test_fuel_source_volume_profile_uses_param_bins_and_lookback(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``fuel_bins`` / ``fuel_lookback_bars`` 必须原样进分桶（默认值是 24 / 168）。"""
+    params = replace(
+        get_params("btc"),
+        fuel_source="volume_profile",
+        fuel_bins=PROBE_BINS,
+        fuel_lookback_bars=PROBE_BINS,
+    )
+    bars = _tail_profile_bars()
+    monkeypatch.setattr(btc_module, "_binance_client", lambda: _BarBinance(bars))
+    snapshot = load_snapshot(sample_snapshot_path)
+
+    engine_input = _adapter(sample_snapshot_path, params=params).fetch_engine_input()
+
+    assert engine_input.market.zones == build_zones(
+        bars, snapshot.price, bins=PROBE_BINS, lookback_bars=PROBE_BINS
+    )

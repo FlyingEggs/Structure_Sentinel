@@ -1,6 +1,6 @@
 # 卡 5 · 变异债务清零（387 → 0）
 
-- **状态**：🚧 进行中（已清零：批 6 / 10a / 11 / 14 / 16 / **18**；批 17 47→29；批 2 复核 40→3 等价；**批 1+3 27→2 等价**）
+- **状态**：🚧 进行中（已清零：批 6 / 10a / 11 / 14 / 16 / **17** / **18**；批 2 复核 40→3 等价；批 1+3 27→2 等价）
 - **前置**：无（但建议在 4-2 之前先做批次 1，先把小模块清干净）
 - **方案依据**：`docs/architecture.md` §10.4
 - **纪律**：禁止 `pytest.skip` / `xfail` / 删断言 / mock 被测逻辑；等价变异体只能**改实现结构**，不能写假测试。
@@ -45,7 +45,7 @@
 | 批 13 | `sources/{binance,calendar,fred}.py` + `adapters/btc.py`（K 线/宏观/日历接线） | → 0 | ✅ **557 个 / 1 存活**（唯一存活为等价：`time(h, )` ≡ `time(h, 0)`），见卡 7-1 §10.3 |
 | 批 14 | `models/ports.py` + `adapters/__init__.py` + `execution/order_translator.py`（端口位移） | → 0 | ✅ **58 个 / 0 存活**（首轮 2 个"假幸存"：测试集漏选 `test_instrument_params_snapshot.py`，补上后清零） |
 | 批 16 | `services/sources/volume_profile.py`（卡 7-2 Phase 2 新增） | → 0 | **90 个 / 2 个等价**（见卡 7-2 §8.9） |
-| 批 17 | `adapters/btc.py`（L3 燃料开关 + `_funding` 接线） | → 0 | 见 §3.7 |
+| 批 17 | `adapters/btc.py`（L3 燃料开关 + `_funding` 接线） | → 0 | ✅ **348 个 / 0 存活**（2026-12-14：47 → 29 → **0**，见 §3.7 与 §3.10） |
 | 批 18 | `services/adapters/params_io.py` | → 0 | ✅ **184 个 / 0 存活**（见 §3.6） |
 
 ## 2. 收窄配方（已验证可用，实测 3–5 分钟/批）
@@ -288,6 +288,24 @@ commodity `constraints` 13、`_seat_totals` 12、commodity `fetch_engine_input` 
 | `sources.x_merge_live__mutmut_10` | `replace(base, ...)` 整条调用 | 六个覆盖字段在两份测试快照里都互不相同（丢任何一个都会被 `!=` 断言抓到），剩下的改写产出的快照逐字段相同 |
 
 **结果**：27 → **2**（2 个均记录为等价）。
+
+### 3.10 批 17 清零：29 → 0（2026-12-14）
+
+**先是工具层的坑**：mutmut 把 `::` 在**结果文件**里编成 `U+83B5`、在 `*.meta` 里编成 `U+01C1`。
+所以类方法（`CryptoAdapter._funding` 这类）一直查不到 `source_span_by_key` → 之前只能盲猜。
+把结果名 `.replace("\u83b5", "\u01c1")` 之后再查，**29/29 全部拿到行列号**（诊断脚本法固定下来）。
+
+| 根因 | 数量 | 打法 |
+|---|---|---|
+| `translate_order` 的 `OrderInstruction(...)` 整条构造 | 10 | 只有 `test_adapters_eth.py` 断言过五个字段，而 batch17 的测试集里没它 → 在 `test_adapters.py` 补 **BTC 版整对象相等**（`direction` × `order_type` 参数化两例） |
+| `translate_order` 的 `if` 条件 | 1 | 被上一条顺带杀死 |
+| `_funding` 的五个 `_attempt(lambda: client.X(symbol), label)` + `symbol = self._params.symbol` | 6 | 替身 `_Futures` **记录每次调用的 symbol**，断言五个端点收到的都是 `BTCUSDT`；告警文案改成**整句相等** |
+| `open_interest_usd=… oi[-1]` | 1 | 替身从 2 个点换成 **3 个点**（5.00/5.05/5.10 十亿）：`oi[-1]` 与 `oi[1]` 才区分得开（`change_pct` 仍是 2.00%） |
+| `_profile_zones` 两条日志 | 7 | 改成**整句相等**（`XX…XX` 包裹类字符串变异靠 `in` 抓不住） |
+| `_profile_zones` 的 `build_zones(...)` 调用 | 2 | 新增探针：`fuel_bins=3`、`fuel_lookback_bars=3` + 「9 根 200 美元远古 K 线 + 3 根 100~104 近期 K 线」→ 断言等于 `build_zones(bars, price, bins=3, lookback_bars=3)`（丢参数会被默认 24 / 168 接住） |
+| `_attempt` 的告警格式串 | 2 | 同上，整句相等 |
+
+**结果**：29 → **0**（本批无等价豁免）。
 
 ## 6. CI 变异任务（2026-10-13 落地）
 
