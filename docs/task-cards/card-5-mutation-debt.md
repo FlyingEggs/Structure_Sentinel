@@ -1,6 +1,6 @@
 # 卡 5 · 变异债务清零（387 → 0）
 
-- **状态**：🚧 进行中（已清零：批 6 / 10a / 11 / 14 / 16 / **18**；批 17 47→29；批 2 复核 40→3 等价；批 1+3 待修）
+- **状态**：🚧 进行中（已清零：批 6 / 10a / 11 / 14 / 16 / **18**；批 17 47→29；批 2 复核 40→3 等价；**批 1+3 27→2 等价**）
 - **前置**：无（但建议在 4-2 之前先做批次 1，先把小模块清干净）
 - **方案依据**：`docs/architecture.md` §10.4
 - **纪律**：禁止 `pytest.skip` / `xfail` / 删断言 / mock 被测逻辑；等价变异体只能**改实现结构**，不能写假测试。
@@ -31,7 +31,7 @@
 
 | 批次 | 范围 | 目标 | 实测进度 |
 |---|---|---|---|
-| 批 1 | `http.py` + `sources/__init__.py` + `coinglass.py` | 47 → 0 | **已测：298 → 274 个变异体 / 83 → 26 存活**（what-where 常量抽离 + 35 例精确契约测试后；函数级残：`_map_funding` 7、`_zone_of` 5、`get_json` 4、`_map_zones` 3、`_map_price` 3、其余各 1） |
+| 批 1 | `http.py` + `sources/__init__.py` + `coinglass.py` | 47 → 0 | **2026-12-14 复跑：27 存活 → 2 个等价**（逐字报错文案 + UTC 时钟 + 请求接线；见 §3.9） |
 | 批 2 | `panel.py` | 49 → 0 | ⚠️ **复核（2026-12-14）**：当前测试集实测 **40 存活**（原记录与代码/测试演进脱节）→ 补逐行文案契约 + 四步阈值敏感快照后 **40 → 3**（3 个等价，见 §3.8） |
 | 批 4 | `snapshot_io.py` | 170 → 0 | 待跑 |
 | 批 5 | `api/cli.py` | 75 → 0 | 待跑（argparse 类变异体全部杀死，不豁免） |
@@ -252,6 +252,42 @@ commodity `constraints` 13、`_seat_totals` 12、commodity `fetch_engine_input` 
 | `render_json #2` | `json.dumps(...)` 整条调用 | 同一 span 上 4 个变异体已杀 3 个；剩下这个在**精确相等断言**下输出逐字节相同 |
 
 **结果**：40 → **3**（3 个均记录为等价）。
+
+### 3.9 批 1+3（`http.py` / `sources/__init__.py` / `coinglass.py`）27 → 2（等价）
+
+**分布**：`map_funding` 7、`_zone_of` 5、`HttpxTransport.get_json` 4、`map_zones` 3、
+`map_price` 3、`_require_number` / `_require_ratio` / `CoinGlassSource.__init__` /
+`merge_live` / `utc_now` 各 1。
+
+**根因（一句话）：报错文案只做了子串断言。**
+
+旧用例里大量 `pytest.raises(DataSourceError, match="...")` 甚至只写 `pytest.raises(...)`。
+于是这几类变异都能活：
+
+- 把 `f"{where}.{name}"` 里的 `name` 漏掉、把 `where` 换成别的段名（比如 `funding.` 写成 `etf.`）；
+- 下标 `[i]` 被改（定位不到第几档）；
+- `XX…XX` 包裹类字符串变异（原子串还在，`in` 断言照样通过）。
+
+**打法**：新增 `tests/test_sources_errors.py`（41 例），全部改成 **`str(error) == 精确文案`**：
+
+| 覆盖 | 例数 | 关键点 |
+|---|---|---|
+| `map_price` 6 条 | 6 | `price.` 前缀、缺字段、非数值（含 `True`） |
+| `map_zones` 8 条 | 8 | `[下标]` 定位（第 0 / 第 1 档都测）、四类字段错误 |
+| `map_funding` 14 条 | 14 | `funding.` 与 `etf.` 两段前缀不许串、比例越界、非负整数 |
+| `_require_number` / `_require_ratio` | 7 | 底层校验器自己的路径要写全（下游全依赖它） |
+| 缺 API key | 1 | 整句逐字（`in` 会被 `XX` 骗过） |
+| `utc_now` | 1 | 必须带 `timezone.utc`（否则 `as_of` 少偏移、回放对不上） |
+| 传输层 | 4 | 请求确实带上 `params`/`headers`；状态码/网络/非对象三类报错逐字 |
+
+**剩 2 个（等价，记录理由）**
+
+| 变异体 | 位置 | 为什么等价 |
+|---|---|---|
+| `coinglass.x__zone_of__mutmut_23` | `LiquidationZone(...)` 构造调用 | `consumed_ratio=NO_CONSUMED_RATIO` 的值就是 `RATIO_MIN == 0.0`，与 dataclass 默认值相同；同 span 其它变异体已被"整对象相等"杀死，剩下这个产出的 zone 逐字段相同 |
+| `sources.x_merge_live__mutmut_10` | `replace(base, ...)` 整条调用 | 六个覆盖字段在两份测试快照里都互不相同（丢任何一个都会被 `!=` 断言抓到），剩下的改写产出的快照逐字段相同 |
+
+**结果**：27 → **2**（2 个均记录为等价）。
 
 ## 6. CI 变异任务（2026-10-13 落地）
 
