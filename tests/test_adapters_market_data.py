@@ -11,6 +11,7 @@ from typing import Any, cast
 
 import pytest
 
+from structure_sentinel.models.contracts import PriceBar
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.models.market import MarketSnapshot
 from structure_sentinel.services.adapters import btc as btc_module
@@ -660,3 +661,144 @@ def test_capital_gap_disappears_when_funding_present(
     engine_input = _adapter(sample_snapshot_path).fetch_engine_input()
 
     assert "capital" not in data_gaps(engine_input, asset_class="CRYPTO")
+
+
+# —— 卡 7-2 Phase 2：L3 燃料来源开关（默认 snapshot 不变，代理自报来源）——
+
+
+def _profile_bins() -> int:
+    """默认分桶数（参数在 JSON 里，别在测试里写死）。"""
+    return get_params("btc").fuel_bins
+
+
+def _profile_lookback() -> int:
+    """代理路径要拿到足够长的回看窗口。"""
+    return get_params("btc").fuel_lookback_bars
+
+
+BIN_WIDTH = 50.0
+
+
+def _profile_bars() -> tuple[PriceBar, ...]:
+    """构造与默认 bins 数量匹配的 K 线：每根落在自己的桶里，结果可预测。
+
+    第 i 根：low = 47_800 + 50i，high = low + 50，close 取中值
+    → 典型价 = low + 25 → 恰好落在第 i 桶中心。
+    """
+    bins = _profile_bins()
+    return tuple(
+        PriceBar(
+            close=47_800.0 + BIN_WIDTH * index + BIN_WIDTH / 2,
+            volume=1.0,
+            high=47_800.0 + BIN_WIDTH * (index + 1),
+            low=47_800.0 + BIN_WIDTH * index,
+        )
+        for index in range(bins)
+    )
+
+
+class _BarBinance:
+    """返回真实 ``PriceBar`` 的 K 线替身（成交密集区需要 high/low）。"""
+
+    def __init__(self, bars: tuple[PriceBar, ...]) -> None:
+        self._bars = bars
+        self.limits: list[int] = []
+
+    def fetch_klines(
+        self, symbol: str, *, limit: int = 0, **_: object
+    ) -> tuple[PriceBar, ...]:
+        self.limits.append(limit)
+        return self._bars
+
+
+def _profile_adapter(sample_snapshot_path: Path, **kwargs: Any) -> BtcAdapter:
+    """把 ``fuel_source`` 打开到成交密集区，其余参数沿用仓库默认。"""
+    params = replace(get_params("btc"), fuel_source="volume_profile")
+    return _adapter(sample_snapshot_path, params=params, **kwargs)
+
+
+def test_fuel_source_defaults_to_snapshot_liquidation_zones(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """默认 ``fuel_source="snapshot"``：热图原样使用，行为与 Phase 1 完全一致。"""
+    monkeypatch.setattr(
+        btc_module, "_binance_client", lambda: _BarBinance(_profile_bars())
+    )
+
+    engine_input = _adapter(sample_snapshot_path).fetch_engine_input()
+
+    assert get_params("btc").fuel_source == "snapshot"
+    assert engine_input.market.zones == load_snapshot(sample_snapshot_path).zones
+
+
+def test_fuel_source_coinglass_also_keeps_snapshot_zones(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``coinglass`` 与 ``snapshot`` 同源：付费热图仍走快照，不换成代理。"""
+    params = replace(get_params("btc"), fuel_source="coinglass")
+    monkeypatch.setattr(
+        btc_module, "_binance_client", lambda: _BarBinance(_profile_bars())
+    )
+
+    engine_input = _adapter(sample_snapshot_path, params=params).fetch_engine_input()
+
+    assert engine_input.market.zones == load_snapshot(sample_snapshot_path).zones
+
+
+def test_fuel_source_volume_profile_replaces_zones(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """打开代理后，zones 来自成交密集区，且逐条自报 ``source``/``quality``。"""
+    binance = _BarBinance(_profile_bars())
+    monkeypatch.setattr(btc_module, "_binance_client", lambda: binance)
+
+    engine_input = _profile_adapter(sample_snapshot_path).fetch_engine_input()
+
+    zones = engine_input.market.zones
+    assert len(zones) == _profile_bins()
+    assert {zone.source for zone in zones} == {"volume_profile"}
+    assert {zone.quality for zone in zones} == {"MEDIUM"}
+    # 回看窗口要够用：limit 取 max(bars_required, 2×确认根数, fuel_lookback_bars)
+    assert binance.limits == [_profile_lookback()]
+
+
+def test_fuel_source_volume_profile_without_bars_is_empty(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """K 线不可用时代理直接为空：不许留下快照里的热图冒充成交密集区。"""
+    monkeypatch.setattr(btc_module, "_binance_client", lambda: _BarBinance(()))
+
+    engine_input = _profile_adapter(sample_snapshot_path).fetch_engine_input()
+
+    assert engine_input.market.zones == ()
+
+
+def test_fuel_source_volume_profile_too_few_bars_is_empty(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """可用 K 线少于分桶数 → 空（不拿一两条样本硬造燃料）。"""
+    monkeypatch.setattr(
+        btc_module, "_binance_client", lambda: _BarBinance(_profile_bars()[:1])
+    )
+
+    engine_input = _profile_adapter(sample_snapshot_path).fetch_engine_input()
+
+    assert engine_input.market.zones == ()
+
+
+def test_fuel_source_volume_profile_logs_proxy_nature(
+    sample_snapshot_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """日志必须留痕：这一轮用的是代理，不是清算热图。"""
+    monkeypatch.setattr(
+        btc_module, "_binance_client", lambda: _BarBinance(_profile_bars())
+    )
+
+    with caplog.at_level(
+        logging.INFO, logger="structure_sentinel.services.adapters.btc"
+    ):
+        _profile_adapter(sample_snapshot_path).fetch_engine_input()
+
+    assert any("成交密集区代理" in record.getMessage() for record in caplog.records)

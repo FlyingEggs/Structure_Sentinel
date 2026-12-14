@@ -14,9 +14,13 @@ from typing import Literal
 ZoneSide = Literal["long", "short"]
 ScenarioLabel = Literal["hot", "inline", "cold"]
 FuelQuality = Literal["HIGH", "MEDIUM", "LOW"]
+# 燃料来源（卡 7-2 Phase 2）：审计必须能分开"真清算热图"与"成交密集区代理"
+FuelSource = Literal["snapshot", "volume_profile", "coinglass"]
 
 ZONE_SIDES: tuple[ZoneSide, ...] = ("long", "short")
 SCENARIO_LABELS: tuple[ScenarioLabel, ...] = ("hot", "inline", "cold")
+FUEL_SOURCES: tuple[FuelSource, ...] = ("snapshot", "volume_profile", "coinglass")
+FUEL_SOURCE_VOLUME_PROFILE: FuelSource = "volume_profile"
 
 RATIO_MIN = 0.0
 RATIO_MAX = 1.0

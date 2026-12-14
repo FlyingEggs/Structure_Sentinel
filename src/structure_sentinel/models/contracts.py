@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
-from structure_sentinel.models.market import FuelQuality, MarketSnapshot
+from structure_sentinel.models.market import FuelQuality, FuelSource, MarketSnapshot
 
 AssetClass = Literal["CRYPTO", "US_STOCK", "COMMODITY", "METAL", "FX", "INDEX"]
 TrendState = Literal["UP", "DOWN", "RANGE"]
@@ -125,6 +125,10 @@ class InstrumentParams:
     target_method: Literal["NEXT_FUEL"] = "NEXT_FUEL"
     fuel_min_strength: float = 0.0
     fuel_max_distance_pct: float = 5.0
+    # 卡 7-2 Phase 2：L3 燃料来源与分桶；默认 snapshot = 行为不变
+    fuel_source: FuelSource = "snapshot"
+    fuel_bins: int = 24
+    fuel_lookback_bars: int = 168
     weekly_trend_method: Literal["MA60", "MA200"] = "MA200"
     dxy_rising_block_long: bool = True
     programmatic_report_filed: bool = False

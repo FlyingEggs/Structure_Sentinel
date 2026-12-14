@@ -42,6 +42,9 @@ GOLDEN: dict[str, dict[str, Any]] = {
         "time_stop_days": 5,
         "anchor_symbols": ("DXY", "NDX", "US10Y"),
         "blackout_events": ("FOMC", "CPI", "NFP"),
+        "fuel_source": "snapshot",
+        "fuel_bins": 24,
+        "fuel_lookback_bars": 168,
         "discipline": (3, 60, 3),
     },
     "eth": {

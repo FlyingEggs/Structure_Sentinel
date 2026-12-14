@@ -18,7 +18,11 @@ from structure_sentinel.models.analysis import (
     ScenarioVerdict,
     ZoneView,
 )
-from structure_sentinel.models.market import MarketSnapshot, ScenarioLabel
+from structure_sentinel.models.market import (
+    FUEL_SOURCE_VOLUME_PROFILE,
+    MarketSnapshot,
+    ScenarioLabel,
+)
 from structure_sentinel.services.event_pricing import classify_event_pricing
 from structure_sentinel.services.fuel_structure import analyze_fuel
 from structure_sentinel.services.funding_flow import classify_flow
@@ -129,12 +133,29 @@ def _pricing_lines(panel: Panel) -> list[str]:
     return lines
 
 
+_CLEARING_TITLES = ("上方最近空单清算区", "下方最近多单清算区")
+# 卡 7-2 Phase 2：成交密集区是**代理**数据，标题必须跟着改口
+_VOLUME_PROFILE_TITLES = ("上方最近成交密集带", "下方最近成交密集带")
+
+
+def _fuel_titles(above: ZoneView | None, below: ZoneView | None) -> tuple[str, str]:
+    """按 zone 来源选标题：代理数据不许被渲染成"清算区"。"""
+    nearest = (above, below)
+    if any(
+        view is not None and view.source == FUEL_SOURCE_VOLUME_PROFILE
+        for view in nearest
+    ):
+        return _VOLUME_PROFILE_TITLES
+    return _CLEARING_TITLES
+
+
 def _fuel_lines(panel: Panel) -> list[str]:
     fuel = panel.fuel
+    above_title, below_title = _fuel_titles(fuel.nearest_above, fuel.nearest_below)
     lines = [
         "【② 燃料结构】",
-        _nearest_line("上方最近空单清算区", fuel.nearest_above),
-        _nearest_line("下方最近多单清算区", fuel.nearest_below),
+        _nearest_line(above_title, fuel.nearest_above),
+        _nearest_line(below_title, fuel.nearest_below),
         f"  - 未消耗燃料合计：上方 ${fuel.unconsumed_above_usd:,.0f} / "
         f"下方 ${fuel.unconsumed_below_usd:,.0f}",
     ]

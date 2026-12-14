@@ -4,13 +4,21 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from structure_sentinel.models.analysis import Panel
-from structure_sentinel.services.panel import build_panel, render_json, render_text
+from structure_sentinel.models.analysis import Panel, ZoneView
+from structure_sentinel.models.contracts import PriceBar
+from structure_sentinel.services.panel import (
+    _fuel_titles,
+    build_panel,
+    render_json,
+    render_text,
+)
 from structure_sentinel.services.snapshot_io import load_snapshot
+from structure_sentinel.services.sources.volume_profile import build_zones
 
 FORBIDDEN_INSTRUCTIONS = (
     "buy",
@@ -55,6 +63,63 @@ def test_fuel_uses_unconsumed_zones_only(panel: Panel) -> None:
 def test_large_wallet_concentration_is_flagged(panel: Panel) -> None:
     """9.1 亿空单区里 78% 集中在单一地址，必须标注大户头寸。"""
     assert any("大户单一头寸" in note for note in panel.fuel.notes)
+
+
+# —— 卡 7-2 Phase 2：成交密集区代理必须改口，不能继续叫"清算区"——
+
+PROFILE_BINS = 2
+CLEARING_TITLES = ("上方最近空单清算区", "下方最近多单清算区")
+PROFILE_TITLES = ("上方最近成交密集带", "下方最近成交密集带")
+
+
+def test_volume_profile_zones_are_not_rendered_as_liquidation(
+    sample_snapshot_path: Path,
+) -> None:
+    """代理数据渲染成"清算区"就是口径造假：标题必须跟着来源改。"""
+    snapshot = load_snapshot(sample_snapshot_path)
+    bars = (
+        PriceBar(close=48_400.0, volume=10.0, high=48_600.0, low=48_200.0),
+        PriceBar(close=48_800.0, volume=5.0, high=49_000.0, low=48_600.0),
+    )
+    proxy = build_zones(bars, snapshot.price, bins=PROFILE_BINS, lookback_bars=10)
+    assert proxy
+
+    text = render_text(build_panel(replace(snapshot, zones=proxy)))
+
+    assert "上方最近成交密集带" in text
+    assert "下方最近成交密集带" in text
+    assert "上方最近空单清算区" not in text
+    assert "下方最近多单清算区" not in text
+
+
+def _view(side: str, source: str) -> ZoneView:
+    return ZoneView(
+        price=1.0,
+        side=side,  # type: ignore[arg-type]  # reason: 测试只传 long/short
+        remaining_usd=1.0,
+        distance_pct=1.0,
+        consumed_ratio=0.0,
+        top_address_share=None,
+        source=source,
+    )
+
+
+@pytest.mark.parametrize(
+    ("above", "below", "expected"),
+    [
+        (None, None, CLEARING_TITLES),
+        (_view("short", "coinglass"), _view("long", "coinglass"), CLEARING_TITLES),
+        (_view("short", "volume_profile"), None, PROFILE_TITLES),
+        (None, _view("long", "volume_profile"), PROFILE_TITLES),
+        # 混合来源：只要最近的一档是代理，标题就必须改口
+        (_view("short", "volume_profile"), _view("long", "coinglass"), PROFILE_TITLES),
+    ],
+)
+def test_fuel_titles_follow_zone_source(
+    above: ZoneView | None, below: ZoneView | None, expected: tuple[str, str]
+) -> None:
+    """标题只由 ``zone.source`` 决定：缺一档、只有一档、混合来源都要对。"""
+    assert _fuel_titles(above, below) == expected
 
 
 def test_rebound_is_short_covering_repayment(panel: Panel) -> None:

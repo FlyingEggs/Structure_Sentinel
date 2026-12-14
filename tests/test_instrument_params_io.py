@@ -11,6 +11,7 @@ import pytest
 
 from structure_sentinel.models.contracts import DisciplineParams
 from structure_sentinel.models.errors import SnapshotValidationError
+from structure_sentinel.models.market import FUEL_SOURCES
 from structure_sentinel.services.adapters import get_params
 from structure_sentinel.services.adapters.btc import BTC_PARAMS
 from structure_sentinel.services.adapters.params_io import load_instrument_params
@@ -273,3 +274,69 @@ def test_bool_field_rejects_int(tmp_path: Path) -> None:
 
     assert error.value.field == "instrument_params.reduce_on_high_surprise"
     assert error.value.detail == "必须是布尔值"
+
+
+# —— 卡 7-2 Phase 2：L3 燃料来源（fuel_source）与分桶参数 ——
+
+
+def test_fuel_source_defaults_to_snapshot() -> None:
+    """默认必须是 snapshot：Phase 2 不许悄悄改变既有行为。"""
+    assert BTC_PARAMS.fuel_source == "snapshot"
+    assert get_params("btc").fuel_source == "snapshot"
+
+
+@pytest.mark.parametrize("source", FUEL_SOURCES)
+def test_fuel_source_accepts_each_choice(tmp_path: Path, source: str) -> None:
+    """三个来源都必须能通过 JSON 覆盖（否则开关就是摆设）。"""
+    params = load_instrument_params(
+        _write(tmp_path, {"fuel_source": source}), base=BTC_PARAMS
+    )
+
+    assert params.fuel_source == source
+
+
+def test_fuel_source_rejects_unknown_value(tmp_path: Path) -> None:
+    """拼错的来源不许静默回退到默认值。"""
+    with pytest.raises(SnapshotValidationError) as error:
+        load_instrument_params(
+            _write(tmp_path, {"fuel_source": "heatmap"}), base=BTC_PARAMS
+        )
+
+    assert error.value.field == "instrument_params.fuel_source"
+    assert (
+        error.value.detail == "必须是 ['coinglass', 'snapshot', 'volume_profile'] 之一"
+    )
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "detail"),
+    [
+        ("fuel_bins", 0, "必须位于 (1, 500]"),
+        ("fuel_bins", 501, "必须位于 (1, 500]"),
+        ("fuel_bins", -1, "不能为负数"),
+        ("fuel_bins", 2.5, "必须是整数"),
+        ("fuel_lookback_bars", 0, "必须位于 (1, 1000]"),
+        ("fuel_lookback_bars", 1001, "必须位于 (1, 1000]"),
+    ],
+)
+def test_fuel_shape_params_are_checked(
+    tmp_path: Path, key: str, value: Any, detail: str
+) -> None:
+    """分桶数 0 会除零、回看窗口不能超过 Binance 单次上限 —— 一律结构化报错。"""
+    with pytest.raises(SnapshotValidationError) as error:
+        load_instrument_params(_write(tmp_path, {key: value}), base=BTC_PARAMS)
+
+    assert error.value.field == f"instrument_params.{key}"
+    assert error.value.detail == detail
+
+
+@pytest.mark.parametrize(
+    ("key", "value"), [("fuel_bins", 500), ("fuel_lookback_bars", 1000)]
+)
+def test_fuel_shape_upper_bounds_are_inclusive(
+    tmp_path: Path, key: str, value: int
+) -> None:
+    """上界闭区间：500 桶、1000 根都合法。"""
+    params = load_instrument_params(_write(tmp_path, {key: value}), base=BTC_PARAMS)
+
+    assert getattr(params, key) == value

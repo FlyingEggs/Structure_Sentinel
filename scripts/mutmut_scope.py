@@ -219,7 +219,33 @@ BATCHES: dict[str, Batch] = {
             "tests/test_decision.py",
         ),
     ),
+    # 卡 7-2 Phase 2：L3 成交密集区代理（本卡新增模块 —— 门槛 survivors=0）
+    "batch16": Batch(
+        sources=(f"{SRC}/services/sources/volume_profile.py",),
+        tests=(
+            "tests/test_sources_volume_profile.py",
+            "tests/test_adapters_market_data.py",
+            "tests/test_panel.py",
+        ),
+    ),
+    # 参数校验（存量模块，历史上的变异债务并入卡 5 统一处理）
+    "batch18": Batch(
+        sources=(f"{SRC}/services/adapters/params_io.py",),
+        tests=(
+            "tests/test_instrument_params_io.py",
+            "tests/test_instrument_params_snapshot.py",
+        ),
+    ),
+    # 卡 7-2 Phase 2：加密适配器的 L3 燃料来源开关（代理路径）
+    "batch17": Batch(
+        sources=(f"{SRC}/services/adapters/btc.py",),
+        tests=(
+            "tests/test_adapters_market_data.py",
+            "tests/test_adapters.py",
+        ),
+    ),
 }
+
 
 # 夜间默认只跑"尚未清零"的批次；已清零的批次留给手动 dispatch
 DEFAULT_BATCHES: tuple[str, ...] = (
