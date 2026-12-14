@@ -1,6 +1,6 @@
 # 卡 5 · 变异债务清零（387 → 0）
 
-- **状态**：🚧 进行中（已清零：批 6 / 10a / 11 / 14 / 16 / **17** / **18**；批 2 复核 40→3 等价；批 1+3 27→2 等价）
+- **状态**：🚧 进行中（已清零：批 6 / 10a / 11 / 14 / 16 / 17 / 18 / **7**；批 2 复核 40→3 等价；批 1+3 27→2 等价）
 - **前置**：无（但建议在 4-2 之前先做批次 1，先把小模块清干净）
 - **方案依据**：`docs/architecture.md` §10.4
 - **纪律**：禁止 `pytest.skip` / `xfail` / 删断言 / mock 被测逻辑；等价变异体只能**改实现结构**，不能写假测试。
@@ -20,7 +20,7 @@
 | `engine.pipeline` 剩余 | 10 | 等价，见卡 4-2 §7 |
 | `adapters/eth.py` + `adapters/btc.py`（`CryptoAdapter` 重构） | 待测（eth 仅 1 个 default-arg 变异体） | 批 6 |
 | `adapters/eth/btc 注册表` | 待测 | 批 6 |
-| `engine/layers/trend.py`、`engine/layers/market_state.py`、`services/sources/fred.py` | 435 生成 / 15 待复核 | 批 7 |
+| `engine/layers/trend.py`、`engine/layers/market_state.py`、`services/sources/fred.py` | 502 生成 / **0 存活** | 批 7 ✅（见 §3.11） |
 | `backtest/`（loader/costs/metrics/manifest/export/report/runner） | 待测 | 批 8 |
 | `backtest/audit/`（types/stats/七项检验/report） | 待测 | 批 9 |
 | `adapters/{metal,commodity,parsing}`、`session_rules`、`sources/{cftc,eastmoney,exchange}` | 待测 | 批 10 |
@@ -36,7 +36,7 @@
 | 批 4 | `snapshot_io.py` | 170 → 0 | 待跑 |
 | 批 5 | `api/cli.py` | 75 → 0 | 待跑（argparse 类变异体全部杀死，不豁免） |
 | 批 6 | `adapters/{btc,eth,__init__}.py` | → 0 | ✅ **129 个 / 0 存活**（42s） |
-| 批 7 | `trend.py` + `market_state.py` + `fred.py` | 435 → 0 | 已跑出 15 个并补测；复跑待做 |
+| 批 7 | `trend.py` + `market_state.py` + `fred.py` | 435 → 0 | ✅ **502 个 / 0 存活**（2026-12-14：55 → **0**，无等价豁免，见 §3.11） |
 | 批 8 | `backtest/` 核心 7 模块 | → 0 | 待跑 |
 | 批 9 | `backtest/audit/` 11 模块 | → 0 | 待跑 |
 | 批 10 | `metal`/`commodity`/`parsing`/`session_rules`/三客户端 | → 0 | **拆分实测**：10a（parsing+session_rules，108 个）✅ **0 存活**（37s）；10b（metal+commodity+三客户端，964 个）⚠️ **230 → 163 存活**（差异化 fixture + 接线断言后） |
@@ -306,6 +306,31 @@ commodity `constraints` 13、`_seat_totals` 12、commodity `fetch_engine_input` 
 | `_attempt` 的告警格式串 | 2 | 同上，整句相等 |
 
 **结果**：29 → **0**（本批无等价豁免）。
+
+### 3.11 批 7 清零：55 → 0（2026-12-14）
+
+`batch7`：`engine/layers/trend.py` + `engine/layers/market_state.py` + `services/sources/fred.py`，
+本轮复跑 **502 个变异体 / 55 存活**（`fred.py` 已清零，55 个全在 `market_state` 51 + `trend` 4）。
+
+| 根因 | 数量 | 打法 |
+|---|---|---|
+| 报错文案只做子串断言（`match="high/low"` / `assert str(...) in detail`） | 15 | 全部改成 `error.value.field == "bars"` + `error.value.detail == 精确整句`；`compute_adx` 的 `≥{2 * period}` 被 `2 / period` 变异后仍含 "28"（`0.142857…`），子串断言天生抓不住 |
+| `_high` / `_low` 的 `# pragma: no cover` 兜底守卫 | 16 | 两条守卫永远被 `_require_high_low` 抢在前面 → 直接调用 `_high`/`_low` 参数化断言字段 + 文案（`SnapshotValidationError("bars", None)` 之类的构造变异才会死） |
+| `classify_structure` 的比较符与 `and`（`>` → `>=`、`and` → `or`、`// 2` → `// 3`） | 7 | 补 7 组"边界/半条件"样本：上沿持平 + 低点抬升、下沿持平 + 高点下移、只有一侧成立、6 根（`len//2=3` 与 `//3` 的切分点不同） |
+| `_require_high_low` 的 `or` → `and`（只缺一侧就放过） | 1 | 参数化 `(None, 99.5)` / `(100.5, None)` / `(None, None)` 三例 |
+| `_components`：TR 丢掉候选（2）、+DM/-DM 的条件链（7） | 9 | 跳空两组（TR 必须取 `|high-前收|` 或 `|low-前收|` 的 10.0，而不是 0.5）+ 6 组方向位移（双负、持平、强涨/强跌、0.5 的微小位移） |
+| `compute_adx` 的 `for index in range(period, len(...))` | 2 | 新增**第二组手算样本**（period=2、6 根，ADX = 100/3）：起止写错会得到 26.67 / 16.67，与原来的 25.0 只差在"哪几根参与平滑" |
+| `_atr_pct` 的 `close <= 0.0` → `<= 1.0` | 1 | 加一例 `close=0.5`（ATR% = 30.0）：小币价不能被当成 0 |
+| `evaluate_trend` 第 3 条规则的 `and` → `or` | 1 | 参数化 4 例"只满足一半"（`NEUTRAL+UP` / `HAWKISH+UP` / `DOVISH+RANGE` / `DOVISH+DOWN`）→ 都必须双向放行 |
+| `TrendResult(..., degraded=False)` 丢关键字 | 1 | **改实现**：`TrendResult.degraded` 去掉默认值（审计字段必须显式传），丢参数直接 `TypeError` → 变异体被杀死 |
+| `_trend_of` 的"空头被禁 → UP"分支 | 3 | **改实现**：删掉不可达分支——禁 `SHORT` 的唯一规则要求 `weekly_trend == "UP"`，会在上一行提前返回；`_trend_of` 收成 `"DOWN" if LONG in blocked else "RANGE"` |
+| `+DM/-DM` 的 `up_move >= 0.0`（与 `> 0.0` 等价） | 2 | **改实现**：`max(up_move, 0.0) if up_move > down_move else 0.0`（去掉"比较 0"这一层）→ 等价变异体消失，不再需要豁免 |
+
+**结果**：55 → **0**（本批**无等价豁免**）。`test_engine_market_state.py` 28 → 49 例（多为参数化），
+`test_engine_trend.py` 19 → 23 例。
+
+> 经验（可复用）：`xx in error.detail` 是最贵的省事——`14` 里的 `28`、`XX…XX` 包裹、`2/period` 的浮点串都能骗过它；
+> 报错断言一律**逐字整句**。另外"手算样本只有一组"相当于只钉了一个点，Wilder 这类滑窗算法的**起止下标**必须换第二组样本才看得出。
 
 ## 6. CI 变异任务（2026-10-13 落地）
 

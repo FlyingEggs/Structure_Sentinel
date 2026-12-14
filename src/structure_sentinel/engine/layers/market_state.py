@@ -128,8 +128,8 @@ def _components(
         )
         up_move = high - previous_high
         down_move = previous_low - low
-        plus_dm.append(up_move if up_move > down_move and up_move > 0.0 else 0.0)
-        minus_dm.append(down_move if down_move > up_move and down_move > 0.0 else 0.0)
+        plus_dm.append(max(up_move, 0.0) if up_move > down_move else 0.0)
+        minus_dm.append(max(down_move, 0.0) if down_move > up_move else 0.0)
     return true_ranges, plus_dm, minus_dm
 
 

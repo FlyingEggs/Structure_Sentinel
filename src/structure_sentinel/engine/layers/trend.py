@@ -56,11 +56,11 @@ def _rates_block_long(macro: MacroState, thresholds: Thresholds) -> bool:
 
 
 def _trend_of(macro: MacroState, blocked: set[Direction]) -> TrendState:
-    """周线优先；周线不明时用"被禁方向"反推（空头被禁=偏多）。"""
+    """周线优先；周线不明时用"多头被禁"反推（多头被禁 = 周线偏空）。
+
+    只在 ``weekly_trend == "RANGE"`` 时被调用；此时唯一可能被禁的方向是 ``LONG``
+    （禁 ``SHORT`` 的第 3 条规则要求周线向上，会在上面提前返回）。
+    """
     if macro.weekly_trend != "RANGE":
         return macro.weekly_trend
-    if LONG in blocked and SHORT not in blocked:
-        return "DOWN"
-    if SHORT in blocked and LONG not in blocked:
-        return "UP"
-    return "RANGE"
+    return "DOWN" if LONG in blocked else "RANGE"
