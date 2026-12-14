@@ -53,6 +53,7 @@ BATCHES: dict[str, Batch] = {
             "tests/test_sources_coinglass.py",
             "tests/test_sources_base.py",
             "tests/test_sources_contracts.py",
+            "tests/test_sources_errors.py",
         ),
     ),
     "batch2": Batch(
