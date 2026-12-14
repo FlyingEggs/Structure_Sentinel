@@ -70,6 +70,20 @@ def test_dovish_with_weekly_up_blocks_short() -> None:
     assert result.trend == "UP"
 
 
+@pytest.mark.parametrize(
+    ("stance", "weekly"),
+    [("NEUTRAL", "UP"), ("HAWKISH", "UP"), ("DOVISH", "RANGE"), ("DOVISH", "DOWN")],
+    ids=["weekly-up-only", "hawkish-up", "dovish-range", "dovish-down"],
+)
+def test_policy_rule_needs_both_conditions(
+    stance: PolicyStance, weekly: TrendState
+) -> None:
+    """第 3 条规则必须"鸽派 **且** 周线向上"同时满足：只满足一半时不得禁空。"""
+    macro = MacroState(policy_stance=stance, weekly_trend=weekly)
+
+    assert evaluate_trend(macro).allowed_directions == BOTH
+
+
 def test_conflicting_rules_block_both_directions() -> None:
     """多头与空头同时被禁 → 空元组（流水线据此 NO_TRADE，而不是猜一个）。"""
     macro = MacroState(

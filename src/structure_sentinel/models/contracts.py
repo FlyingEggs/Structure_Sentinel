@@ -233,11 +233,14 @@ class TrendResult:
 
     ``allowed_directions`` 为空元组 = 多空都不允许（规则互相打架），
     由流水线转成 ``NO_TRADE``；缺宏观时双向放行但 ``degraded=True``，必须可审计。
+
+    ``degraded`` 无默认值：调用方必须显式声明"这次看没看宏观"，
+    审计字段不允许被默认值悄悄填上。
     """
 
     trend: TrendState
     allowed_directions: tuple[Direction, ...]
-    degraded: bool = False
+    degraded: bool
 
 
 @dataclass(frozen=True, slots=True)
