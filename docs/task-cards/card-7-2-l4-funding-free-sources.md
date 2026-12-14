@@ -1,6 +1,6 @@
 # 卡 7-2 · 免费补 L4 资金验证（+ L3 燃料代理）
 
-- **状态**：🚧 进行中（Phase 1 / L4 已实现：全门禁绿 + `batch15` 变异 0 幸存 + 证据已生成，等 PR 合并；Phase 2 未开工）
+- **状态**：Phase 1 ✅ 已合并（PR #7）；Phase 2 ✅ 已实现（等 PR）
 - **前置**：7-1（数据供电，✅）、4-4（L9/L10）、4-8（L0）
 - **业务动机**：`--plan` 的 `data_gaps` 现在只剩 **`capital`**（卡 7-1 后 5 项 → 1 项）。
   原因是 L4 需要的资金数据只有 CoinGlass 付费档能给（实测免费 key 全部 `Upgrade plan`）。
@@ -125,9 +125,9 @@ CoinGlass 清算热图（免费档）**不可用**。免费替代是**成交密�
 
 ### Phase 2（L3，Phase 1 合并后）
 
-- [ ] volume profile 分桶口径正确（含边界与不足根数时返回空） <!-- check: uv run pytest tests/test_sources_volume_profile.py -q --no-cov -->
-- [ ] 代理 zone 带 `source="volume_profile"`、`quality="MEDIUM"` <!-- check: uv run pytest tests/test_adapters_market_data.py -q --no-cov -k fuel_source -->
-- [ ] `fuel_source` 开关默认 `snapshot`（不改变既有行为） <!-- check: uv run pytest tests/test_instrument_params_io.py -q --no-cov -k fuel_source -->
+- [x] volume profile 分桶口径正确（含边界与不足根数时返回空） <!-- check: uv run pytest tests/test_sources_volume_profile.py -q --no-cov -->
+- [x] 代理 zone 带 `source="volume_profile"`、`quality="MEDIUM"` <!-- check: uv run pytest tests/test_adapters_market_data.py -q --no-cov -k fuel_source -->
+- [x] `fuel_source` 开关默认 `snapshot`（不改变既有行为） <!-- check: uv run pytest tests/test_instrument_params_io.py -q --no-cov -k fuel_source -->
 
 ## 6. 状态机
 
@@ -203,6 +203,50 @@ CoinGlass 清算热图（免费档）**不可用**。免费替代是**成交密�
 | 引擎零改动 | `git diff --quiet -- src/structure_sentinel/engine/` 通过 |
 
 证据：`docs/evidence/card-7-2-l4-funding-free-sources.md`（脚本生成，Phase 1 每条验收项的退出码与输出指纹）。
+
+### 8.6 Phase 2（L3 成交密集区代理）落地清单
+
+| 项 | 文件 | 结果 |
+|---|---|---|
+| 分桶模块 | `services/sources/volume_profile.py`（新增） | 典型价 = (high+low+close)/3；桶内累加**成交额** = 量 × 典型价；桶中心 > 现价 → `short`，否则 `long`；每个 zone 自报 `source="volume_profile"`、`quality="MEDIUM"` |
+| 数据不足 | 同上 | 可用 K 线 < `bins`、价格区间退化、缺 `high`/`low`、`volume<=0` → 一律**不硬造**（跳过或返回空） |
+| 参数 | `models/contracts.py` + `models/market.py` | `InstrumentParams.fuel_source/fuel_bins/fuel_lookback_bars`；`FuelSource` 等常量下沉到 `models/market.py`（避免 panel → sources 反向依赖） |
+| 校验 | `services/adapters/params_io.py` | `fuel_source` 进 `_CHOICES`；`fuel_bins ∈ (1,500]`、`fuel_lookback_bars ∈ (1,1000]` |
+| 接线 | `services/adapters/btc.py` | `_zones()` 用 `match` 分派：只有 `volume_profile` 换代理；K 线 limit 追加 `max(…, fuel_lookback_bars)`；空结果记 warning，成功记 info **留痕**（"不是清算热图"） |
+| 渲染口径 | `services/panel.py` | 最近燃料标题按 `zone.source` 改口：代理显示"成交密集带"，不再谎称"清算区" |
+| 配置 | `data/instruments/btc.json` + `tests/test_instrument_params_snapshot.py` | 三个新键显式写入（等于代码默认值），金标同步 |
+| 测试 | 新增 `test_sources_volume_profile.py`（17 例）；扩充 `test_adapters_market_data.py`（+6）、`test_instrument_params_io.py`（+15）、`test_panel.py`（+1） | — |
+| 文档 | `docs/config_reference.md` §3.1 | 写死"清算热图 = 待爆仓量 / 成交密集区 = 已成交换手量"，以及代理的 `side` 只是方向标签 |
+
+### 8.7 Phase 2 与卡 §2 的偏差
+
+| # | 计划 | 实际 | 原因 |
+|---|---|---|---|
+| 1 | §2 只列了 `fuel_source` 一个参数键 | 另加 `fuel_bins` / `fuel_lookback_bars` | §7 风险表要求"分桶参数进 `btc.json`（可调、可审计）"，否则就是拍脑袋的魔数 |
+| 2 | §2 未提渲染层 | 改 `services/panel.py` 的标题 | 代理 zone 若继续渲染成"上方最近空单清算区"就是**口径造假**；`source` 只写在数据里没人看得到 |
+| 3 | — | `FuelSource`/`FUEL_SOURCES`/`FUEL_SOURCE_VOLUME_PROFILE` 放 `models/market.py` | 放新模块会让 `panel.py` → `services.sources` 反向依赖；`LiquidationZone.source` 本来就在 market 层 |
+
+### 8.8 验收数据（本地，Phase 1 + Phase 2 合并后）
+
+| 门禁 | 结果 |
+|---|---|
+| `uv run pytest -q` | **1379 passed**，覆盖率 **99.03%**（新增 `volume_profile.py` 100%；Phase 1 时 1332 / 99.01%） |
+| `uv run ruff check .` | All checks passed（0 error） |
+| `uv run ruff format --check .` | 通过 |
+| `uv run mypy .` | Success: no issues found in 161 source files |
+| `uv run lint-imports` | Contracts: **11 kept, 0 broken** |
+| `coverage_guard --min 90` | exit 0（逐文件 ≥90%，新模块 100%） |
+| `diff_coverage --base origin/main` | exit 0（改动行 ≥95%） |
+| 变异 | 本卡新增模块 `volume_profile`（`batch16`）：**90 个变异体，2 个幸存，均记录为等价**（见 §8.9）；`panel._fuel_titles` 新增分支 0 幸存（`test_fuel_titles_follow_zone_source` 覆盖缺一档/只有一档/混合来源） |
+| 存量债务 | `panel.py` / `btc.py` / `params_io.py` 仍有历史幸存者（`batch2`/`batch17`/`batch18`），**不是本卡引入**，统一并入卡 5 偿还 |
+| 引擎零改动 | `git diff --quiet -- src/structure_sentinel/engine/` 通过 |
+
+### 8.9 本卡新增模块的等价变异体（必须写理由）
+
+| 变异体 | 位置 | 为什么等价 |
+|---|---|---|
+| `volume_profile.x__accumulate__mutmut_4` | `if bar.volume <= 0.0` 的 `<=` → `<` | 差集只有 `volume == 0.0`：此时累加项是 `0.0 * 典型价 == 0.0`，分桶总额与"跳过"**逐位相同**，`totals` 不变（负成交量两个分支都会跳过） |
+| `volume_profile.x__to_zones__mutmut_27` | `LiquidationZone(...)` 整条构造调用 | 同一位置上共 10 个变异体，9 个已被"整对象相等"杀死；剩下的这个产出的 zone 与原始**字段完全相同**（`price/notional_usd/side/quality/source` 逐一相等，测试断言的是完整对象），无可观测差异 |
 
 **回退**：Phase 1 = 删 `binance_futures.py` + 还原 `market.py`/`funding_flow.py`/`btc.py` 三处；
 `engine/` 与既有判定规则零影响。Phase 2 = 关掉 `fuel_source` 即回到现状。

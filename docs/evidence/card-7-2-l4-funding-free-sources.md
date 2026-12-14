@@ -2,7 +2,7 @@
 # 证据 · card-7-2-l4-funding-free-sources
 
 - card: docs/task-cards/card-7-2-l4-funding-free-sources.md
-- card_sha256: f5153db8b8aae2950f07530616d89c6bafe63f9c783875c4360e440790543551
+- card_sha256: e8665e90834c65f125d45ca1c1ead3ecc7dafd6eaf21ad088d8f3ce439da97fd
 - tool_version: 1
 - result: pass
 
@@ -16,6 +16,9 @@
 | 6 | 适配器填出 `market.funding` 后 `data_gaps` **不含 `capital`** | `uv run pytest tests/test_adapters_market_data.py -q --no-cov -k capital` | 0 | pass | 9ee9203ef08eee18 |
 | 7 | 单源失败不整体失败（funding 挂、OI 在） | `uv run pytest tests/test_adapters_market_data.py -q --no-cov -k partial` | 0 | pass | 9ee9203ef08eee18 |
 | 8 | 全量测试 / 类型 / Lint / 契约全绿 | `uv run pytest -q` | 0 | pass | 9ee9203ef08eee18 |
+| 9 | volume profile 分桶口径正确（含边界与不足根数时返回空） | `uv run pytest tests/test_sources_volume_profile.py -q --no-cov` | 0 | pass | 9ee9203ef08eee18 |
+| 10 | 代理 zone 带 `source="volume_profile"`、`quality="MEDIUM"` | `uv run pytest tests/test_adapters_market_data.py -q --no-cov -k fuel_source` | 0 | pass | 9ee9203ef08eee18 |
+| 11 | `fuel_source` 开关默认 `snapshot`（不改变既有行为） | `uv run pytest tests/test_instrument_params_io.py -q --no-cov -k fuel_source` | 0 | pass | 9ee9203ef08eee18 |
 
 ## 输出摘要
 
@@ -69,6 +72,27 @@
 - rootdir: <root>
 
 ### 8. 全量测试 / 类型 / Lint / 契约全绿
+- exit: 0
+- sha256: 9ee9203ef08eee1898aefd8e055159c9b05d85b9b622f41a46ff38c7c6ca8e64
+- ============================= test session starts =============================
+- platform win32 -- Python 3.11.18, pytest-9.2.0, pluggy-1.7.0
+- rootdir: <root>
+
+### 9. volume profile 分桶口径正确（含边界与不足根数时返回空）
+- exit: 0
+- sha256: 9ee9203ef08eee1898aefd8e055159c9b05d85b9b622f41a46ff38c7c6ca8e64
+- ============================= test session starts =============================
+- platform win32 -- Python 3.11.18, pytest-9.2.0, pluggy-1.7.0
+- rootdir: <root>
+
+### 10. 代理 zone 带 `source="volume_profile"`、`quality="MEDIUM"`
+- exit: 0
+- sha256: 9ee9203ef08eee1898aefd8e055159c9b05d85b9b622f41a46ff38c7c6ca8e64
+- ============================= test session starts =============================
+- platform win32 -- Python 3.11.18, pytest-9.2.0, pluggy-1.7.0
+- rootdir: <root>
+
+### 11. `fuel_source` 开关默认 `snapshot`（不改变既有行为）
 - exit: 0
 - sha256: 9ee9203ef08eee1898aefd8e055159c9b05d85b9b622f41a46ff38c7c6ca8e64
 - ============================= test session starts =============================

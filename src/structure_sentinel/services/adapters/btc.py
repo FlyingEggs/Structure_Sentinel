@@ -30,7 +30,12 @@ from structure_sentinel.models.contracts import (
     TradingConstraints,
 )
 from structure_sentinel.models.errors import SnapshotValidationError
-from structure_sentinel.models.market import FundingFlowSnapshot, MarketSnapshot
+from structure_sentinel.models.market import (
+    FUEL_SOURCE_VOLUME_PROFILE,
+    FundingFlowSnapshot,
+    LiquidationZone,
+    MarketSnapshot,
+)
 from structure_sentinel.services.adapters.wiring import (
     SourceFactory,
     build_source,
@@ -52,6 +57,7 @@ from structure_sentinel.services.sources.coinglass import (
 )
 from structure_sentinel.services.sources.fred import FredClient
 from structure_sentinel.services.sources.http import HttpTransport, HttpxTransport
+from structure_sentinel.services.sources.volume_profile import build_zones
 from structure_sentinel.services.thresholds import DEFAULT_THRESHOLDS
 
 _LOGGER = logging.getLogger(__name__)
@@ -127,12 +133,17 @@ class CryptoAdapter:
     def fetch_engine_input(self) -> EngineInput:
         """拉取一次行情并装配成引擎输入（含 K 线 / 宏观 / 事件 / 资金面）。"""
         snapshot = self._source().fetch()
-        market = replace(snapshot, funding=self._funding(snapshot.funding))
+        bars = self._bars()
+        market = replace(
+            snapshot,
+            funding=self._funding(snapshot.funding),
+            zones=self._zones(snapshot, bars),
+        )
         return EngineInput(
             market=market,
             constraints=self.constraints,
             quality=self._quality(snapshot),
-            bars=self._bars(),
+            bars=bars,
             macro=self._macro(),
             events=self.event_windows(),
         )
@@ -231,16 +242,55 @@ class CryptoAdapter:
         )
 
     def _bars(self) -> tuple[PriceBar, ...]:
-        """最近 K 线：条数取 ``max(bars_required, 2×确认根数)``。"""
+        """最近 K 线：条数取 ``max(bars_required, 2×确认根数)``；用成交密集区时再补足回看窗口。"""
         needed = max(
             self._params.bars_required,
             BARS_BUFFER * DEFAULT_THRESHOLDS.bars_confirmation,
         )
+        if self._params.fuel_source == FUEL_SOURCE_VOLUME_PROFILE:
+            needed = max(needed, self._params.fuel_lookback_bars)
         try:
             return _binance_client().fetch_klines(self._params.symbol, limit=needed)
         except DataSourceError as exc:
             _LOGGER.warning("K 线不可用，L6/L0.5 本轮不生效：%s", exc)
             return ()
+
+    def _zones(
+        self, snapshot: MarketSnapshot, bars: tuple[PriceBar, ...]
+    ) -> tuple[LiquidationZone, ...]:
+        """L3 燃料来源开关：默认用快照里的热图，``volume_profile`` 才换代理。
+
+        代理结果由 ``volume_profile`` 自报 ``source``/``quality``，
+        并在日志里留痕——绝不让"成交换手量"看起来像"待爆仓的强平单"。
+        """
+        match self._params.fuel_source:
+            case "volume_profile":
+                return self._profile_zones(snapshot, bars)
+            case _:
+                return snapshot.zones
+
+    def _profile_zones(
+        self, snapshot: MarketSnapshot, bars: tuple[PriceBar, ...]
+    ) -> tuple[LiquidationZone, ...]:
+        zones = build_zones(
+            bars,
+            snapshot.price,
+            bins=self._params.fuel_bins,
+            lookback_bars=self._params.fuel_lookback_bars,
+        )
+        if not zones:
+            _LOGGER.warning(
+                "成交密集区不可用（K 线不足 %d 根或价格区间退化），L3 本轮燃料为空；"
+                "不伪造清算区",
+                self._params.fuel_bins,
+            )
+            return ()
+        _LOGGER.info(
+            "L3 燃料改用成交密集区代理（source=volume_profile, quality=MEDIUM）："
+            "%d 个价格桶，非清算热图",
+            len(zones),
+        )
+        return zones
 
     def _macro(self) -> MacroState | None:
         """宏观三序列：任一缺失只让该字段为 ``None``，不整体失败。"""

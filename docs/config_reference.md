@@ -35,6 +35,22 @@
 | `anchor_symbols` | string[] | 非空字符串 | `["DXY","NDX","US10Y"]` | 第 0 层相关性锚 |
 | `blackout_events` | string[] | 非空字符串 | `["FOMC","CPI","NFP"]` | 第 10 层黑名单事件名 |
 | `discipline` | object | 见 §4 | 见 §4 | 第 9 层纪律参数 |
+| `fuel_source` | string | `snapshot/volume_profile/coinglass` | `snapshot` | 第 3 层燃料来源；`volume_profile` = 成交密集区代理（见 §3.1） |
+| `fuel_bins` | integer | `(1, 500]` | `24` | 成交密集区分桶数（仅 `volume_profile` 生效） |
+| `fuel_lookback_bars` | integer | `(1, 1000]` | `168` | 成交密集区回看根数（同时决定 K 线请求上限） |
+
+### 3.1 燃料口径：清算热图 vs 成交密集区（**别混为一谈**）
+
+| 来源 | 是什么 | 时间性 | 本仓如何标注 |
+|---|---|---|---|
+| 清算热图（CoinGlass / 快照） | **待爆仓的强制平仓量** | 还没发生（将来的市价单） | `fuel_source="snapshot"`；zone 的 `source` 由数据源给 |
+| 成交密集区（volume profile） | **已成交的换手量**（量 × 典型价） | 已经发生（过去的成交） | `fuel_source="volume_profile"`；zone 一律 `source="volume_profile"`、`quality="MEDIUM"` |
+
+- 引擎按 `FUEL_QUALITY_WEIGHT={"HIGH":1.0,"MEDIUM":0.7,"LOW":0.4}` 给代理数据打折，
+  面板标题也会改口成"成交密集带"，不会渲染成"清算区"。
+- 代理的 `side` 只是方向标签：**现价上方 → `short`，下方 → `long`**，不代表那里真有清算单。
+- 数据不足（可用 K 线 < `fuel_bins`、价格区间退化、缺 `high`/`low`）时返回**空燃料**，
+  绝不硬造 zone；`fuel_source="snapshot"`（默认）行为与 Phase 1 完全一致。
 
 > **待解锁**（卡 4-2 落地后再写入本文件，届时本表同步扩充）：
 > `currency`、`bars_required`、`reduce_on_high_surprise`、`blackout_minutes_before/after`、

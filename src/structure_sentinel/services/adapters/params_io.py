@@ -19,6 +19,7 @@ from typing import Any
 
 from structure_sentinel.models.contracts import DisciplineParams, InstrumentParams
 from structure_sentinel.models.errors import SnapshotValidationError
+from structure_sentinel.models.market import FUEL_SOURCES
 
 WHERE = "instrument_params"
 
@@ -39,6 +40,9 @@ _INT_FIELDS = frozenset(
         "bars_required",
         "blackout_minutes_before",
         "blackout_minutes_after",
+        # 卡 7-2 Phase 2：成交量分布分桶（拍脑袋的值必须可调、可审计）
+        "fuel_bins",
+        "fuel_lookback_bars",
     }
 )
 _BOOL_FIELDS = frozenset(
@@ -53,6 +57,8 @@ _CHOICES: dict[str, frozenset[str]] = {
     "stop_method": frozenset({"TECHNICAL", "ATR", "FIXED"}),
     "target_method": frozenset({"NEXT_FUEL"}),
     "weekly_trend_method": frozenset({"MA60", "MA200"}),
+    # 卡 7-2 Phase 2：L3 燃料来源（snapshot=真热图；volume_profile=成交密集区代理）
+    "fuel_source": frozenset(FUEL_SOURCES),
 }
 _RANGES: dict[str, tuple[float, float]] = {
     "max_leverage": (0.0, 10.0),
@@ -61,6 +67,9 @@ _RANGES: dict[str, tuple[float, float]] = {
     "stop_distance_pct": (0.0, 1.0),
     "atr_multiplier": (0.0, 10.0),
     "fuel_max_distance_pct": (0.0, 100.0),
+    # 分桶 0 会除零；回看窗口不能超过 Binance 单次上限 1000
+    "fuel_bins": (1, 500),
+    "fuel_lookback_bars": (1, 1000),
 }
 
 
