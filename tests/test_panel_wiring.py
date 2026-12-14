@@ -7,12 +7,13 @@
 
 from __future__ import annotations
 
-from structure_sentinel.models.analysis import OddsInputs
+from structure_sentinel.models.analysis import OddsInputs, OddsView
 from structure_sentinel.models.market import (
     EventPricing,
     FundingFlowSnapshot,
     LiquidationZone,
     MarketSnapshot,
+    Scenario,
 )
 from structure_sentinel.services.event_pricing import classify_event_pricing
 from structure_sentinel.services.fuel_structure import analyze_fuel
@@ -20,7 +21,7 @@ from structure_sentinel.services.funding_flow import classify_flow
 from structure_sentinel.services.odds import assess_odds
 from structure_sentinel.services.panel import build_panel
 from structure_sentinel.services.scenarios import evaluate_scenarios
-from structure_sentinel.services.thresholds import resolve_thresholds
+from structure_sentinel.services.thresholds import Thresholds, resolve_thresholds
 
 PRICE = 100.0
 ZONES = (
@@ -38,6 +39,7 @@ FUNDING = FundingFlowSnapshot(
     short_liquidation_share=0.7,
     cvd=-2.0e8,
     etf_net_flow_usd=-1.0e7,
+    etf_net_flow_positive_days=0,
 )
 # 阈值整体上调：0.95 落在 0.99 之下 → 定价结论随之改变
 OVERRIDES = {"priced_probability": 0.99, "partial_probability": 0.98}
@@ -124,3 +126,76 @@ def test_panel_carries_snapshot_identity_and_disclaimer() -> None:
     assert panel.as_of == snapshot.as_of
     assert panel.price == PRICE
     assert panel.disclaimer
+
+
+# —— 卡 5：`thresholds` 必须真的传进**每一步**（四步各有自己的阈值键）——
+
+# 四个"阈值敏感"的输入：默认阈值与覆盖阈值下结论必须不同
+SENSITIVE_ZONES = (
+    LiquidationZone(
+        price=110.0, notional_usd=100_000_000.0, side="short", top_address_share=0.45
+    ),
+    LiquidationZone(price=90.0, notional_usd=400_000_000.0, side="long"),
+)
+SENSITIVE_SCENARIOS = (
+    Scenario(label="inline", probability=0.6, price_low=95.0, price_high=105.0),
+    Scenario(label="hot", probability=0.4, price_low=105.0, price_high=115.0),
+)
+SENSITIVE_OVERRIDES = {
+    "priced_probability": 0.99,
+    "partial_probability": 0.98,
+    "funding_neutral_band": 0.5,  # 费率 -2% 落在中性带内 → 不再是"negative"
+    "squeeze_short_liquidation_share": 0.8,  # 0.7 < 0.8 → squeeze 变 False
+    "top_address_concentration": 0.4,  # 0.45 ≥ 0.4 → 多一条集中度 note
+    "baseline_probability": 0.7,  # 0.6 < 0.7 → 基准情景不过半
+    "zone_window_pct": 15.0,  # 10% 距离也进窗口 → 告警打开
+}
+
+
+def _sensitive_snapshot() -> MarketSnapshot:
+    """四个步骤的输入都对阈值敏感的那份快照。"""
+    return MarketSnapshot(
+        as_of="2026-01-06T00:00:00Z",
+        price=PRICE,
+        change_24h_pct=-1.5,
+        event=EVENT,
+        funding=FUNDING,
+        zones=SENSITIVE_ZONES,
+        scenarios=SENSITIVE_SCENARIOS,
+        threshold_overrides=SENSITIVE_OVERRIDES,
+    )
+
+
+def _odds_for(snapshot: MarketSnapshot, thresholds: Thresholds) -> OddsView:
+    """用给定阈值把第五步的输入重算一遍（避免在断言里重复构造）。"""
+    return assess_odds(
+        OddsInputs(
+            price=snapshot.price,
+            change_24h_pct=snapshot.change_24h_pct,
+            pricing=classify_event_pricing(EVENT, thresholds),
+            fuel=analyze_fuel(SENSITIVE_ZONES, PRICE, thresholds),
+            flow=classify_flow(FUNDING, thresholds),
+            scenarios=evaluate_scenarios(SENSITIVE_SCENARIOS, PRICE, thresholds),
+        ),
+        thresholds,
+    )
+
+
+def test_overridden_thresholds_reach_every_step() -> None:
+    """四步各自的阈值键都要生效（丢掉 thresholds = 悄悄用默认值判）。"""
+    snapshot = _sensitive_snapshot()
+    strict = resolve_thresholds(SENSITIVE_OVERRIDES)
+    default = resolve_thresholds(None)
+
+    panel = build_panel(snapshot)
+
+    assert panel.flow == classify_flow(FUNDING, strict)
+    assert panel.fuel == analyze_fuel(SENSITIVE_ZONES, PRICE, strict)
+    assert panel.scenarios == evaluate_scenarios(SENSITIVE_SCENARIOS, PRICE, strict)
+    assert panel.odds == _odds_for(snapshot, strict)
+
+    # 与"用默认阈值重算"的结果必须不同 —— 否则上面的相等抓不住"没传阈值"
+    assert panel.flow != classify_flow(FUNDING, default)
+    assert panel.fuel != analyze_fuel(SENSITIVE_ZONES, PRICE, default)
+    assert panel.scenarios != evaluate_scenarios(SENSITIVE_SCENARIOS, PRICE, default)
+    assert panel.odds != _odds_for(snapshot, default)

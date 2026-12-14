@@ -57,7 +57,11 @@ BATCHES: dict[str, Batch] = {
     ),
     "batch2": Batch(
         sources=(f"{SRC}/services/panel.py",),
-        tests=("tests/test_panel.py", "tests/test_panel_wiring.py"),
+        tests=(
+            "tests/test_panel.py",
+            "tests/test_panel_wiring.py",
+            "tests/test_panel_render.py",
+        ),
     ),
     "batch4": Batch(
         sources=(f"{SRC}/services/snapshot_io.py",),

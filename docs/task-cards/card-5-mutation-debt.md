@@ -1,6 +1,6 @@
 # 卡 5 · 变异债务清零（387 → 0）
 
-- **状态**：🚧 进行中（已清零：批 2 / 6 / 10a / 11 / 14 / 16 / **18**；批 17 47→29；批 1+3 待修）
+- **状态**：🚧 进行中（已清零：批 6 / 10a / 11 / 14 / 16 / **18**；批 17 47→29；批 2 复核 40→3 等价；批 1+3 待修）
 - **前置**：无（但建议在 4-2 之前先做批次 1，先把小模块清干净）
 - **方案依据**：`docs/architecture.md` §10.4
 - **纪律**：禁止 `pytest.skip` / `xfail` / 删断言 / mock 被测逻辑；等价变异体只能**改实现结构**，不能写假测试。
@@ -32,7 +32,7 @@
 | 批次 | 范围 | 目标 | 实测进度 |
 |---|---|---|---|
 | 批 1 | `http.py` + `sources/__init__.py` + `coinglass.py` | 47 → 0 | **已测：298 → 274 个变异体 / 83 → 26 存活**（what-where 常量抽离 + 35 例精确契约测试后；函数级残：`_map_funding` 7、`_zone_of` 5、`get_json` 4、`_map_zones` 3、`_map_price` 3、其余各 1） |
-| 批 2 | `panel.py` | 49 → 0 | ✅ **0 存活**（补 5 例"编排接线"测试：阈值敏感快照 + 逐节等于直接调用） |
+| 批 2 | `panel.py` | 49 → 0 | ⚠️ **复核（2026-12-14）**：当前测试集实测 **40 存活**（原记录与代码/测试演进脱节）→ 补逐行文案契约 + 四步阈值敏感快照后 **40 → 3**（3 个等价，见 §3.8） |
 | 批 4 | `snapshot_io.py` | 170 → 0 | 待跑 |
 | 批 5 | `api/cli.py` | 75 → 0 | 待跑（argparse 类变异体全部杀死，不豁免） |
 | 批 6 | `adapters/{btc,eth,__init__}.py` | → 0 | ✅ **129 个 / 0 存活**（42s） |
@@ -214,6 +214,44 @@ commodity `constraints` 13、`_seat_totals` 12、commodity `fetch_engine_input` 
 **仍剩 29 的归属**：`translate_order` 11 + `_attempt` 2 = **13 个是卡 4-x 存量**（本轮未动）；
 `_funding` 7 + `_profile_zones` 9 = **16 个是本项目近期新增代码的细节**
 （多为日志参数/构造细节，class 方法变异体在 Windows 控制台下拿不到 span，需下一轮换 Linux 复现）。
+
+### 3.8 批 2（`panel.py`）复核：40 → 3（3 个等价）（2026-12-14）
+
+**先说结论**：卡上原写"批 2 = 0 存活"，但用**当前测试集**重跑是 **40 存活**——
+不是回归，而是原始记录与后来的代码/测试演进脱节（`_fuel_titles` 等新分支 + 旧断言太弱）。
+这一轮把它重新量准并压到 **3**。
+
+| 函数 | 存活 | 根因 |
+|---|---|---|
+| `build_panel` | 7 | 四步的 `thresholds` 参数被丢掉时，旧 wiring 快照的 override 只影响第 ① 步 → 其余三步"丢/不丢"结果相同 |
+| `render_json` | 6 | 只断言"能 parse"，不校验 `ensure_ascii` / `indent` |
+| `_fuel_lines` | 6 | 金标样本上下两档来源相同 → 标题改写看不出；`""` 结尾行没断言 |
+| `_odds_lines` | 5 | 告警分支 / "无"距离 / "未触发"行没断言 |
+| `render_text` | 3 | 首行格式、空行、`"\n".join` 分隔符没断言 |
+| `_pricing_lines` / `_flow_lines` / `_baseline_line` | 各 3 | "跳过"分支与回退行没断言 |
+| `_scenario_lines` / `_pct` | 各 2 | 空情景回退、"无"分支没断言 |
+
+**打法（三条，都可复用）**
+
+1. **整列表 / 整字符串相等，而不是 `in text`**：新增 `tests/test_panel_render.py`（22 例）——
+   五节逐行、六个 None/缺失分支（无事件 / 无资金 / 无燃料 / 无情景 / 区间缺一半 / 无告警）、
+   `_pct` 两分支、`render_json` 用 `json.dumps(asdict(p), ensure_ascii=False, indent=2)`
+   精确重算 + 中文不转义 + 两格缩进、`render_text` 首行/空行/五节顺序/免责区/无 CR。
+2. **让阈值"每步都敏感"**：`test_panel_wiring.py` 新增 `SENSITIVE_OVERRIDES`
+   （同时改 `funding_neutral_band` / `squeeze_short_liquidation_share` / `top_address_concentration` /
+   `baseline_probability` / `zone_window_pct`），断言 `panel.X == 用 strict 阈值直接调用`
+   **且** `!= 用默认阈值直接调用` —— 后者才是抓"没传 thresholds"的关键。
+3. **混合来源**：只有一侧是 `volume_profile` 时断言 `_fuel_lines` 的**两行标题**都要改口
+   （上下都用代理 / 只有上方 / 只有下方，三种都测）。
+
+**剩 3 个（等价，记录理由）**
+
+| 变异体 | 位置 | 为什么等价 |
+|---|---|---|
+| `build_panel #40` / `#43` | `OddsInputs(pricing=…, scenarios=…)` 的实参 | `assess_odds` **从未读取** `pricing` 与 `scenarios`（预留位）；改写成别的值/None 结果一致。彻底消除要删 `OddsInputs` 两个字段 → 会动 `engine/pipeline.py`，而卡 §7 禁改公开接口 → **留作后续清理卡** |
+| `render_json #2` | `json.dumps(...)` 整条调用 | 同一 span 上 4 个变异体已杀 3 个；剩下这个在**精确相等断言**下输出逐字节相同 |
+
+**结果**：40 → **3**（3 个均记录为等价）。
 
 ## 6. CI 变异任务（2026-10-13 落地）
 
