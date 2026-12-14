@@ -16,6 +16,7 @@ from structure_sentinel.models.market import MarketSnapshot
 from structure_sentinel.services.adapters import btc as btc_module
 from structure_sentinel.services.adapters import get_params
 from structure_sentinel.services.adapters.btc import BtcAdapter
+from structure_sentinel.services.decision import data_gaps
 from structure_sentinel.services.snapshot_io import load_snapshot
 from structure_sentinel.services.sources import DataSourceError
 from structure_sentinel.services.sources.binance import BinanceClient
@@ -545,3 +546,117 @@ def test_translate_order_reports_incomplete_plan(
 
     assert error.value.field == "trade_plan"
     assert error.value.detail == "适配器收到不完整计划：缺少入场价或仓位"
+
+
+# —— 卡 7-2：L4 资金面接线（免费合约源 → market.funding）——
+class _Futures:
+    """离线合约替身：默认全部成功，可指定某一项抛错。"""
+
+    def __init__(self, *, boom: str | None = None) -> None:
+        self._boom = boom
+        self.calls: list[str] = []
+
+    def _maybe_boom(self, name: str) -> None:
+        self.calls.append(name)
+        if name == self._boom:
+            raise DataSourceError(f"boom.{name}")
+
+    def funding_rate(self, symbol: str, **_: object) -> float:
+        self._maybe_boom("funding_rate")
+        return -0.0035
+
+    def open_interest_usd(self, symbol: str, **_: object) -> tuple[float, ...]:
+        self._maybe_boom("open_interest_usd")
+        return (5_000_000_000.0, 5_100_000_000.0)
+
+    def taker_delta(self, symbol: str, **_: object) -> float:
+        self._maybe_boom("taker_delta")
+        return -12_000_000.0
+
+    def taker_ratio(self, symbol: str, **_: object) -> float:
+        self._maybe_boom("taker_ratio")
+        return 0.92
+
+    def long_short_ratio(self, symbol: str, **_: object) -> float:
+        self._maybe_boom("long_short_ratio")
+        return 2.18
+
+
+class _FailingFutures(_Futures):
+    """五项全失败：验证「退回快照」而不是整段 funding 变 None。"""
+
+    def funding_rate(self, symbol: str, **_: object) -> float:
+        raise DataSourceError("boom.funding_rate")
+
+    def open_interest_usd(self, symbol: str, **_: object) -> tuple[float, ...]:
+        raise DataSourceError("boom.open_interest_usd")
+
+    def taker_delta(self, symbol: str, **_: object) -> float:
+        raise DataSourceError("boom.taker_delta")
+
+    def taker_ratio(self, symbol: str, **_: object) -> float:
+        raise DataSourceError("boom.taker_ratio")
+
+    def long_short_ratio(self, symbol: str, **_: object) -> float:
+        raise DataSourceError("boom.long_short_ratio")
+
+
+def test_capital_filled_from_free_futures(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """免费合约源填出 funding：费率/买卖差(代理)/OI 变化/多空比都要对上。"""
+    monkeypatch.setattr(btc_module, "_futures_client", _Futures)
+
+    funding = _adapter(sample_snapshot_path).fetch_engine_input().market.funding
+
+    assert funding is not None
+    assert funding.funding_rate == pytest.approx(-0.0035)
+    assert funding.cvd == pytest.approx(-12_000_000.0)
+    assert funding.cvd_proxy is True
+    assert funding.open_interest_usd == pytest.approx(5_100_000_000.0)
+    assert funding.open_interest_change_pct == pytest.approx(2.0)
+    assert funding.long_short_ratio == pytest.approx(2.18)
+    assert funding.taker_buy_sell_ratio == pytest.approx(0.92)
+    # 免费源拿不到的两项必须留 None（不许填 0）
+    assert funding.short_liquidation_share is None
+    assert funding.etf_net_flow_usd is None
+    assert funding.etf_net_flow_positive_days is None
+
+
+def test_capital_partial_failure_keeps_others(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """单源失败只让该字段为 None（费率挂了，OI 与买卖差照常）。"""
+    monkeypatch.setattr(
+        btc_module, "_futures_client", lambda: _Futures(boom="funding_rate")
+    )
+
+    funding = _adapter(sample_snapshot_path).fetch_engine_input().market.funding
+
+    assert funding is not None
+    assert funding.funding_rate is None
+    assert funding.open_interest_usd == pytest.approx(5_100_000_000.0)
+    assert funding.cvd == pytest.approx(-12_000_000.0)
+
+
+def test_capital_total_failure_falls_back_to_snapshot(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """合约源全线失败 → 退回快照里的 funding（付费源可能已提供）。"""
+    monkeypatch.setattr(btc_module, "_futures_client", _FailingFutures)
+
+    funding = _adapter(sample_snapshot_path).fetch_engine_input().market.funding
+
+    assert funding is not None
+    assert funding.short_liquidation_share == pytest.approx(0.67)
+
+
+def test_capital_gap_disappears_when_funding_present(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """funding 有数据 → ``data_gaps`` 不再报 capital（加密的 L4 走 market.funding）。"""
+    monkeypatch.setattr(btc_module, "_futures_client", _Futures)
+
+    engine_input = _adapter(sample_snapshot_path).fetch_engine_input()
+
+    assert "capital" not in data_gaps(engine_input, asset_class="CRYPTO")

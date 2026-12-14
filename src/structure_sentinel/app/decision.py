@@ -80,7 +80,7 @@ def run_decision(request: DecisionRequest) -> DecisionView:
         transport=request.transport,
         clock=request.clock,
     )
-    gaps = data_gaps(engine_input)
+    gaps = data_gaps(engine_input, asset_class=adapter.params.asset_class)
     state = _load_state(request.state_dir, request.instrument)
     now = (request.clock or utc_now)()
     plan = run_pipeline(engine_input, adapter.params, trade_state=state, now=now)

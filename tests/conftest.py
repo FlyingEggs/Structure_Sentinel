@@ -69,9 +69,33 @@ class _OfflineBinance:
         raise DataSourceError(f"offline.klines.{symbol}")
 
 
+class _OfflineFutures:
+    """离线合约替身：资金面每一项都失败（由适配器留 None 并告警）。"""
+
+    def funding_rate(self, symbol: str, **_: object) -> float:
+        raise DataSourceError(f"offline.funding.{symbol}")
+
+    def open_interest_usd(self, symbol: str, **_: object) -> tuple[float, ...]:
+        raise DataSourceError(f"offline.oi.{symbol}")
+
+    def taker_delta(self, symbol: str, **_: object) -> float:
+        raise DataSourceError(f"offline.taker.{symbol}")
+
+    def taker_ratio(self, symbol: str, **_: object) -> float:
+        raise DataSourceError(f"offline.taker_ratio.{symbol}")
+
+    def long_short_ratio(self, symbol: str, **_: object) -> float:
+        raise DataSourceError(f"offline.long_short.{symbol}")
+
+
 def _offline_binance() -> _OfflineBinance:
     """离线 Binance 客户端（断言期不触网）。"""
     return _OfflineBinance()
+
+
+def _offline_futures() -> _OfflineFutures:
+    """离线合约客户端（卡 7-2：L4 取数一律失败，测试不触网）。"""
+    return _OfflineFutures()
 
 
 def _offline_fred(transport: object) -> _OfflineFred:
@@ -86,6 +110,7 @@ def offline_market_data(monkeypatch: pytest.MonkeyPatch) -> None:
     需要的用例可以再用 ``monkeypatch.setattr(btc, "_binance_client", ...)`` 覆盖回桩数据。
     """
     monkeypatch.setattr(btc_adapter, "_binance_client", _offline_binance)
+    monkeypatch.setattr(btc_adapter, "_futures_client", _offline_futures)
     monkeypatch.setattr(btc_adapter, "_fred_client", _offline_fred)
     monkeypatch.setattr(btc_adapter, "_fred_key", _offline_key)
 
