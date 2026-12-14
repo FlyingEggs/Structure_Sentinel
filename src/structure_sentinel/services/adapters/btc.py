@@ -13,7 +13,9 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
+from typing import TypeVar
 
 from structure_sentinel.models.contracts import (
     DataQuality,
@@ -28,7 +30,7 @@ from structure_sentinel.models.contracts import (
     TradingConstraints,
 )
 from structure_sentinel.models.errors import SnapshotValidationError
-from structure_sentinel.models.market import MarketSnapshot
+from structure_sentinel.models.market import FundingFlowSnapshot, MarketSnapshot
 from structure_sentinel.services.adapters.wiring import (
     SourceFactory,
     build_source,
@@ -36,6 +38,12 @@ from structure_sentinel.services.adapters.wiring import (
 )
 from structure_sentinel.services.sources import DataSourceError, MarketDataSource
 from structure_sentinel.services.sources.binance import BinanceClient
+from structure_sentinel.services.sources.binance_futures import (
+    BinanceFuturesClient,
+)
+from structure_sentinel.services.sources.binance_futures import (
+    change_pct as _futures_change_pct,
+)
 from structure_sentinel.services.sources.calendar import FredCalendar
 from structure_sentinel.services.sources.coinglass import (
     CoinGlassConfig,
@@ -117,10 +125,11 @@ class CryptoAdapter:
         return self._params
 
     def fetch_engine_input(self) -> EngineInput:
-        """拉取一次行情并装配成引擎输入（含 K 线 / 宏观 / 事件，缺则留空不伪造）。"""
+        """拉取一次行情并装配成引擎输入（含 K 线 / 宏观 / 事件 / 资金面）。"""
         snapshot = self._source().fetch()
+        market = replace(snapshot, funding=self._funding(snapshot.funding))
         return EngineInput(
-            market=snapshot,
+            market=market,
             constraints=self.constraints,
             quality=self._quality(snapshot),
             bars=self._bars(),
@@ -186,6 +195,40 @@ class CryptoAdapter:
     def _market_transport(self) -> HttpTransport:
         """K 线/宏观复用手头的 HTTP 传输（真实运行即 httpx，测试可注入替身）。"""
         return self._transport if self._transport is not None else _default_transport()
+
+    def _funding(
+        self, fallback: FundingFlowSnapshot | None
+    ) -> FundingFlowSnapshot | None:
+        """用免费合约源覆盖快照里的资金面；拿不到的字段留 ``None``（不继承假值）。
+
+        卡 7-2：免费源给不了「强平占比」与「ETF 净流入」，所以这两项恒为 ``None``，
+        由 ``services.funding_flow`` 降级说明——绝不填 0 冒充"无流入"。
+        全线失败时退回快照里的 funding（付费源可能已提供）。
+        """
+        client = _futures_client()
+        symbol = self._params.symbol
+        rate = _attempt(lambda: client.funding_rate(symbol), "资金费率")
+        oi = _attempt(lambda: client.open_interest_usd(symbol), "持仓量")
+        delta = _attempt(lambda: client.taker_delta(symbol), "主动买卖差")
+        ratio = _attempt(lambda: client.taker_ratio(symbol), "taker 买卖比")
+        long_short = _attempt(lambda: client.long_short_ratio(symbol), "多空比")
+        if (
+            rate is None
+            and oi is None
+            and delta is None
+            and ratio is None
+            and long_short is None
+        ):
+            return fallback
+        return FundingFlowSnapshot(
+            funding_rate=rate,
+            cvd=delta,
+            cvd_proxy=True,
+            open_interest_usd=None if oi is None else oi[-1],
+            open_interest_change_pct=None if oi is None else _futures_change_pct(oi),
+            long_short_ratio=long_short,
+            taker_buy_sell_ratio=ratio,
+        )
 
     def _bars(self) -> tuple[PriceBar, ...]:
         """最近 K 线：条数取 ``max(bars_required, 2×确认根数)``。"""
@@ -255,6 +298,23 @@ def _default_transport() -> HttpTransport:
 def _binance_client() -> BinanceClient:
     """K 线客户端工厂（测试在此打桩，避免真网络）。"""
     return BinanceClient()
+
+
+def _futures_client() -> BinanceFuturesClient:
+    """合约资金面客户端工厂（测试在此打桩，避免真网络）。"""
+    return BinanceFuturesClient()
+
+
+T = TypeVar("T")
+
+
+def _attempt(call: Callable[[], T], label: str) -> T | None:
+    """单个数据项取数：失败只让该项为 None 并告警，不整体失败。"""
+    try:
+        return call()
+    except DataSourceError as exc:
+        _LOGGER.warning("合约%s不可用，L4 该项留空：%s", label, exc)
+        return None
 
 
 def _fred_client(transport: HttpTransport) -> FredClient:

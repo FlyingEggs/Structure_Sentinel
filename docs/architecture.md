@@ -408,7 +408,7 @@ def run_pipeline(inp: EngineInput, params: InstrumentParams, th: Thresholds) -> 
 | L1 | `params.timeframe` | 无决策 | — |
 | L2 | `market.event` | `{priced_in, surprise_risk}` | HIGH + 配置 |
 | L3 | `market.zones/price` | `{bias, asymmetry}` | — |
-| L4 | `market.funding` | `{sustainability, score}` | — |
+| L4 | `market.funding`（加密）/ `capital`（股票/金属/商品） | `{sustainability, score}` | 缺数据 → `conflict`（卡 7-2） |
 | L5 | L3+L4+L2 | `{odds_ratio, pass}` | 门槛未过 |
 | L6 | 价格行为 + 成交量 | `{confirmed, signals}` | `WAIT_CONFIRMATION` |
 | L7 | L5 + constraints + params | `{size_pct, leverage, risk_amount}` | — |
@@ -506,7 +506,7 @@ def run_pipeline(inp: EngineInput, params: InstrumentParams, th: Thresholds) -> 
 |---|---|---|---|---|
 | Coinglass | BTC/ETH 清算热图/费率/CVD | 实时 | 套餐限流 + 短缓存 | 现有 |
 | Binance 公共行情 | BTC/ETH 1h K 线（`data-api.binance.vision`，**无 key**） | 实时 | 1200 req/min；失败降级为 `bars=()` | 7-1 ✅ |
-| Binance（合约） | 费率/基差/OI | 实时 | 1200 req/min | 后续 |
+| Binance 合约（`fapi`） | 资金费率 / 持仓量 / taker 买卖差 / 多空比 | 实时 | 权重按端点；失败只让该项为 `None` | 7-2 ✅ |
 | Hyperliquid | OI | 实时 | 按 API | 后续 |
 | GEX/期权链 | 美股 Gamma | 盘中 | 按套餐 | 4-5 |
 | ETF 流向 | 加密/美股/黄金 | 日频 | 按 API | 后续 |

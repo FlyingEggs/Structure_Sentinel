@@ -93,12 +93,17 @@ class _StubAdapter:
 
 
 def test_data_gaps_lists_every_missing_input(sample_snapshot_path: Path) -> None:
-    """file 模式只填 market/constraints/quality：其余五项必须如实上报缺失。"""
+    """file 模式只填 market/constraints/quality：其余四项如实上报。
+
+    卡 7-2：加密的 L4 输入是 ``market.funding``，而样本快照自带 funding，
+    所以 ``capital`` **不再**算缺口（L4 有数据）。真正的 L4 缺口见
+    ``test_crypto_capital_gap_follows_market_funding``。
+    """
     engine_input = build_engine_input(
         snapshot_path=sample_snapshot_path, source="file", instrument="btc"
     )
 
-    assert data_gaps(engine_input) == ("macro", "state", "bars", "events", "capital")
+    assert data_gaps(engine_input) == ("macro", "state", "bars", "events")
 
 
 def test_file_mode_fills_exactly_three_fields(sample_snapshot_path: Path) -> None:
@@ -477,7 +482,7 @@ def test_run_decision_returns_no_trade_with_reason(sample_snapshot_path: Path) -
     assert view.decision == "NO_TRADE"
     assert view.no_trade_reason == "L5_ODDS_BELOW_THRESHOLD"
     assert view.gate_status == "APPROVE"
-    assert view.data_gaps == ("macro", "state", "bars", "events", "capital")
+    assert view.data_gaps == ("macro", "state", "bars", "events")
 
 
 @pytest.mark.parametrize(
@@ -734,15 +739,28 @@ def test_now_after_fetch_ordering(
 
 
 def test_all_none_model_counts_as_gap(sample_snapshot_path: Path) -> None:
-    """全字段为默认值的模型等于"没提供"：否则金属的空 CapitalFlow 会被漏报。"""
+    """全字段为默认值的模型等于"没提供"：否则金属的空 CapitalFlow 会被漏报。
+
+    卡 7-2：``capital`` 是**非加密品种**的 L4 口径，所以要显式按非加密判定；
+    加密看的是 ``market.funding``（见 ``test_crypto_capital_gap_follows_market_funding``）。
+    """
     market = load_snapshot(sample_snapshot_path)
 
     empty_capital = EngineInput(market=market, capital=CapitalFlow())
     filled_capital = EngineInput(market=market, capital=CapitalFlow(etf_flow=0.0))
 
-    assert "capital" in data_gaps(empty_capital)
-    assert "capital" not in data_gaps(filled_capital)  # 0 是有效数据
+    assert "capital" in data_gaps(empty_capital, asset_class="US_STOCK")
+    assert "capital" not in data_gaps(filled_capital, asset_class="US_STOCK")
     assert "macro" in data_gaps(EngineInput(market=market, macro=MacroState()))
+
+
+def test_crypto_capital_gap_follows_market_funding(sample_snapshot_path: Path) -> None:
+    """加密的 L4 缺口看 ``market.funding``：没有 funding 才报 capital。"""
+    with_funding = load_snapshot(sample_snapshot_path)
+    without_funding = replace(with_funding, funding=None)
+
+    assert "capital" not in data_gaps(EngineInput(market=with_funding))
+    assert "capital" in data_gaps(EngineInput(market=without_funding))
 
 
 def test_plan_out_rejected(

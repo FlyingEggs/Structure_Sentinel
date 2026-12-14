@@ -226,5 +226,23 @@ uv run python -m structure_sentinel.api --plan --fail-on-reject --snapshot data/
 | 事件日历 | FRED `release/dates`（`release_id` 10=CPI、50=NFP、101=FOMC）+ OPEX 算法 | 每月第 3 个周五 20:00 UTC 为期权到期，纯算法生成 |
 | `FRED_API_KEY` | 环境变量 | **只从环境读**，缺失时 `macro` 与 `events` 降级为空并在 `data_gaps` 显式列出；**禁止**写进仓库/日志/fixture |
 
+### 11.6 L4 资金面（卡 7-2）
+
+| 项 | 值 | 说明 |
+|---|---|---|
+| 资金费率 | `fapi/v1/premiumIndex.lastFundingRate` | 小数（`-0.0035` = -0.35%），负值=空头付费 |
+| 持仓量 | `futures/data/openInterestHist.sumOpenInterestValue` | **USD 名义额**（不是币数）；`limit=2` 才算得出变化率 |
+| CVD（代理） | `futures/data/takerlongshortRatio` 的 `Σ(buyVol − sellVol)` | **代理**，`FundingFlowSnapshot.cvd_proxy=True` 标记 |
+| 多空比 | `futures/data/globalLongShortAccountRatio.longShortRatio` | 账户口径（>1 表示多头账户更多） |
+| **拿不到的两项** | 强平占比、ETF 净流入 | 免费源没有 → 字段留 `None`，判定层降级 `conflict`（不许填 0） |
+
+`data_gaps` 的 `capital` 一项按品种口径取：
+
+- **加密**：L4 的输入是 `market.funding`，有它就**不算缺**；
+- **股票/金属/商品**：L4 的输入是 `EngineInput.capital`（`CapitalFlow`）。
+
+> 免费源全线失败时：`market.funding` 退回快照里的值（付费源可能已提供）；
+> 快照也没有 → `data_gaps` 报 `capital`，且 L4 输出 `conflict`（附"缺 X"说明）。
+
 > FRED 只给日期不给时刻，窗口时刻按发布惯例补齐：CPI/NFP `13:30Z`（30 分钟），FOMC `19:00Z`（60 分钟）。
 > 这三行是**口径常量**（`services/sources/calendar.py` 的 `DEFAULT_TIMES_UTC`），不是观测值。

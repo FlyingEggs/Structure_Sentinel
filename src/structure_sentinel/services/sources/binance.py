@@ -108,15 +108,29 @@ class BinanceClient:
         """拉最近 ``limit`` 根 K 线（升序）；重试用尽后抛 ``DataSourceError``。"""
         params = {"symbol": symbol, "interval": interval, "limit": str(limit)}
         url = f"{self._base_url}{KLINES_PATH}"
-        last: DataSourceError | None = None
-        for _ in range(self._attempts):
-            try:
-                return map_bars(
-                    self._transport.get_raw(url, params=params, headers=ACCEPT_JSON)
-                )
-            except DataSourceError as exc:
-                last = exc
-        raise last if last is not None else DataSourceError(f"{WHERE} 取数失败")
+        return map_bars(
+            fetch_json(self._transport, url, params=params, attempts=self._attempts)
+        )
+
+
+def fetch_json(
+    transport: JsonTransport,
+    url: str,
+    *,
+    params: Mapping[str, str],
+    attempts: int = DEFAULT_ATTEMPTS,
+) -> Any:
+    """GET 任意 JSON（数组或对象）并重试；失败抛**最后一次**的 ``DataSourceError``。
+
+    卡 7-2：合约端点也返回数组，所以把「重试 + 头部」收敛到这一处，避免每个客户端抄一遍。
+    """
+    last: DataSourceError | None = None
+    for _ in range(attempts):
+        try:
+            return transport.get_raw(url, params=params, headers=ACCEPT_JSON)
+        except DataSourceError as exc:
+            last = exc
+    raise last if last is not None else DataSourceError(f"{WHERE} 取数失败")
 
 
 def map_bars(payload: object) -> tuple[PriceBar, ...]:

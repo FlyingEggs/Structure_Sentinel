@@ -43,13 +43,28 @@ class LiquidationZone:
 
 @dataclass(frozen=True, slots=True)
 class FundingFlowSnapshot:
-    """资金流向快照：费率、爆仓结构、CVD 与 ETF 流向。"""
+    """资金流向快照：费率、爆仓结构、CVD 与 ETF 流向。
 
-    funding_rate: float
-    short_liquidation_share: float
-    cvd: float
-    etf_net_flow_usd: float
-    etf_net_flow_positive_days: int = 0
+    卡 7-2：免费源（Binance 合约公共端点）**没有**「强平占比」与「ETF 净流入」，
+    所以这两组字段改为 Optional —— 缺失时 ``classify_flow`` 必须降级成
+    ``conflict``（"缺 X，无法定性"），**禁止**拿 0 冒充"无流入"。
+
+    新增的 OI / 多空比 / taker 买卖比是免费源额外给的事实，
+    当前只进 ``reasons``（人工复核用），**不参与判定**——阈值怎么定要先有回测数据。
+    """
+
+    funding_rate: float | None = None
+    short_liquidation_share: float | None = None
+    cvd: float | None = None
+    etf_net_flow_usd: float | None = None
+    etf_net_flow_positive_days: int | None = None
+    # —— 卡 7-2：免费合约源额外可得的事实（进 reasons，不进判定）——
+    open_interest_usd: float | None = None
+    open_interest_change_pct: float | None = None
+    long_short_ratio: float | None = None
+    taker_buy_sell_ratio: float | None = None
+    # ``cvd`` 是否来自 taker 买卖差代理（免费源拿不到逐笔 CVD），审计要看这个
+    cvd_proxy: bool = False
 
 
 @dataclass(frozen=True, slots=True)

@@ -10,6 +10,9 @@ from structure_sentinel.services.funding_flow import (
     classify_flow,
 )
 
+# 降级路径固定两句：缺失说明 + 人工复核（不含任何"已有数据"时）
+DEGRADED_REASON_COUNT = 2
+
 
 def _funding(
     rate: float, share: float, cvd: float, etf: float, days: int = 0
@@ -56,6 +59,7 @@ def test_neutral_band_boundary_is_not_repayment() -> None:
         short_liquidation_share=0.67,
         cvd=-1_000_000.0,
         etf_net_flow_usd=0.0,
+        etf_net_flow_positive_days=0,
     )
 
     verdict = classify_flow(funding)
@@ -70,6 +74,7 @@ def test_repayment_reason_mentions_repayment_nature() -> None:
         short_liquidation_share=0.67,
         cvd=-12_000_000.0,
         etf_net_flow_usd=-350_000_000.0,
+        etf_net_flow_positive_days=0,
     )
 
     verdict = classify_flow(funding)
@@ -216,3 +221,161 @@ def test_accumulation_reasons_are_exact() -> None:
         "ETF 净流入 200,000,000 美元，且已连续 2 日为净流入。",
         "结论：这是建仓，续航取决于主动买盘是否延续。",
     )
+
+
+# —— 卡 7-2：L4 降级语义（缺数据不许硬判）——
+def test_missing_short_liquidation_degrades_to_conflict() -> None:
+    """免费源没有强平占比与 ETF 净流入 → 必须 conflict，并说明缺什么。"""
+    funding = FundingFlowSnapshot(
+        funding_rate=-0.0035,
+        cvd=-12_000_000.0,
+        cvd_proxy=True,
+    )
+
+    verdict = classify_flow(funding)
+
+    assert verdict.label == "conflict"
+    assert any("空单爆仓占比" in reason for reason in verdict.reasons)
+    assert any("ETF 净流入" in reason for reason in verdict.reasons)
+
+
+def test_degraded_reason_lists_available_facts() -> None:
+    """降级时要把「有数据」的那几项如实列出（OI / 多空比 / taker 代理）。"""
+    funding = FundingFlowSnapshot(
+        funding_rate=0.0001,
+        cvd=5_000_000.0,
+        cvd_proxy=True,
+        open_interest_usd=5_050_000_000.0,
+        open_interest_change_pct=2.0,
+        long_short_ratio=2.1766,
+        taker_buy_sell_ratio=1.5,
+    )
+
+    text = " | ".join(classify_flow(funding).reasons)
+
+    assert "合约主动买卖差（taker 代理） 5,000,000" in text
+    assert "持仓量 5,050,000,000 美元（区间变化 +2.00%）" in text
+    assert "多空账户比 2.18" in text
+    assert "taker 买卖比 1.50" in text
+    assert "请人工复核，不要用单一指标给上涨定性。" in text
+
+
+def test_degraded_never_claims_no_flow() -> None:
+    """降级话术里不许出现"无流入/无爆仓"这类把缺失当成 0 的表述。"""
+    funding = FundingFlowSnapshot(funding_rate=0.0001)
+
+    text = " | ".join(classify_flow(funding).reasons)
+
+    assert "无流入" not in text
+    assert "无爆仓" not in text
+
+
+def test_complete_data_lists_extra_signals() -> None:
+    """数据齐全时，OI / 多空比作为补充事实出现在最后（不参与结论）。"""
+    funding = FundingFlowSnapshot(
+        funding_rate=-0.0035,
+        short_liquidation_share=0.67,
+        cvd=-12_000_000.0,
+        etf_net_flow_usd=-350_000_000.0,
+        etf_net_flow_positive_days=0,
+        open_interest_usd=5_050_000_000.0,
+        long_short_ratio=2.18,
+    )
+
+    reasons = classify_flow(funding).reasons
+
+    assert reasons[0].startswith("资金费率 -0.3500%")
+    assert any("持仓量 5,050,000,000" in reason for reason in reasons)
+    assert any("多空账户比 2.18" in reason for reason in reasons)
+
+
+def test_empty_snapshot_is_degraded_not_silent() -> None:
+    """全空快照（免费源全挂）→ conflict，且缺失说明逐字钉死。"""
+    verdict = classify_flow(FundingFlowSnapshot())
+
+    assert verdict.label == "conflict"
+    assert verdict.reasons == (
+        "缺 资金费率、空单爆仓占比、合约 CVD、ETF 净流入、ETF 连续净流入天数，"
+        "无法判定是还债还是建仓（免费源不提供强平占比与 ETF 净流入）。",
+        "请人工复核，不要用单一指标给上涨定性。",
+    )
+
+
+# —— 卡 7-2 变异加固：五项缺一不可（逐项 parametrize，杀「or→and」与「漏检某项」）——
+COMPLETE: dict[str, object] = {
+    "funding_rate": 0.0001,
+    "short_liquidation_share": 0.20,
+    "cvd": 5_000_000.0,
+    "etf_net_flow_usd": 200_000_000.0,
+    "etf_net_flow_positive_days": 2,
+}
+
+
+@pytest.mark.parametrize("missing", sorted(COMPLETE))
+def test_each_missing_field_alone_degrades(missing: str) -> None:
+    """**任意一项**缺失都必须降级（漏检任一项 = 允许在缺数据时硬判）。"""
+    payload = {**COMPLETE, missing: None}
+
+    verdict = classify_flow(FundingFlowSnapshot(**payload))  # type: ignore[arg-type]  # reason: 逐项注入 None
+
+    assert verdict.label == "conflict"
+    assert verdict.reasons[0].startswith("缺 ")
+
+
+def test_degraded_reason_lists_missing_fields_in_order() -> None:
+    """缺失说明按固定顺序列出（费率 → 爆仓 → CVD → ETF → 天数）。"""
+    verdict = classify_flow(FundingFlowSnapshot(funding_rate=0.0001))
+
+    assert verdict.reasons[0] == (
+        "缺 空单爆仓占比、合约 CVD、ETF 净流入、ETF 连续净流入天数，"
+        "无法判定是还债还是建仓（免费源不提供强平占比与 ETF 净流入）。"
+    )
+
+
+@pytest.mark.parametrize(
+    ("facts", "expected"),
+    [
+        ({"funding_rate": 0.0001}, "已有数据：资金费率 +0.0100%。"),
+        ({"cvd": -1234.0}, "已有数据：合约 CVD -1,234。"),
+        (
+            {"cvd": -1234.0, "cvd_proxy": True},
+            "已有数据：合约主动买卖差（taker 代理） -1,234。",
+        ),
+        (
+            {"open_interest_usd": 5_000_000_000.0},
+            "已有数据：持仓量 5,000,000,000 美元。",
+        ),
+        (
+            {"open_interest_usd": 5_000_000_000.0, "open_interest_change_pct": -1.5},
+            "已有数据：持仓量 5,000,000,000 美元（区间变化 -1.50%）。",
+        ),
+        ({"long_short_ratio": 2.1766}, "已有数据：多空账户比 2.18。"),
+        ({"taker_buy_sell_ratio": 0.9166}, "已有数据：taker 买卖比 0.92。"),
+    ],
+)
+def test_each_available_fact_is_rendered(
+    facts: dict[str, object], expected: str
+) -> None:
+    """降级时**每一项**有数据的事实都要如实列出（漏一项 = 少一条审计线索）。"""
+    verdict = classify_flow(FundingFlowSnapshot(**facts))  # type: ignore[arg-type]  # reason: 逐项注入事实
+
+    assert expected in verdict.reasons
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        {},
+        {"funding_rate": 0.0001},
+        {"cvd": 1.0},
+        {"open_interest_usd": 1.0},
+        {"long_short_ratio": 1.0},
+        {"taker_buy_sell_ratio": 1.0},
+    ],
+)
+def test_no_fact_is_rendered_when_absent(facts: dict[str, object]) -> None:
+    """没数据的项**不许**出现「已有数据」行（严禁把缺失写成 0/空值）。"""
+    verdict = classify_flow(FundingFlowSnapshot(**facts))  # type: ignore[arg-type]  # reason: 逐项注入事实
+
+    facts_lines = [r for r in verdict.reasons if r.startswith("已有数据：")]
+    assert len(facts_lines) == len(facts)

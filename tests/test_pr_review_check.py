@@ -19,6 +19,9 @@ if str(ROOT) not in sys.path:
 pr_check: Any = importlib.import_module("scripts.pr_review_check")
 
 TODAY = date(2026, 12, 13)
+# 豁免用例必须与墙上时钟无关：``main()`` 内部读 date.today()，
+# 若用 TODAY 作到期日，测试只在当天通过（卡 7-2 现场踩到：跨零点即红）。
+FAR_FUTURE = date(2099, 12, 31)
 EXPECTED_PR = 7
 EXPECTED_PAGES = 2
 BOT = "coderabbitai[bot]"
@@ -215,10 +218,14 @@ def test_threads_group_replies_under_root() -> None:
 def test_waived_thread_prints_waived(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """豁免期内：跳过该线程并打印 WAIVED。"""
+    """豁免期内：跳过该线程并打印 WAIVED。
+
+    到期日必须用「远未来」而不是 ``TODAY``：``main()`` 内部读 ``date.today()``，
+    写成 ``TODAY`` 只在当天通过，第二天就变成"已过期"——那是日期依赖的假测试。
+    """
     waivers = tmp_path / "waivers.txt"
     waivers.write_text(
-        f"1\t{TODAY.isoformat()}\t暂时接受（有后续卡）\n", encoding="utf-8"
+        f"1\t{FAR_FUTURE.isoformat()}\t暂时接受（有后续卡）\n", encoding="utf-8"
     )
 
     transport = FakeTransport([comment(1)])

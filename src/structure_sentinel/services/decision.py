@@ -38,6 +38,11 @@ _GAP_LAYERS: dict[str, str] = {
     "events": "L10",
     "capital": "L4",
 }
+# 卡 7-2：L4 的输入按品种口径不同 ——
+# - 加密：引擎读 ``market.funding``（FundingFlowSnapshot：费率/爆仓/CVD/ETF）
+# - 股票/金属/商品：引擎侧用 ``EngineInput.capital``（CapitalFlow：GEX/ETF 口径）
+# gap 名统一叫 ``capital``（表示"L4 没数据"），但取值来源按 asset_class 切换。
+CRYPTO_ASSET_CLASS = "CRYPTO"
 
 
 def gap_layers(gaps: tuple[str, ...]) -> tuple[str, ...]:
@@ -89,13 +94,32 @@ def build_engine_input(  # noqa: PLR0913  # reason: 公开入口，3 个注入�
     )
 
 
-def data_gaps(engine_input: EngineInput) -> tuple[str, ...]:
-    """列出**未提供**的输入（顺序固定，便于断言与证据复现）。"""
-    gaps = [name for name in _GAP_FIELDS if _value_of(engine_input, name) is None]
+def data_gaps(
+    engine_input: EngineInput, *, asset_class: str = CRYPTO_ASSET_CLASS
+) -> tuple[str, ...]:
+    """列出**未提供**的输入（顺序固定，便于断言与证据复现）。
+
+    ``capital`` 这一项按品种口径取：加密看 ``market.funding``（L4 的真实输入），
+    其它品种看 ``EngineInput.capital``——只看一个会让另一类品种永远误报或漏报。
+    """
+    gaps = [
+        name
+        for name in _GAP_FIELDS
+        if name != "capital" and _value_of(engine_input, name) is None
+    ]
+    if _l4_missing(engine_input, asset_class):
+        gaps.append("capital")
     # L0.5 由引擎自己从 bars 推导（pipeline._market_state），有 bars 就不算缺 state
     if "bars" not in gaps and "state" in gaps:
         gaps.remove("state")
     return tuple(gaps)
+
+
+def _l4_missing(engine_input: EngineInput, asset_class: str) -> bool:
+    """L4 是否真的没数据（加密看 ``market.funding``，其它看 ``capital``）。"""
+    if asset_class == CRYPTO_ASSET_CLASS:
+        return engine_input.market.funding is None
+    return _value_of(engine_input, "capital") is None
 
 
 def _value_of(engine_input: EngineInput, name: str) -> object | None:

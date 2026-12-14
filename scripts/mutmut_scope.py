@@ -206,6 +206,19 @@ BATCHES: dict[str, Batch] = {
             "tests/test_instrument_params_io.py",
         ),
     ),
+    # 卡 7-2：L4 免费资金面（合约端点 + 缺数据降级）
+    "batch15": Batch(
+        sources=(
+            f"{SRC}/services/sources/binance_futures.py",
+            f"{SRC}/services/funding_flow.py",
+        ),
+        tests=(
+            "tests/test_sources_binance_futures.py",
+            "tests/test_funding_flow.py",
+            "tests/test_adapters_market_data.py",
+            "tests/test_decision.py",
+        ),
+    ),
 }
 
 # 夜间默认只跑"尚未清零"的批次；已清零的批次留给手动 dispatch
