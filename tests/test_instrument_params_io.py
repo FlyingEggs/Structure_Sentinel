@@ -340,3 +340,161 @@ def test_fuel_shape_upper_bounds_are_inclusive(
     params = load_instrument_params(_write(tmp_path, {key: value}), base=BTC_PARAMS)
 
     assert getattr(params, key) == value
+
+
+# —— 卡 5：每个枚举键的**每个**取值都要被接受，且只接受这些取值 ——
+
+CHOICES: dict[str, tuple[str, ...]] = {
+    "asset_class": ("CRYPTO", "US_STOCK", "COMMODITY", "METAL", "FX", "INDEX"),
+    "timeframe": ("INTRADAY", "SWING", "TREND"),
+    "stop_method": ("TECHNICAL", "ATR", "FIXED"),
+    "target_method": ("NEXT_FUEL",),
+    "weekly_trend_method": ("MA60", "MA200"),
+    "fuel_source": FUEL_SOURCES,
+}
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [(key, value) for key, values in CHOICES.items() for value in values],
+)
+def test_every_choice_value_is_accepted(tmp_path: Path, key: str, value: str) -> None:
+    """枚举里少写一个取值就等于悄悄禁用它，所以逐值钉住。"""
+    params = load_instrument_params(_write(tmp_path, {key: value}), base=BTC_PARAMS)
+
+    assert getattr(params, key) == value
+
+
+@pytest.mark.parametrize("key", sorted(CHOICES))
+def test_every_choice_key_rejects_unknown(tmp_path: Path, key: str) -> None:
+    """每个枚举键都必须拒绝未知值（且报错列出合法集合）。"""
+    with pytest.raises(SnapshotValidationError) as error:
+        load_instrument_params(_write(tmp_path, {key: "nope"}), base=BTC_PARAMS)
+
+    assert error.value.field == f"instrument_params.{key}"
+    assert error.value.detail == f"必须是 {sorted(CHOICES[key])!r} 之一"
+
+
+INT_FIELDS = (
+    "time_stop_days",
+    "bars_required",
+    "blackout_minutes_before",
+    "blackout_minutes_after",
+    "fuel_bins",
+    "fuel_lookback_bars",
+)
+
+
+@pytest.mark.parametrize("key", INT_FIELDS)
+def test_integer_fields_reject_float_and_negative(tmp_path: Path, key: str) -> None:
+    """整数键既不吃小数也不吃负数（两类错误文案都要精确）。"""
+    with pytest.raises(SnapshotValidationError) as error:
+        load_instrument_params(_write(tmp_path, {key: 1.5}), base=BTC_PARAMS)
+    assert error.value.detail == "必须是整数"
+
+    with pytest.raises(SnapshotValidationError) as error:
+        load_instrument_params(_write(tmp_path, {key: -1}), base=BTC_PARAMS)
+    assert error.value.detail == "不能为负数"
+
+
+STR_FIELDS = ("instrument", "symbol", "exchange", "currency")
+
+
+@pytest.mark.parametrize("key", STR_FIELDS)
+def test_string_fields_reject_empty(tmp_path: Path, key: str) -> None:
+    """空字符串不是合法标识（否则 symbol="" 会一路传到交易所）。"""
+    with pytest.raises(SnapshotValidationError) as error:
+        load_instrument_params(_write(tmp_path, {key: ""}), base=BTC_PARAMS)
+
+    assert error.value.detail == "必须是非空字符串"
+
+
+BOOL_FIELDS = (
+    "reduce_on_high_surprise",
+    "dxy_rising_block_long",
+    "programmatic_report_filed",
+)
+
+
+@pytest.mark.parametrize("key", BOOL_FIELDS)
+def test_boolean_fields_accept_each_value(tmp_path: Path, key: str) -> None:
+    """三个布尔键的 true/false 都要能写入（漏一个就等于写不进配置）。"""
+    for value in (True, False):
+        params = load_instrument_params(_write(tmp_path, {key: value}), base=BTC_PARAMS)
+        assert getattr(params, key) is value
+
+
+@pytest.mark.parametrize("key", BOOL_FIELDS)
+def test_boolean_fields_reject_int(tmp_path: Path, key: str) -> None:
+    """1/0 不是布尔值。"""
+    with pytest.raises(SnapshotValidationError) as error:
+        load_instrument_params(_write(tmp_path, {key: 1}), base=BTC_PARAMS)
+
+    assert error.value.detail == "必须是布尔值"
+
+
+TUPLE_FIELDS = ("anchor_symbols", "blackout_events")
+
+
+@pytest.mark.parametrize("key", TUPLE_FIELDS)
+def test_tuple_fields_reject_non_list_and_bad_items(tmp_path: Path, key: str) -> None:
+    """字符串 / 含非字符串项的数组都必须被拒。"""
+    with pytest.raises(SnapshotValidationError) as error:
+        load_instrument_params(_write(tmp_path, {key: "DXY"}), base=BTC_PARAMS)
+    assert error.value.detail == "必须是字符串数组"
+
+    with pytest.raises(SnapshotValidationError) as error:
+        load_instrument_params(_write(tmp_path, {key: ["DXY", 1]}), base=BTC_PARAMS)
+    assert error.value.detail == "必须是非空字符串"
+
+
+@pytest.mark.parametrize("key", TUPLE_FIELDS)
+def test_tuple_fields_accept_and_preserve_order(tmp_path: Path, key: str) -> None:
+    """顺序必须保留（锚定资产的顺序会影响后续判定）。"""
+    params = load_instrument_params(
+        _write(tmp_path, {key: ["B", "A"]}), base=BTC_PARAMS
+    )
+
+    assert getattr(params, key) == ("B", "A")
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("max_leverage", 10.0),
+        ("max_risk_per_trade_pct", 0.05),
+        ("max_position_pct", 1.0),
+        ("stop_distance_pct", 1.0),
+        ("atr_multiplier", 10.0),
+        ("fuel_max_distance_pct", 100.0),
+    ],
+)
+def test_every_range_upper_bound_is_inclusive(
+    tmp_path: Path, key: str, value: float
+) -> None:
+    """每个有区间的浮点键都要能吃满上界（界写错就等于悄悄收紧风控）。"""
+    params = load_instrument_params(_write(tmp_path, {key: value}), base=BTC_PARAMS)
+
+    assert getattr(params, key) == pytest.approx(value)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("max_leverage", 0.0),
+        ("max_risk_per_trade_pct", 0.0),
+        ("max_position_pct", 0.0),
+        ("stop_distance_pct", 0.0),
+        ("atr_multiplier", -1.0),
+        ("fuel_max_distance_pct", 0.0),
+    ],
+)
+def test_every_range_lower_bound_is_exclusive(
+    tmp_path: Path, key: str, value: float
+) -> None:
+    """下界是开区间：0 / 负数一律拒（0 会把风控变成"不许交易"却不报错）。"""
+    with pytest.raises(SnapshotValidationError) as error:
+        load_instrument_params(_write(tmp_path, {key: value}), base=BTC_PARAMS)
+
+    assert error.value.field == f"instrument_params.{key}"
+    assert error.value.detail.startswith("必须位于 (")

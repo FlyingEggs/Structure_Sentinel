@@ -23,6 +23,7 @@ from structure_sentinel.services.sources import DataSourceError
 from structure_sentinel.services.sources.binance import BinanceClient
 from structure_sentinel.services.sources.fred import FredClient
 from structure_sentinel.services.sources.http import HttpxTransport
+from structure_sentinel.services.sources.volume_profile import build_zones
 from structure_sentinel.services.thresholds import DEFAULT_THRESHOLDS
 
 NOW = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
@@ -551,15 +552,15 @@ def test_translate_order_reports_incomplete_plan(
 
 # —— 卡 7-2：L4 资金面接线（免费合约源 → market.funding）——
 class _Futures:
-    """离线合约替身：默认全部成功，可指定某一项抛错。"""
+    """离线合约替身：默认全部成功，可指定一项或多项抛错。"""
 
-    def __init__(self, *, boom: str | None = None) -> None:
-        self._boom = boom
+    def __init__(self, *, boom: str | tuple[str, ...] | None = None) -> None:
+        self._boom = {boom} if isinstance(boom, str) else set(boom or ())
         self.calls: list[str] = []
 
     def _maybe_boom(self, name: str) -> None:
         self.calls.append(name)
-        if name == self._boom:
+        if name in self._boom:
             raise DataSourceError(f"boom.{name}")
 
     def funding_rate(self, symbol: str, **_: object) -> float:
@@ -661,6 +662,94 @@ def test_capital_gap_disappears_when_funding_present(
     engine_input = _adapter(sample_snapshot_path).fetch_engine_input()
 
     assert "capital" not in data_gaps(engine_input, asset_class="CRYPTO")
+
+
+# —— 卡 5：`_funding` 的"单源失败/单源存活"矩阵（逐个源、逐字段钉死）——
+
+FUTURES_SOURCES = (
+    "funding_rate",
+    "open_interest_usd",
+    "taker_delta",
+    "taker_ratio",
+    "long_short_ratio",
+)
+# 失败源 → 因此变 None 的字段（其余字段仍必须有值）
+BLANKED_BY_FAILURE: dict[str, tuple[str, ...]] = {
+    "funding_rate": ("funding_rate",),
+    "open_interest_usd": ("open_interest_usd", "open_interest_change_pct"),
+    "taker_delta": ("cvd",),
+    "taker_ratio": ("taker_buy_sell_ratio",),
+    "long_short_ratio": ("long_short_ratio",),
+}
+# 免费源能填出的字段 → 期望值（与 `_Futures` 的返回值一一对应）
+EXPECTED_FIELDS: dict[str, float] = {
+    "funding_rate": -0.0035,
+    "cvd": -12_000_000.0,
+    "open_interest_usd": 5_100_000_000.0,
+    "open_interest_change_pct": 2.0,
+    "long_short_ratio": 2.18,
+    "taker_buy_sell_ratio": 0.92,
+}
+# 每个源在告警里的中文标签（`_attempt` 的 `label`；改错就等于审计线索对不上号）
+LABEL_BY_SOURCE: dict[str, str] = {
+    "funding_rate": "资金费率",
+    "open_interest_usd": "持仓量",
+    "taker_delta": "主动买卖差",
+    "taker_ratio": "taker 买卖比",
+    "long_short_ratio": "多空比",
+}
+
+
+@pytest.mark.parametrize("boom", FUTURES_SOURCES)
+def test_each_single_source_failure_blanks_only_that_field(
+    sample_snapshot_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    boom: str,
+) -> None:
+    """任一项挂掉只让**它**变 None，其余五项照常（并留下带标签的告警）。"""
+    monkeypatch.setattr(btc_module, "_futures_client", lambda: _Futures(boom=boom))
+
+    with caplog.at_level(
+        logging.WARNING, logger="structure_sentinel.services.adapters.btc"
+    ):
+        funding = _adapter(sample_snapshot_path).fetch_engine_input().market.funding
+
+    assert funding is not None
+    blanked = BLANKED_BY_FAILURE[boom]
+    for field, expected in EXPECTED_FIELDS.items():
+        value = getattr(funding, field)
+        if field in blanked:
+            assert value is None, f"{field} 应当在 {boom} 挂掉时为 None"
+        else:
+            assert value == pytest.approx(expected), f"{field} 不应受 {boom} 影响"
+    assert any(boom in record.getMessage() for record in caplog.records)
+    assert any(
+        f"合约{LABEL_BY_SOURCE[boom]}不可用" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+@pytest.mark.parametrize("keep", FUTURES_SOURCES)
+def test_only_one_source_alive_still_builds_funding(
+    sample_snapshot_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    keep: str,
+) -> None:
+    """只剩一项能用也要如实建对象（不能因为"大部分挂了"就退回快照）。"""
+    boom = tuple(source for source in FUTURES_SOURCES if source != keep)
+    monkeypatch.setattr(btc_module, "_futures_client", lambda: _Futures(boom=boom))
+
+    funding = _adapter(sample_snapshot_path).fetch_engine_input().market.funding
+
+    assert funding is not None
+    blanked = set(BLANKED_BY_FAILURE[keep])
+    for field, expected in EXPECTED_FIELDS.items():
+        value = getattr(funding, field)
+        if field in blanked:
+            assert value == pytest.approx(expected)
+        else:
+            assert value is None
 
 
 # —— 卡 7-2 Phase 2：L3 燃料来源开关（默认 snapshot 不变，代理自报来源）——
@@ -786,19 +875,69 @@ def test_fuel_source_volume_profile_too_few_bars_is_empty(
     assert engine_input.market.zones == ()
 
 
+def _packed_profile_bars() -> tuple[PriceBar, ...]:
+    """24 根 K 线只落在 12 个价位上：非空桶数(12) ≠ 分桶数(24)。
+
+    只有两个数不相等，才测得出"日志里写错变量"这类变异。
+    """
+    bins = _profile_bins()
+    return tuple(
+        PriceBar(
+            close=47_800.0 + BIN_WIDTH * (index // 2) + BIN_WIDTH / 2,
+            volume=1.0,
+            high=47_800.0 + BIN_WIDTH * (index // 2) + BIN_WIDTH / 2,
+            low=47_800.0 + BIN_WIDTH * (index // 2) + BIN_WIDTH / 2,
+        )
+        for index in range(bins)
+    )
+
+
 def test_fuel_source_volume_profile_logs_proxy_nature(
     sample_snapshot_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """日志必须留痕：这一轮用的是代理，不是清算热图。"""
-    monkeypatch.setattr(
-        btc_module, "_binance_client", lambda: _BarBinance(_profile_bars())
+    """日志必须留痕：用的是代理、不是清算热图，且桶数写的是"非空桶数"。"""
+    bars = _packed_profile_bars()
+    snapshot = load_snapshot(sample_snapshot_path)
+    expected = build_zones(
+        bars,
+        snapshot.price,
+        bins=_profile_bins(),
+        lookback_bars=_profile_lookback(),
     )
+    # 前提：非空桶数必须与分桶数不同，否则测不出"写错变量"
+    assert 0 < len(expected) < _profile_bins()
+    monkeypatch.setattr(btc_module, "_binance_client", lambda: _BarBinance(bars))
+
+    with caplog.at_level(
+        logging.INFO, logger="structure_sentinel.services.adapters.btc"
+    ):
+        zones = _profile_adapter(sample_snapshot_path).fetch_engine_input().market.zones
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert len(zones) == len(expected)
+    assert any("成交密集区代理" in message for message in messages)
+    assert any("非清算热图" in message for message in messages)
+    assert any(f"{len(expected)} 个价格桶" in message for message in messages)
+    assert not any("成交密集区不可用" in message for message in messages)
+
+
+def test_fuel_source_volume_profile_empty_logs_reason(
+    sample_snapshot_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """拿不到代理时必须说清原因与期望根数，且**不能**留 INFO 的"代理生效"痕迹。"""
+    monkeypatch.setattr(btc_module, "_binance_client", lambda: _BarBinance(()))
 
     with caplog.at_level(
         logging.INFO, logger="structure_sentinel.services.adapters.btc"
     ):
         _profile_adapter(sample_snapshot_path).fetch_engine_input()
 
-    assert any("成交密集区代理" in record.getMessage() for record in caplog.records)
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("成交密集区不可用" in message for message in messages)
+    assert any("不伪造清算区" in message for message in messages)
+    assert any(f"不足 {_profile_bins()} 根" in message for message in messages)
+    assert not any("成交密集区代理" in message for message in messages)
