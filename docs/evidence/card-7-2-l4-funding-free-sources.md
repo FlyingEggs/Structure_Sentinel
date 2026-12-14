@@ -2,7 +2,7 @@
 # 证据 · card-7-2-l4-funding-free-sources
 
 - card: docs/task-cards/card-7-2-l4-funding-free-sources.md
-- card_sha256: e8665e90834c65f125d45ca1c1ead3ecc7dafd6eaf21ad088d8f3ce439da97fd
+- card_sha256: 8ef49b1f606f31415bcda9eced0dadc3bd1f6b2a99b395ec9d316484508d9266
 - tool_version: 1
 - result: pass
 

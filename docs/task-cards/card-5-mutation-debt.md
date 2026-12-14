@@ -1,6 +1,6 @@
 # 卡 5 · 变异债务清零（387 → 0）
 
-- **状态**：🚧 进行中（批 6 / 批 11 已清零；批 1+3 已测量待修）
+- **状态**：🚧 进行中（已清零：批 2 / 6 / 10a / 11 / 14 / 16 / **18**；批 17 47→29；批 1+3 待修）
 - **前置**：无（但建议在 4-2 之前先做批次 1，先把小模块清干净）
 - **方案依据**：`docs/architecture.md` §10.4
 - **纪律**：禁止 `pytest.skip` / `xfail` / 删断言 / mock 被测逻辑；等价变异体只能**改实现结构**，不能写假测试。
@@ -44,6 +44,9 @@
 | 批 12 | `app/decision.py` + `services/decision.py` | → 0 | 待跑（卡 7-1 复跑时仍见 43 个存活，见卡 7-1 §10.3） |
 | 批 13 | `sources/{binance,calendar,fred}.py` + `adapters/btc.py`（K 线/宏观/日历接线） | → 0 | ✅ **557 个 / 1 存活**（唯一存活为等价：`time(h, )` ≡ `time(h, 0)`），见卡 7-1 §10.3 |
 | 批 14 | `models/ports.py` + `adapters/__init__.py` + `execution/order_translator.py`（端口位移） | → 0 | ✅ **58 个 / 0 存活**（首轮 2 个"假幸存"：测试集漏选 `test_instrument_params_snapshot.py`，补上后清零） |
+| 批 16 | `services/sources/volume_profile.py`（卡 7-2 Phase 2 新增） | → 0 | **90 个 / 2 个等价**（见卡 7-2 §8.9） |
+| 批 17 | `adapters/btc.py`（L3 燃料开关 + `_funding` 接线） | → 0 | 见 §3.7 |
+| 批 18 | `services/adapters/params_io.py` | → 0 | ✅ **184 个 / 0 存活**（见 §3.6） |
 
 ## 2. 收窄配方（已验证可用，实测 3–5 分钟/批）
 
@@ -168,6 +171,49 @@ commodity `constraints` 13、`_seat_totals` 12、commodity `fetch_engine_input` 
 **判断**：这批尾巴主要是「参数被替换为 `None` 但只影响错误文案」的等价类（例如
 `_data_of(payload, None)`、`_require_int` ↔ `_require_number` 在 `positive_days=0` 时数值相等）。
 彻底消除需要继续把**字段名/参数位置**也常量化，收益递减；建议与 §3.4 的 CI 复跑一起收尾。
+
+### 3.6 批 18（`params_io`）→ **0 存活** ✅（2026-12-14）
+
+`batch18`：`services/adapters/params_io.py`，**184 个变异体**，测试 = `test_instrument_params_io.py` + `test_instrument_params_snapshot.py`。
+
+**打法（可复制到其它"配置/校验"模块）**：不再只测"某个键能改"，而是**逐键枚举**——
+
+1. 每个枚举键的**每个取值**都必须被接受（`test_every_choice_value_is_accepted`，17 例）；
+2. 每个枚举键都要拒绝未知值，且错误文案**精确等于** `必须是 [...] 之一`（6 例）；
+3. 整数键同时拒小数与负数（6 例 × 2 类文案）；字符串键拒空串（4 例）；
+   布尔键 true/false 都能写、且拒 `1`（3 + 3 例）；元组键拒非数组 / 含非字符串项，并**保序**（2 + 2 例）；
+4. 每个有区间的浮点键：**上界闭合**、**下界开放**（6 + 6 例）。
+
+**为什么之前有尾巴**：旧用例只覆盖 `timeframe` / `fuel_source` 两个枚举键与四条区间，
+`_CHOICES` 里剩下的 4 个键、`_RANGES` 里剩下的 3 个浮点键、以及 `_coerce` 的字段集合分派
+都没有断言 → 变异体（换集合元素、改边界、改错误文案）可以活着。逐键矩阵一次性补完。
+
+**结果**：184 → **0**，无等价豁免。
+
+### 3.7 批 17（`adapters/btc.py`）47 → **29**（2026-12-14）
+
+`batch17`：`services/adapters/btc.py`，**348 个变异体**，测试 = `test_adapters_market_data.py` + `test_adapters.py`。
+
+| 函数 | 首轮 | 复跑 | 说明 |
+|---|---|---|---|
+| `_funding`（卡 7-2 Phase 1 写的） | 23 | **7** | 补"单源失败 / 单源存活"矩阵后大幅收敛 |
+| `_profile_zones`（卡 7-2 Phase 2 写的） | 12 | **9** | 补日志留痕断言后 −3，仍有余量 |
+| `translate_order`（卡 4-x 存量） | 11 | 11 | 本轮未动 |
+| `_attempt`（存量） | 4 | 2 | 剩的是日志格式串变异 |
+
+**做法（可复制）**：
+1. **"单源失败/单源存活"矩阵**：把离线替身 `_Futures.boom` 从"单个源"扩成**可多选**，
+   然后 `@pytest.mark.parametrize` 跑 5 个"只挂一个源"（断言其余五字段**仍等于期望值**）
+   + 5 个"只剩一个源"（断言其余字段全 `None`）——这两组直接把 `and` 链的 `or`/删条件变异全部杀死；
+2. **告警标签也要断言**：每个源在 `_attempt(label)` 里的中文标签（资金费率 / 持仓量 / 主动买卖差 /
+   taker 买卖比 / 多空比）都写进 `caplog` 断言——标签写错就等于审计线索对不上号；
+3. **两个数必须不相等才测得出"日志写错变量"**：`_profile_zones` 的 INFO 日志同时可能出现
+   "分桶数" 与 "非空桶数"，而默认 fixture 两者都是 24 → 造一份**24 根 K 线只落 12 个价位**的
+   `_packed_profile_bars()`，断言日志里写的是 `12 个价格桶`，并反向断言"空结果时不出现 INFO 留痕"。
+
+**仍剩 29 的归属**：`translate_order` 11 + `_attempt` 2 = **13 个是卡 4-x 存量**（本轮未动）；
+`_funding` 7 + `_profile_zones` 9 = **16 个是本项目近期新增代码的细节**
+（多为日志参数/构造细节，class 方法变异体在 Windows 控制台下拿不到 span，需下一轮换 Linux 复现）。
 
 ## 6. CI 变异任务（2026-10-13 落地）
 

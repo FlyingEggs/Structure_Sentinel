@@ -30,7 +30,7 @@
 | 6f | [card-6f-test-env-isolation.md](card-6f-test-env-isolation.md) | 测试环境隔离（禁止依赖宿主环境变量） | 6e | 0.5h | ✅ 已完成（1089 tests / 注入 CI 环境仍全绿） |
 | 7-1 | [card-7-1-data-feeds.md](card-7-1-data-feeds.md) | 数据供电补齐（BTC：bars/macro/events，解 L0/L0.5/L6/L10） | 4-8、4-9、6c | 2–3d | ✅ 已完成（1196 tests / 变异 557:1 等价） |
 | 6a | [card-6a-quality-gate-hardening.md](card-6a-quality-gate-hardening.md) | 门禁内容加固（分支/逐文件/改动行覆盖 + 3 条契约 + 扫描扩面 + ruff/mypy 收紧） | 6b | 2–3d | ✅ 已完成（1247 tests / 分支覆盖 98.98% / 11 契约 / batch14 变异 58:0） |
-| 7-2 | [card-7-2-l4-funding-free-sources.md](card-7-2-l4-funding-free-sources.md) | 免费补 L4 资金验证（Binance 合约 funding/OI/taker）+ L3 燃料代理 | 7-1 | 2.5–3.5d | 🚧 Phase 1 ✅ 已合并（PR #7）；Phase 2 ✅ 已实现（等 PR） |
+| 7-2 | [card-7-2-l4-funding-free-sources.md](card-7-2-l4-funding-free-sources.md) | 免费补 L4 资金验证（Binance 合约 funding/OI/taker）+ L3 燃料代理 | 7-1 | 2.5–3.5d | ✅ 已完成（1379 tests；Phase 1 = PR #7、Phase 2 = PR #8；batch16 变异 90:2 等价已记录） |
 
 ## 二、依赖图与关键路径
 
