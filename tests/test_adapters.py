@@ -10,7 +10,12 @@ from typing import Any
 
 import pytest
 
-from structure_sentinel.models.contracts import DataQuality
+from structure_sentinel.models.contracts import (
+    DataQuality,
+    Direction,
+    OrderInstruction,
+    OrderType,
+)
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.models.market import FundingFlowSnapshot, MarketSnapshot
 from structure_sentinel.services import adapters as adapters_module
@@ -32,6 +37,9 @@ from structure_sentinel.services.sources.coinglass import CoinGlassConfig, utc_n
 from structure_sentinel.services.sources.http import HttpxTransport
 
 BTC_TIME_STOP_DAYS = 5
+# `make_trade_plan` 的默认值：断言整对象相等时用同一批常量，避免浮点字面量歧义
+PLAN_SIZE_PCT = 0.01
+PLAN_ENTRY_PRICE = 100.0
 
 
 class _RecordingTransport:
@@ -396,3 +404,24 @@ def test_adapter_for_passes_params_and_dependencies(
     assert kwargs["api_key"] == "key"
     assert kwargs["transport"] is transport
     assert kwargs["clock"] is clock
+
+
+@pytest.mark.parametrize(
+    ("direction", "order_type"),
+    [("SHORT", "LIMIT"), ("LONG", "MARKET")],
+)
+def test_btc_translate_order_builds_exact_instruction(
+    make_trade_plan: Any, direction: Direction, order_type: OrderType
+) -> None:
+    """下单指令逐字段等于计划：symbol 取品种参数，其余一一对应。"""
+    plan = make_trade_plan(direction=direction, order_type=order_type)
+
+    instruction = BtcAdapter(api_key="key").translate_order(plan)
+
+    assert instruction == OrderInstruction(
+        symbol="BTCUSDT",
+        side=direction,
+        quantity=PLAN_SIZE_PCT,
+        price=PLAN_ENTRY_PRICE,
+        order_type=order_type,
+    )
