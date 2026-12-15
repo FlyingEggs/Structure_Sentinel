@@ -1,6 +1,6 @@
 # 卡 5 · 变异债务清零（387 → 0）
 
-- **状态**：🚧 进行中（已清零：批 4 / 5 / 6 / 7 / 8 / 10a / 11 / 14 / 16 / 17 / 18；等价已记录：批 1+3 2、批 2 3、批 4 1、批 8 1、批 10b 2、批 12 1）
+- **状态**：🚧 进行中（已清零：批 4 / 5 / 6 / 7 / 8 / 9 / 10a / 11 / 14 / 16 / 17 / 18；等价已记录：批 1+3 2、批 2 3、批 4 1、批 8 1、批 9 1、批 10b 2、批 12 1）
 - **前置**：无（但建议在 4-2 之前先做批次 1，先把小模块清干净）
 - **方案依据**：`docs/architecture.md` §10.4
 - **纪律**：禁止 `pytest.skip` / `xfail` / 删断言 / mock 被测逻辑；等价变异体只能**改实现结构**，不能写假测试。
@@ -38,7 +38,7 @@
 | 批 6 | `adapters/{btc,eth,__init__}.py` | → 0 | ✅ **129 个 / 0 存活**（42s） |
 | 批 7 | `trend.py` + `market_state.py` + `fred.py` | 435 → 0 | ✅ **502 个 / 0 存活**（2026-12-14：55 → **0**，无等价豁免，见 §3.11） |
 | 批 8 | `backtest/` 核心 7 模块 | → 0 | ✅ **860 个 / 1 等价**（2026-12-15：173 → 1，见 §3.16） |
-| 批 9 | `backtest/audit/` 11 模块 | → 0 | 待跑 |
+| 批 9 | `backtest/audit/` 11 模块 | → 0 | ✅ **969 个 / 1 等价**（2026-12-15：369 → 1，见 §3.17） |
 | 批 10 | `metal`/`commodity`/`parsing`/`session_rules`/三客户端 | → 0 | **拆分实测**：10a（parsing+session_rules，108 个）✅ **0 存活**（37s）；10b（metal+commodity+三客户端）**917 个 / 2 等价 + 20 suspicious**（2026-12-15：见 §3.15） |
 | 批 11 | `engine/layers/portfolio.py` | → 0 | ✅ **261 个 / 0 存活**（78s；补了 33 例"内部契约"测试） |
 | 批 12 | `app/decision.py` + `services/decision.py` | → 0 | ✅ **380 个 / 1 等价**（2026-12-14：72 → 1，见 §3.12） |
@@ -500,6 +500,36 @@ pytest 连收集都进不去，mutmut 把「worker 在测试之外崩溃」记�
 > 再在平仓时覆盖，占位值怎么改都"等价"；把中间态换成只含入场要素的 dataclass，8 个等价体直接消失且设计更干净。
 > ② `json.dumps(ensure_ascii=False)` 的 `None` 等价体在多个模块重复出现（本仓共 4 处）——把选项抽成模块常量 dict
 > 并 `**` 展开，一次性消掉全部。③ `zip(..., strict=True)` 在长度由构造保证相等的场景里是纯噪声（ruff B905 未启用）。
+
+### 3.17 批 9 清零：369 → 1（1 个等价）（2026-12-15）
+
+`batch9`：`backtest/audit/` 11 模块、4 个测试文件（无漏选）。首轮 **977 个变异体 / 6 survived + 3 suspicious**
+→ 补测 + 改实现后 **969 个 / 1 survived（等价）**（`no tests` / `suspicious` / `timeout` 均 0）。
+
+| 根因 | 数量 | 打法 |
+|---|---|---|
+| 契约字符串（`name=` / `verdict` / `metrics` 键名 / `warnings` / issue 的 code+severity+finding）被替换成 `None`、`XX…XX`、小写，或整条 issue/warnings 被删 | ~300 | 每个检验的**每种结论**都写一条「整份 `SectionResult` 相等」断言（7 项检验 × 3–4 种结论），`metrics` 逐键、`issues` 逐字、`warnings` 逐句 |
+| `render_text` 的逐行文案、发现排序键、`or`/`and` 兜底（`(none)` / `-` / `  (NOT VERIFIED)`） | 23 | 两份报表**逐字节**相等：①「有发现+有警告+含未验证小节」（顺带钉住 P0 排在 P2 前）②空报表（钉住 `(none)` 与 `-`） |
+| `render_json` 的键名与 `json.dumps` 选项 | 23 | **改实现**：选项抽成 `JSON_OPTIONS` 常量字典 `**` 展开（`ensure_ascii=None ≡ False`，只能靠消除字面量）；输出**逐字节**相等 |
+| `stats` 的公式（`range(1, len)`、`lags ±1`、`count+2`、`rho**2`、`count-lag`、`enumerate` 起点、`chi2_sf` 的 9.0 系数、`n_eff` 的 2.0 系数与 `(1-k/n)` 权重） | ~30 | β 形序列（前 10 个 0、后 10 个 1）**手算** ρ_k=(20−3k)/20 → 断言 10 个滞后值、Ljung-Box Q、n_eff 各自等于手算值；`chi2_sf` 用冻结黄金值（`abs=1e-9`） |
+| 阈值边界（`>=`→`>`、`<`→`<=`、`len < 20`→`<=`、`x <= 0`→`<= 1`、`df <= 0`→`<= 1`） | ~15 | 边界样本：ratio 恰 1.5 / 1.2、retention 恰 0.7 / 0.5 / 0.2、膨胀恰 2.0h、n 恰 20、`chi2_sf(3.841, 1)` 与 `chi2_sf(0.5, 5)` |
+| 显著性判定 `pvalue < 0.05`（`<`→`<=`/`>`/`>=`，真实数据构造不出"p 恰 0.05"） | 4 | **改实现**：抽出 `stats.is_significant(pvalue, level=SIGNIFICANCE)`，边界用 `0.049 / 0.05 / 0.051` 参数化直测；`independence` / `randomized` 改调它 |
+| `worst_severity` 的 `min(..., key=...)`（`key=None` / 删 key 与词表顺序**恒等**） | 2 | **改实现**：改成"按 `SEVERITY_ORDER` 顺序取第一个出现的等级"，不再依赖排序键 |
+| `n_eff` 的两处守门（`max(1.0, …)`、`if correction < MIN_CORRECTION: return count`） | 2 | **改实现**：`correction = max(MIN_CORRECTION, …)`（常量不生变异体）+ `max(MIN_N_EFF, …)`（1.0 提常量），删掉"提前 return"分支 |
+| `audit()` 的接线（`lagged` / `optimistic` / `expansion_confirmed` / `seed` / `costs_verified_against` / `backtest_id` 传成 `None` 或丢掉） | 10 | 逐条"接线测试"：提供对照回测后断言该节 `verdict` + `metrics` 精确值；`seed` 用 1/2/3 三个 seed 对齐直接调用；`expansion_confirmed="shifted"` 断言 P3；`backtest_id` 断言等于 manifest 的 id |
+| `oos` 的隐藏等价（只给一侧哈希却报 P0、`in_sample` 非正时吞掉已有 P0） | 3 | 新用例：仅一侧哈希 → 不得报 `PARAM_PROVENANCE`；`in_sample=0` 且两侧哈希不同 → 仍报 P0 |
+| `expansion` 的 `detail` 分隔符（单字段时拼不出来） | 1 | 双字段样本：`cvd 2.5h、etf_flow 2.5h`（按字段名排序 + 「、」连接） |
+| `issue()` 删必填关键字 → 模块导入期崩溃（`suspicious` 而非 killed） | 3 | **改实现（测试侧）**：`SectionResult`/`issue` 的构造从模块级常量挪进 `_mixed_sections()` / `_unassessed_sections()` 工厂，崩溃回到用例内 → killed |
+
+**剩 1 个（等价，记录理由）**
+
+| 变异体 | 位置 | 为什么等价 |
+|---|---|---|
+| `stats.x_sign_shuffled_means__mutmut_12` | `value if generator.random() < SIGN_FLIP else -value` → `<=` | `random()` 取值是 `k/2^53`，恰好等于 `SIGN_FLIP=0.5` 要 `k=2^52`（概率 2^-53）；`<` 与 `<=` 在同一 seed 下逐位同输出 |
+
+**结果**：369 → **1 survived（等价）**；`no tests` / `suspicious` / `timeout` 均 0。
+
+> 经验（可复用）：①**契约型输出**（`SectionResult` / 报表文本 / JSON）最有效的杀法是"整份对象相等 / 逐字节相等"——一条用例顶十几条逐字段断言。②**恒等变异来自"字面量守卫"**：`max(1.0, …)`、`ensure_ascii=False`、`min(key=…)` 在各自语义下总有等价替身；把字面量提成命名常量、把选项提成常量字典、把"提前 return"改成 `max()` 收敛，变异体直接消失且代码更短。③**测试里别在模块级构造被测对象**：删必填关键字会让模块"导入期崩溃"，mutmut 记 `suspicious`（不算 killed），挪进工厂/用例内即回到正常判死路径。④比较类阈值（`p < α`）想被杀，得先**把比较抽成命名谓词**再用边界值直测。
 
 ## 6. CI 变异任务（2026-10-13 落地）
 

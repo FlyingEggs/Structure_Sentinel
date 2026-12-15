@@ -9,6 +9,7 @@ import pytest
 from structure_sentinel.backtest.audit.stats import (
     acf,
     chi2_sf,
+    is_significant,
     ljung_box,
     mean,
     n_eff,
@@ -16,6 +17,29 @@ from structure_sentinel.backtest.audit.stats import (
     sign_shuffled_means,
     variance,
 )
+
+# β 形（前 10 个 0、后 10 个 1）：均值 0.5，离差 ±0.5，平方和 5.0
+# lag k：同号对 2(10-k) 个、异号对 k 个 → Σ = 0.25(20-3k) → ρ_k = (20-3k)/20
+STEP_SERIES = tuple([0.0] * 10 + [1.0] * 10)
+STEP_RHOS = (0.85, 0.7, 0.55, 0.4, 0.25, 0.1, -0.05, -0.2, -0.35, -0.5)
+STEP_COUNT = 20
+STEP_Q = (
+    STEP_COUNT
+    * (STEP_COUNT + 2)
+    * sum(rho**2 / (STEP_COUNT - lag) for lag, rho in enumerate(STEP_RHOS, start=1))
+)
+STEP_CORRECTION = 1.0 + 2.0 * sum(
+    (1.0 - lag / STEP_COUNT) * rho for lag, rho in enumerate(STEP_RHOS, start=1)
+)
+STEP_NEFF = STEP_COUNT / STEP_CORRECTION
+CHI2_DF10_GOLDEN = 0.04976585804494959
+CHI2_DF1_GOLDEN = 0.04723772851062467
+CHI2_SMALL_X_GOLDEN = 0.9901206590441844
+WEAK_LEVEL = 0.2
+SINGLE_LAG = 1
+TWO_LAGS = 2
+THREE_LAGS = 3
+SHUFFLE_VARIETY = 10
 
 # 手算样本：[1, -0.5, 0.5, 1]，均值 0.5，离差 [0.5, -1, 0, 0.5]，平方和 1.5
 # lag1 乘积和 = 0.5*(-1) + (-1)*0 + 0*0.5 = -0.5 → acf1 = -1/3
@@ -28,6 +52,7 @@ TIES_EXPECTED = 3.0
 NEAR_ZERO_MEAN = 0.02
 SMALL_SAMPLE_N = 3.0
 TOL = 1e-6
+TOL_STRICT = 1e-9
 
 
 def test_mean_and_variance() -> None:
@@ -168,3 +193,100 @@ def test_sign_shuffle_is_deterministic_and_centered() -> None:
 def test_sign_shuffle_rejects_zero_shuffles() -> None:
     with pytest.raises(ValueError, match="置换次数必须为正"):
         sign_shuffled_means([0.1], n_shuffles=0, seed=0)
+
+
+def test_error_messages_are_exact() -> None:
+    """报错文案要逐字固定（模糊匹配放过 XX 包裹的变异）。"""
+    with pytest.raises(ValueError) as mean_error:
+        mean(())
+    assert str(mean_error.value) == "序列为空"
+
+    with pytest.raises(ValueError) as pvalue_error:
+        permutation_pvalue(1.0, ())
+    assert str(pvalue_error.value) == "零分布为空"
+
+    with pytest.raises(ValueError) as shuffle_error:
+        sign_shuffled_means([0.1], n_shuffles=0, seed=0)
+    assert str(shuffle_error.value) == "置换次数必须为正"
+
+
+def test_acf_matches_hand_values_for_all_lags() -> None:
+    """β 形的每个滞后相关系数都等于手算值 (20-3k)/20。"""
+    assert acf(STEP_SERIES, 10) == pytest.approx(STEP_RHOS)
+
+
+def test_acf_computes_single_lag_for_two_points() -> None:
+    """n=2 且 max_lag=1 必须真的算出一阶相关（样本门槛不能吞掉它）。"""
+    assert len(acf((1.0, 2.0), SINGLE_LAG)) == SINGLE_LAG
+
+
+def test_acf_allows_max_lag_of_one() -> None:
+    assert len(acf(HAND, SINGLE_LAG)) == SINGLE_LAG
+
+
+def test_acf_lag_count_is_capped_by_length() -> None:
+    """滞后数取 min(max_lag, n-1)：4 点序列最多 3 个滞后。"""
+    assert len(acf(HAND, 10)) == THREE_LAGS
+    assert len(acf(HAND, TWO_LAGS)) == TWO_LAGS
+
+
+def test_acf_constant_series_lag_count() -> None:
+    """零方差分支同样受 n-1 上限约束（4 点、max_lag=10 → 3 个 0）。"""
+    assert acf((2.0, 2.0, 2.0, 2.0), 10) == (0.0, 0.0, 0.0)
+
+
+def test_ljung_box_statistic_matches_hand_calculation() -> None:
+    """Q = n(n+2)Σρ_k²/(n-k)：用 β 形的 10 个手算 ρ 核验，且 n=20 正好在门槛上。"""
+    statistic, pvalue = ljung_box(STEP_SERIES)
+
+    assert statistic == pytest.approx(STEP_Q)
+    assert pvalue < SIGNIFICANT_P
+
+
+def test_chi2_sf_matches_golden_values() -> None:
+    """卡方近似值必须与冻结的黄金值一致（df=1 / 小 x 边界也覆盖）。"""
+    assert chi2_sf(18.307, 10) == pytest.approx(CHI2_DF10_GOLDEN, abs=TOL_STRICT)
+    assert chi2_sf(3.841, 1) == pytest.approx(CHI2_DF1_GOLDEN, abs=TOL_STRICT)
+    assert chi2_sf(0.5, 5) == pytest.approx(CHI2_SMALL_X_GOLDEN, abs=TOL_STRICT)
+
+
+def test_n_eff_matches_hand_calculation() -> None:
+    """n_eff 用同一组手算 ρ 精确核验（权重 (1-k/n)、枚举从 1 开始、n=20 恰在门槛）。"""
+    assert n_eff(STEP_SERIES) == pytest.approx(STEP_NEFF)
+
+
+def test_n_eff_uses_its_own_max_lag() -> None:
+    """max_lag 参数必须传进 acf（不能悄悄退回默认 10）。"""
+    generator = random.Random(2)
+    values: list[float] = [0.0]
+    for _ in range(39):
+        values.append(0.8 * values[-1] + generator.gauss(0.0, 0.5))
+
+    assert n_eff(values, max_lag=SINGLE_LAG) > n_eff(values)
+
+
+def test_sign_shuffle_allows_single_shuffle() -> None:
+    """置换 1 次是合法请求（只有 ≤0 才报错）。"""
+    assert len(sign_shuffled_means([0.1, -0.2], n_shuffles=1, seed=0)) == 1
+
+
+def test_sign_shuffle_produces_varied_means() -> None:
+    """零分布必须有多种结果，不能退化成"每笔都取反"。"""
+    values = [0.02, -0.01, 0.03, -0.02, 0.01, 0.04]
+
+    first = sign_shuffled_means(values, n_shuffles=50, seed=7)
+
+    assert len(set(first)) > SHUFFLE_VARIETY
+
+
+@pytest.mark.parametrize(
+    ("pvalue", "expected"), [(0.0, True), (0.049, True), (0.05, False), (0.051, False)]
+)
+def test_is_significant_is_strictly_below_level(pvalue: float, expected: bool) -> None:
+    """显著性判定严格小于：恰好等于临界值不算显著。"""
+    assert is_significant(pvalue) is expected
+
+
+def test_is_significant_accepts_custom_level() -> None:
+    assert is_significant(0.15, WEAK_LEVEL) is True
+    assert is_significant(0.2, WEAK_LEVEL) is False

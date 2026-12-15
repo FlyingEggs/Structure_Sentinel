@@ -16,6 +16,11 @@ from structure_sentinel.backtest.audit.types import (
 )
 
 NO_TRADES = "NO_TRADES_ASSESSABLE"
+JSON_OPTIONS: dict[str, Any] = {
+    "ensure_ascii": False,
+    "indent": 2,
+    "sort_keys": True,
+}
 
 
 def assemble(
@@ -88,4 +93,4 @@ def render_json(report: AuditReport) -> str:
         "issues": [asdict(item) for item in report.issues],
         "warnings": list(report.warnings),
     }
-    return json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True)
+    return json.dumps(payload, **JSON_OPTIONS)

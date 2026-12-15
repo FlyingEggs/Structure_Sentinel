@@ -66,6 +66,5 @@ def worst_severity(issues: tuple[AuditIssue, ...]) -> Severity | None:
     """最严重的等级；没有发现时为 ``None``。"""
     if not issues:
         return None
-    return min(
-        (item.severity for item in issues), key=lambda item: SEVERITY_ORDER[item]
-    )
+    present = {item.severity for item in issues}
+    return next(level for level in SEVERITY_ORDER if level in present)

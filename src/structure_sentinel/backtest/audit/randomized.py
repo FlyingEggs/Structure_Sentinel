@@ -10,7 +10,7 @@ from collections.abc import Sequence
 
 from structure_sentinel.backtest.audit.stats import (
     AC_MIN_N,
-    SIGNIFICANCE,
+    is_significant,
     mean,
     permutation_pvalue,
     sign_shuffled_means,
@@ -40,12 +40,14 @@ def check_randomized_control(
         "pvalue": pvalue,
         "shuffles": float(n_shuffles),
     }
-    if pvalue < SIGNIFICANCE:
+    if is_significant(pvalue):
         return SectionResult(
             name="randomized_control", verdict="BEATS_SHUFFLED_NULL", metrics=metrics
         )
     verdict = (
-        "WEAK_VS_SHUFFLED_NULL" if pvalue < WEAK_PVALUE else "NO_EDGE_VS_SHUFFLED_NULL"
+        "WEAK_VS_SHUFFLED_NULL"
+        if is_significant(pvalue, WEAK_PVALUE)
+        else "NO_EDGE_VS_SHUFFLED_NULL"
     )
     return SectionResult(
         name="randomized_control",
