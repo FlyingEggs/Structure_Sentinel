@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from dataclasses import replace
+import logging
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -24,16 +25,18 @@ from structure_sentinel.app.decision import (
     render_text,
     run_decision,
 )
-from structure_sentinel.execution import trade_log
+from structure_sentinel.execution import paper_trader, trade_log
 from structure_sentinel.models.analysis import DecisionView
 from structure_sentinel.models.contracts import (
     CapitalFlow,
     DataQuality,
     EngineInput,
     EventWindow,
+    GateContext,
     GateResult,
     GateStatus,
     MacroState,
+    MarketSnapshot,
     OrderInstruction,
     SessionState,
     TradePlan,
@@ -49,7 +52,10 @@ from structure_sentinel.services.decision import (
     data_gaps,
     gap_layers,
 )
+from structure_sentinel.services.pipeline import collect_snapshot
 from structure_sentinel.services.snapshot_io import load_snapshot
+from structure_sentinel.services.sources import SourceMode
+from structure_sentinel.services.sources.coinglass import utc_now
 
 FIXED_NOW = datetime(2025, 12, 10, 20, 30, tzinfo=timezone.utc)
 START_ISO = "2025-12-10T20:00:00+00:00"
@@ -89,6 +95,26 @@ class _StubAdapter:
             price=plan.entry_price or 0.0,
             order_type="LIMIT",
             contract_month=None,
+        )
+
+
+class _StubTransport:
+    """传输替身：只用于验证「注入是否原样透传」（真发请求就报错）。"""
+
+    def get_json(self, url: str, *, params: Any, headers: Any) -> Any:
+        raise AssertionError("测试不应发起真实请求")
+
+
+class _LiveAdapter(_StubAdapter):
+    """live 桩：返回与快照同源的引擎输入，触发 ``build_engine_input`` 的 live 分支。"""
+
+    def __init__(self, snapshot_path: Path) -> None:
+        self._snapshot_path = snapshot_path
+
+    def fetch_engine_input(self) -> EngineInput:
+        return EngineInput(
+            market=load_snapshot(self._snapshot_path),
+            constraints=CRYPTO_CONSTRAINTS,
         )
 
 
@@ -247,6 +273,179 @@ def test_run_decision_uses_loaded_state(
 def test_load_state_without_dir_returns_none() -> None:
     """没有状态目录就不启用 L9（返回 None，而不是空态冒充"今天没交易"）。"""
     assert _load_state(None, "btc") is None
+
+
+def test_run_decision_forwards_request_to_dependencies(
+    sample_snapshot_path: Path, make_trade_plan: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """请求里的每个字段都必须原样交给 adapter_for / build_engine_input（不许丢、不许改成 None）。"""
+    plan = _distinct_plan(make_trade_plan)
+    adapter_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+    builder_calls: list[dict[str, object]] = []
+    transport = _StubTransport()
+
+    def _clock() -> datetime:
+        return FIXED_NOW
+
+    def _adapter_for(*args: object, **kwargs: object) -> _StubAdapter:
+        adapter_calls.append((args, kwargs))
+        return _StubAdapter()
+
+    def _builder(**kwargs: object) -> EngineInput:
+        builder_calls.append(dict(kwargs))
+        return EngineInput(
+            market=load_snapshot(sample_snapshot_path),
+            constraints=CRYPTO_CONSTRAINTS,
+        )
+
+    monkeypatch.setattr(app_decision, "adapter_for", _adapter_for)
+    monkeypatch.setattr(app_decision, "build_engine_input", _builder)
+    monkeypatch.setattr(app_decision, "run_pipeline", lambda *a, **k: plan)
+    monkeypatch.setattr(app_decision, "evaluate_gate", lambda *a, **k: APPROVED)
+
+    run_decision(
+        DecisionRequest(
+            snapshot_path=sample_snapshot_path,
+            source="live",
+            instrument="btc",
+            api_key="KEY",
+            transport=transport,
+            clock=_clock,
+        )
+    )
+
+    assert adapter_calls == [
+        (("btc",), {"api_key": "KEY", "transport": transport, "clock": _clock})
+    ]
+    assert builder_calls == [
+        {
+            "snapshot_path": sample_snapshot_path,
+            "source": "live",
+            "instrument": "btc",
+            "api_key": "KEY",
+            "transport": transport,
+            "clock": _clock,
+        }
+    ]
+
+
+def test_run_decision_builds_gate_context(
+    sample_snapshot_path: Path, make_trade_plan: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """闸门上下文逐字段钉死：session 用取数后的时间、黑名单按事件窗口算、live 恒 False。"""
+    plan = _distinct_plan(make_trade_plan)
+    engine_input = EngineInput(
+        market=load_snapshot(sample_snapshot_path),
+        constraints=CRYPTO_CONSTRAINTS,
+        events=(EventWindow("CPI", START_ISO, "2025-12-10T21:00:00Z"),),
+    )
+    captured: dict[str, Any] = {}
+    session_nows: list[datetime] = []
+
+    class _Adapter(_StubAdapter):
+        def session_state(self, now: datetime) -> SessionState:
+            session_nows.append(now)
+            return SessionState(is_open=True, label=f"AT-{now.isoformat()}")
+
+    def _spy_context(**kwargs: Any) -> GateContext:
+        captured.update(kwargs)
+        return GateContext(**kwargs)
+
+    monkeypatch.setattr(app_decision, "adapter_for", lambda *a, **k: _Adapter())
+    monkeypatch.setattr(app_decision, "build_engine_input", lambda **k: engine_input)
+    monkeypatch.setattr(app_decision, "run_pipeline", lambda *a, **k: plan)
+    monkeypatch.setattr(app_decision, "evaluate_gate", lambda *a, **k: APPROVED)
+    monkeypatch.setattr(app_decision, "GateContext", _spy_context)
+
+    run_decision(
+        DecisionRequest(snapshot_path=sample_snapshot_path, clock=lambda: FIXED_NOW)
+    )
+
+    assert session_nows == [FIXED_NOW]
+    assert captured == {
+        "params": get_params("btc"),
+        "constraints": CRYPTO_CONSTRAINTS,
+        "session": SessionState(is_open=True, label=f"AT-{FIXED_NOW.isoformat()}"),
+        "live": False,
+        "blackout": True,
+    }
+
+
+def test_run_decision_uses_adapter_asset_class_for_gaps(
+    sample_snapshot_path: Path, make_trade_plan: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """非加密品种的 L4 缺口看 ``EngineInput.capital``：按加密口径看 funding 会漏报。"""
+
+    class _StockAdapter(_StubAdapter):
+        params = get_params("nvda")
+
+    engine_input = EngineInput(
+        market=load_snapshot(sample_snapshot_path),
+        constraints=CRYPTO_CONSTRAINTS,
+    )
+    monkeypatch.setattr(app_decision, "adapter_for", lambda *a, **k: _StockAdapter())
+    monkeypatch.setattr(app_decision, "build_engine_input", lambda **k: engine_input)
+    monkeypatch.setattr(
+        app_decision, "run_pipeline", lambda *a, **k: _distinct_plan(make_trade_plan)
+    )
+    monkeypatch.setattr(app_decision, "evaluate_gate", lambda *a, **k: APPROVED)
+
+    view = run_decision(
+        DecisionRequest(snapshot_path=sample_snapshot_path, clock=lambda: FIXED_NOW)
+    )
+
+    assert "capital" in view.data_gaps
+
+
+def test_run_decision_records_trade_with_exact_payload(
+    tmp_path: Path,
+    sample_snapshot_path: Path,
+    make_trade_plan: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """端到端记账：落盘记录的每个字段、状态计数与更新时间都必须精确（不许写成 None）。"""
+    plan = _distinct_plan(make_trade_plan)
+    fingerprint = decision_id(plan)
+    adapter = adapter_for("btc")
+    engine_input = EngineInput(
+        market=load_snapshot(sample_snapshot_path),
+        constraints=CRYPTO_CONSTRAINTS,
+    )
+    monkeypatch.setattr(app_decision, "adapter_for", lambda *a, **k: adapter)
+    monkeypatch.setattr(app_decision, "build_engine_input", lambda **k: engine_input)
+    monkeypatch.setattr(app_decision, "run_pipeline", lambda *a, **k: plan)
+    monkeypatch.setattr(app_decision, "evaluate_gate", lambda *a, **k: APPROVED)
+
+    view = run_decision(
+        DecisionRequest(
+            snapshot_path=sample_snapshot_path,
+            state_dir=tmp_path,
+            record=True,
+            clock=lambda: FIXED_NOW,
+        )
+    )
+
+    fill = paper_trader.execute(adapter.translate_order(plan))
+    assert view.notes == (f"已记账：成交价 {fill.price}",)
+    assert trade_log.load_all(tmp_path) == (
+        TradeRecord(
+            recorded_at=FIXED_NOW.isoformat(),
+            symbol="BTCUSDT",
+            decision="TRADE",
+            direction="SHORT",
+            position_size_pct=SIZE,
+            gate_reason="APPROVED",
+            fill_price=fill.price,
+            decision_id=fingerprint,
+        ),
+    )
+    assert json.loads((tmp_path / "btc.json").read_text(encoding="utf-8")) == {
+        "trades_today": 1,
+        "consecutive_losses": 0,
+        "cooldown_until": None,
+        "updated_at": FIXED_NOW.isoformat(),
+        "last_decision_id": fingerprint,
+    }
 
 
 @pytest.mark.parametrize(
@@ -444,6 +643,14 @@ def test_render_json_is_exact() -> None:
     assert render_json(VIEW).startswith('{\n  "as_of": "2025-12-10T20:30:00Z",')
 
 
+def test_render_json_is_byte_exact() -> None:
+    """中文不转义 + 两格缩进：输出必须与 json.dumps 逐字节一致（回放 diff 依赖）。"""
+    text = render_json(VIEW)
+
+    assert text == json.dumps(asdict(VIEW), ensure_ascii=False, indent=2)
+    assert "未成交，无需记账" in text
+
+
 def test_decision_id_is_golden(make_trade_plan: Any) -> None:
     """指纹必须是稳定值：变了就等于历史交易记录对不上。"""
     plan = make_trade_plan(
@@ -470,7 +677,93 @@ def test_file_mode_rejects_non_crypto(sample_snapshot_path: Path) -> None:
         )
 
     assert error.value.field == "decision.instrument"
-    assert "file 模式仅支持" in error.value.detail
+    assert error.value.detail == (
+        "file 模式仅支持 btc/eth：该品种的合约约束需 live 报价派生"
+    )
+
+
+def test_defaults_are_file_mode_btc(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """默认参数必须等于 file + btc：不传参时不能悄悄走 live 分支（会触网）。"""
+
+    def _boom(*args: object, **kwargs: object) -> object:
+        raise AssertionError("file 模式不应构造适配器")
+
+    monkeypatch.setattr("structure_sentinel.services.decision.adapter_for", _boom)
+
+    engine_input = build_engine_input(snapshot_path=sample_snapshot_path)
+
+    assert engine_input.market == load_snapshot(sample_snapshot_path)
+    assert engine_input.constraints == CRYPTO_CONSTRAINTS
+    assert engine_input.quality == DataQuality(sources=("snapshot",))
+
+
+def test_live_mode_forwards_dependencies_to_adapter(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """live 模式注入的 api_key/transport/clock 必须原样交给 adapter_for。"""
+    calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+    transport = _StubTransport()
+
+    def _clock() -> datetime:
+        return FIXED_NOW
+
+    def _adapter_for(*args: object, **kwargs: object) -> _LiveAdapter:
+        calls.append((args, kwargs))
+        return _LiveAdapter(sample_snapshot_path)
+
+    monkeypatch.setattr(
+        "structure_sentinel.services.decision.adapter_for", _adapter_for
+    )
+
+    build_engine_input(
+        snapshot_path=sample_snapshot_path,
+        source="live",
+        instrument="nvda",
+        api_key="KEY",
+        transport=transport,
+        clock=_clock,
+    )
+
+    assert calls == [
+        (("nvda",), {"api_key": "KEY", "transport": transport, "clock": _clock})
+    ]
+
+    calls.clear()
+    build_engine_input(
+        snapshot_path=sample_snapshot_path, source="live", instrument="btc"
+    )
+
+    assert calls == [(("btc",), {"api_key": None, "transport": None, "clock": utc_now})]
+
+
+@pytest.mark.parametrize("source", ["file", "live"])
+def test_snapshot_is_explicitly_read_as_file(
+    sample_snapshot_path: Path,
+    source: SourceMode,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """两路分支都必须显式传 source="file"：不能靠 collect_snapshot 的默认值兜底。"""
+    calls: list[dict[str, object]] = []
+    real = collect_snapshot
+
+    def _spy(**kwargs: object) -> MarketSnapshot:
+        calls.append(dict(kwargs))
+        return real(**kwargs)  # type: ignore[arg-type]  # reason: 关键字透传
+
+    monkeypatch.setattr("structure_sentinel.services.decision.collect_snapshot", _spy)
+    if source == "live":
+        monkeypatch.setattr(
+            "structure_sentinel.services.decision.adapter_for",
+            lambda *a, **k: _LiveAdapter(sample_snapshot_path),
+        )
+
+    build_engine_input(
+        snapshot_path=sample_snapshot_path, source=source, instrument="btc"
+    )
+
+    assert calls == [{"snapshot_path": sample_snapshot_path, "source": "file"}]
 
 
 def test_run_decision_returns_no_trade_with_reason(sample_snapshot_path: Path) -> None:
@@ -568,6 +861,7 @@ def test_record_without_state_dir_is_rejected() -> None:
         )
 
     assert error.value.field == "decision.state_dir"
+    assert error.value.detail == "记录交易必须提供状态目录"
 
 
 def test_record_if_needed_writes_when_allowed(tmp_path: Path) -> None:
@@ -660,6 +954,18 @@ def test_record_without_plan_is_rejected(capsys: pytest.CaptureFixture[str]) -> 
 def test_blackout_windows(events: tuple[EventWindow, ...], expected: bool) -> None:
     """黑名单窗口按闭区间判定；时间不可解析时按未命中处理（不崩）。"""
     assert _blackout(events, FIXED_NOW) is expected
+
+
+def test_blackout_logs_unparseable_window(caplog: pytest.LogCaptureFixture) -> None:
+    """时间不可解析必须留痕：整句文案 + 原样带上事件对象（审计能追到是哪条窗口）。"""
+    bad = EventWindow("bad-window", "2025-12-10T20:00:00Z", "oops")
+
+    with caplog.at_level(logging.WARNING, logger="structure_sentinel.app.decision"):
+        assert _blackout((bad,), FIXED_NOW) is False
+
+    assert [record.getMessage() for record in caplog.records] == [
+        f"事件窗口时间不可解析，已跳过：{bad}"
+    ]
 
 
 def test_render_json_is_deterministic(sample_snapshot_path: Path) -> None:

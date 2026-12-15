@@ -22,6 +22,7 @@ from structure_sentinel.execution import paper_trader, trade_log
 from structure_sentinel.execution.risk_gate import evaluate_gate
 from structure_sentinel.models.analysis import DecisionView
 from structure_sentinel.models.contracts import (
+    EventWindow,
     GateContext,
     GateResult,
     TradePlan,
@@ -137,11 +138,11 @@ def _load_state(state_dir: Path | None, instrument: str) -> TradeState | None:
     return state_store.load_state(state_store.state_path(state_dir, instrument))
 
 
-def _blackout(events: tuple[object, ...], now: datetime) -> bool:
+def _blackout(events: tuple[EventWindow, ...], now: datetime) -> bool:
     """当前是否落在黑名单窗口内；时间不可解析时按"未命中"处理并告警。"""
     for event in events:
-        start = _parse_time(getattr(event, "starts_at", ""))
-        end = _parse_time(getattr(event, "ends_at", ""))
+        start = _parse_time(event.starts_at)
+        end = _parse_time(event.ends_at)
         if start is None or end is None:
             _LOGGER.warning("事件窗口时间不可解析，已跳过：%s", event)
             continue
@@ -151,8 +152,9 @@ def _blackout(events: tuple[object, ...], now: datetime) -> bool:
 
 
 def _parse_time(value: str) -> datetime | None:
+    """解析 ISO 时间；``Z`` 后缀由 Python 3.11+ 的 ``fromisoformat`` 原生支持。"""
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return datetime.fromisoformat(value)
     except ValueError:
         return None
 

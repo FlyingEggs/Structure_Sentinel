@@ -1,6 +1,6 @@
 # 卡 5 · 变异债务清零（387 → 0）
 
-- **状态**：🚧 进行中（已清零：批 6 / 10a / 11 / 14 / 16 / 17 / 18 / **7**；批 2 复核 40→3 等价；批 1+3 27→2 等价）
+- **状态**：🚧 进行中（已清零：批 6 / 7 / 10a / 11 / 14 / 16 / 17 / 18；等价已记录：批 1+3 2、批 2 3、**批 12 1**）
 - **前置**：无（但建议在 4-2 之前先做批次 1，先把小模块清干净）
 - **方案依据**：`docs/architecture.md` §10.4
 - **纪律**：禁止 `pytest.skip` / `xfail` / 删断言 / mock 被测逻辑；等价变异体只能**改实现结构**，不能写假测试。
@@ -41,7 +41,7 @@
 | 批 9 | `backtest/audit/` 11 模块 | → 0 | 待跑 |
 | 批 10 | `metal`/`commodity`/`parsing`/`session_rules`/三客户端 | → 0 | **拆分实测**：10a（parsing+session_rules，108 个）✅ **0 存活**（37s）；10b（metal+commodity+三客户端，964 个）⚠️ **230 → 163 存活**（差异化 fixture + 接线断言后） |
 | 批 11 | `engine/layers/portfolio.py` | → 0 | ✅ **261 个 / 0 存活**（78s；补了 33 例"内部契约"测试） |
-| 批 12 | `app/decision.py` + `services/decision.py` | → 0 | 待跑（卡 7-1 复跑时仍见 43 个存活，见卡 7-1 §10.3） |
+| 批 12 | `app/decision.py` + `services/decision.py` | → 0 | ✅ **380 个 / 1 等价**（2026-12-14：72 → 1，见 §3.12） |
 | 批 13 | `sources/{binance,calendar,fred}.py` + `adapters/btc.py`（K 线/宏观/日历接线） | → 0 | ✅ **557 个 / 1 存活**（唯一存活为等价：`time(h, )` ≡ `time(h, 0)`），见卡 7-1 §10.3 |
 | 批 14 | `models/ports.py` + `adapters/__init__.py` + `execution/order_translator.py`（端口位移） | → 0 | ✅ **58 个 / 0 存活**（首轮 2 个"假幸存"：测试集漏选 `test_instrument_params_snapshot.py`，补上后清零） |
 | 批 16 | `services/sources/volume_profile.py`（卡 7-2 Phase 2 新增） | → 0 | **90 个 / 2 个等价**（见卡 7-2 §8.9） |
@@ -331,6 +331,39 @@ commodity `constraints` 13、`_seat_totals` 12、commodity `fetch_engine_input` 
 
 > 经验（可复用）：`xx in error.detail` 是最贵的省事——`14` 里的 `28`、`XX…XX` 包裹、`2/period` 的浮点串都能骗过它；
 > 报错断言一律**逐字整句**。另外"手算样本只有一组"相当于只钉了一个点，Wilder 这类滑窗算法的**起止下标**必须换第二组样本才看得出。
+
+### 3.12 批 12 清零：72 → 1（1 个等价）（2026-12-14）
+
+`batch12`：`app/decision.py` + `services/decision.py`，测试 = `test_decision.py` + `test_cli.py`。
+首轮 **405 个变异体 / 72 存活**；补测后 **380 个 / 1 存活（等价）**。
+
+| 根因 | 数量 | 打法 |
+|---|---|---|
+| `run_decision` 往 `adapter_for` / `build_engine_input` 传的 6 个字段被丢或被改成 `None` | 15 | 新增 `test_run_decision_forwards_request_to_dependencies`：两个函数换成**记录器**，断言 `(("btc",), {"api_key":…, "transport":…, "clock":…})` 与 builder 的**整份 kwargs** 逐键相等（漏键 / 值错都挂） |
+| `GateContext(...)` 的 `live` / `blackout` / `session(now)` | 7 | `GateContext` 换成**间谍函数**记录 kwargs（否则 `live=False` 被删时靠默认值 `False` 抓不到）：断言 `{"params":…, "constraints":…, "session": SessionState(label="AT-<now>"), "live": False, "blackout": True}`；适配器桩记录 `session_state` 收到的 `now` |
+| `data_gaps(..., asset_class=...)` 被丢 | 1 | 非加密品种用例（`params=get_params("nvda")` + 样本快照自带 `funding`）：按加密口径看不出缺口，按 `US_STOCK` 必须报 `capital` |
+| `TradeRecord(...)` 7 个字段写成 `None` / 丢 `decision_id`；`_mark_recorded` 的 `updated_at` | 11 | 走 `run_decision(record=True)` 端到端：`trade_log.load_all(...)` **整条记录相等** + `state.json` **整份相等**（含 `updated_at`） |
+| `_record_if_needed(request, adapter, plan, gate, now)` 三个实参被改成 `None` | 3 | 同一个端到端用例即可杀死（`None.status` / `None.isoformat()` / `None.translate_order`） |
+| `_blackout` 的 `getattr(event, "starts_at", "")` 默认值（`None` / 丢参数 / `"XXXX"`） | 6 | **改实现**：`events` 明确为 `tuple[EventWindow, ...]`，直接读 `event.starts_at/ends_at`（默认可达性为零，`"XXXX"` 与 `""` 又天然等价） |
+| `_blackout` 的告警日志 4 种变异（参数 → `None` / 丢参数 / 换消息 / `XX…XX`） | 4 | `caplog` 断言 `record.getMessage()` **整句相等**（丢参数时 `getMessage()` 会抛 `TypeError`，同样被抓） |
+| `_parse_time` 的 `value.replace("Z", "+00:00")` | 2 | **改实现**：Python 3.11+ 的 `fromisoformat` 原生支持 `Z`，删掉这层 `replace` |
+| `render_json` 的 `ensure_ascii`（`None` / 丢关键字 / `True`） | 3 | 新增逐字节断言 `== json.dumps(asdict(VIEW), ensure_ascii=False, indent=2)`；`None` 那个是等价（见下） |
+| `build_engine_input` 的默认参数（`source` / `instrument`）被改 | 4 | 不传参调用一次，且把 `adapter_for` 换成"一碰就炸"的桩：默认值若不是 `file`+`btc` 会直接走 live / 报错 |
+| `adapter_for(...)` 的注入依赖被改 / 丢 / `clock and utc_now` | 9 | 记录器断言 `(("nvda",), {"api_key": "KEY", "transport": …, "clock": …})`；再不传 `clock` 断言拿到的是 `utc_now` 本身 |
+| file 模式错误文案（`join` 分隔符、`XX…XX`、`LIVE`） | 3 | 改**整句相等**：`"file 模式仅支持 btc/eth：该品种的合约约束需 live 报价派生"` |
+| `collect_snapshot(..., source="file")` 的 `source` 被丢（两处分支） | 2 | 参数化 `file` / `live` 用间谍断言实参恰为 `{"snapshot_path":…, "source": "file"}`（不靠默认值兜底） |
+| `_record_if_needed` 的 `state_dir` 错误文案（`None` / `XX…XX`） | 2 | 断言 `field` + `detail` 整句 |
+
+**剩 1 个（等价，记录理由）**
+
+| 变异体 | 位置 | 为什么等价 |
+|---|---|---|
+| `render_json #2` | `json.dumps(..., ensure_ascii=None, indent=2)` | `json.dumps` 只判 `ensure_ascii` 的**真值**，`None` 与 `False` 输出逐字节相同（已实测）；这一层没有可观察差异，除非改 `render_json` 的公开签名，卡 §7 不允许 |
+
+**结果**：72 → **1**（1 个等价）。`test_decision.py` 66 例（+10：转发 / 闸门上下文 / 品种口径 / 端到端记账 / 日志留痕 / 默认值 / 注入 / 快照来源 / 逐字节 JSON）。
+
+> 经验（可复用）：**"被删关键字靠默认值兜底"是最隐蔽的等价源**——`GateContext(live=False)` 删了等于没删，
+> 只有在**调用点**记录 kwargs（间谍）而不是断言结果对象，才分得开"传了"与"没传"。
 
 ## 6. CI 变异任务（2026-10-13 落地）
 
