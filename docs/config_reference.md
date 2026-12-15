@@ -29,7 +29,7 @@
 | `timeframe` | string | `INTRADAY/SWING/TREND` | `SWING` | 第 1 层时间框架 |
 | `max_leverage` | number | `(0, 10]` | `3.0` | 风控上限；实际取 `min(该值, constraints.leverage_cap)` |
 | `max_risk_per_trade_pct` | number | `(0, 0.05]` | `0.02` | 单笔最大亏损（占总资金） |
-| `max_position_pct` | number | `(0, 1]` | `0.10` | 单笔最大仓位 |
+| `max_position_pct` | number | `(0, 1]` | `0.10` | 单笔最大仓位（占权益；**由闸门在复核时落实**，见卡 9-1） |
 | `stop_distance_pct` | number | `(0, 1]` | `0.02` | 止损距离基准 |
 | `time_stop_days` | integer | `>= 0` | `5` | 时间止损天数 |
 | `anchor_symbols` | string[] | 非空字符串 | `["DXY","NDX","US10Y"]` | 第 0 层相关性锚 |

@@ -257,6 +257,14 @@ BATCHES: dict[str, Batch] = {
             "tests/test_adapters.py",
         ),
     ),
+    # 卡 9-1：闸门「单笔风险」口径（风险 = 敞口 × 止损距离 + max_position_pct）
+    "batch19": Batch(
+        sources=(f"{SRC}/execution/risk_gate.py",),
+        tests=(
+            "tests/test_risk_gate.py",
+            "tests/test_decision.py",
+        ),
+    ),
 }
 
 

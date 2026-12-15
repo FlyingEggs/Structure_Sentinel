@@ -28,6 +28,8 @@ APPROVED = "APPROVED"
 
 BLACKOUT_MULTIPLIER = 0.5
 LARGE_POSITION_PCT = 0.05
+# 止损信息缺失时按「距离 = 100%」处理（最保守），与兜底公式 max_risk / leverage 等价
+UNKNOWN_STOP_DISTANCE = 1.0
 
 
 def evaluate_gate(plan: TradePlan, context: GateContext) -> GateResult:
@@ -79,14 +81,30 @@ def _apply_limits(plan: TradePlan, *, context: GateContext, reason: str) -> Gate
 
 
 def _risk_adjusted_size(plan: TradePlan, params: InstrumentParams) -> float | None:
-    """仓位 × 杠杆超过单笔风险预算时，按预算缩回。"""
+    """仓位上限复核：单笔风险（仓位×杠杆×止损距离）+ 最大仓位，只缩不放。
+
+    ``max_risk_per_trade_pct`` 是**风险**预算（打到止损时的亏损比例），不是敞口上限；
+    止损缺失或距离为 0 时算不出风险，退回"敞口 ≤ 预算"的保守口径。
+    """
     size = plan.position_size_pct
     leverage = plan.leverage
     if size is None or leverage is None or leverage <= 0.0:
         return size
-    if size * leverage <= params.max_risk_per_trade_pct:
-        return size
-    return params.max_risk_per_trade_pct / leverage
+    distance = _stop_distance(plan)
+    if distance <= 0.0:
+        capped = min(size, params.max_risk_per_trade_pct / leverage)
+    else:
+        capped = min(size, params.max_risk_per_trade_pct / (leverage * distance))
+    return min(capped, params.max_position_pct)
+
+
+def _stop_distance(plan: TradePlan) -> float:
+    """止损距离（|入场 − 止损| ÷ 入场）；缺字段或入场价非正返回 ``UNKNOWN_STOP_DISTANCE``。"""
+    entry = plan.entry_price
+    stop = plan.stop_loss
+    if entry is None or stop is None or entry <= 0.0:
+        return UNKNOWN_STOP_DISTANCE
+    return abs(entry - stop) / entry
 
 
 def _reject(reason: str) -> GateResult:

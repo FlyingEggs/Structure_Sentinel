@@ -71,6 +71,7 @@
 | 4 | 交易日志 I/O 用 `read_bytes` / `write_bytes` + `json.loads(bytes)` | 传 `encoding` 会引入"编码别名/平台默认"两个不可杀等价变异（与卡 4-1b 同因） |
 | 5 | 日志写入采用「读旧 + 追加 + 临时文件 + `os.replace`」 | 追加语义下 `open(..., "a")` 无法做原子替换；交易日尾量很小，读旧成本可接受 |
 | 6 | 未实现 `LiveTrader`（按卡片红线） | 实盘属卡 4-10，需二次批准 + 真实资金评审 |
+| 7 | 「单笔风险」口径被 **卡 9-1** 取代：旧 `size × leverage ≤ max_risk_per_trade_pct`（名义/风险量纲错，与止损距离无关）→ 新 `size × leverage × 止损距离 ≤ max_risk_per_trade_pct` + `size ≤ max_position_pct` | 旧口径下默认 BTC 计划被夹到 2% 名义（真实风险 0.04%），且任何乘数都被静默吞掉；实测与裁决见卡 9-1 §0/§7。本卡 §5 的「§单笔风险：`plan.position_size_pct` 超限 → 降到 `max_risk_per_trade_pct`」按 9-1 表述 |
 
 **验收数据**：`uv run pytest` → **372 passed / 覆盖率 97.83%**；`ruff check` 0；`ruff format --check` 通过；
 `mypy` 66 文件 0 issue；`lint-imports` **6 条契约 KEPT**；清缓存全量变异 **2623 变异体 / killed 2236 / survived 386**。
