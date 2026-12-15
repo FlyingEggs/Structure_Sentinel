@@ -30,12 +30,14 @@ from structure_sentinel.services.thresholds import resolve_thresholds
 
 SNAPSHOT = "snapshot"
 ZERO = 0.0
+# 读写编码固定为 UTF-8（全仓唯一 I/O 边界，统一在此声明）
+ENCODING = "utf-8"
 
 
 def load_snapshot(path: Path) -> MarketSnapshot:
     """读取并校验快照文件。"""
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding=ENCODING)
     except OSError as exc:
         raise SnapshotValidationError(SNAPSHOT, f"无法读取文件 {path}：{exc}") from exc
     try:
@@ -271,7 +273,7 @@ def dump_snapshot(snapshot: MarketSnapshot, path: Path) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         text = json.dumps(payload, ensure_ascii=False, indent=2)
-        path.write_text(text + "\n", encoding="utf-8")
+        path.write_text(text + "\n", encoding=ENCODING)
     except OSError as exc:
         raise SnapshotValidationError("snapshot", f"无法写入 {path}：{exc}") from exc
 

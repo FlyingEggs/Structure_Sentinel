@@ -58,27 +58,41 @@ def test_loads_golden_sample(sample_snapshot_path: Path) -> None:
 
 
 def test_missing_file_raises(tmp_path: Path) -> None:
-    """文件不存在属于输入错误，必须结构化报错。"""
-    with pytest.raises(SnapshotValidationError):
-        load_snapshot(tmp_path / "not-there.json")
+    """文件不存在属于输入错误，必须结构化报错（字段 + 文案前缀都要对）。"""
+    path = tmp_path / "not-there.json"
+
+    with pytest.raises(SnapshotValidationError) as error:
+        load_snapshot(path)
+
+    assert error.value.field == "snapshot"
+    assert error.value.detail is not None
+    assert error.value.detail.startswith(f"无法读取文件 {path}：")
 
 
 def test_broken_json_raises(tmp_path: Path) -> None:
-    """非法 JSON 不得静默吞掉。"""
+    """非法 JSON 不得静默吞掉（逐字给出 JSON 错误与行号）。"""
     path = tmp_path / "broken.json"
     path.write_text("{not-json", encoding="utf-8")
 
-    with pytest.raises(SnapshotValidationError):
+    with pytest.raises(SnapshotValidationError) as error:
         load_snapshot(path)
+
+    assert error.value.field == "snapshot"
+    assert error.value.detail == (
+        "JSON 解析失败：Expecting property name enclosed in double quotes（第 1 行）"
+    )
 
 
 def test_missing_required_field_raises(tmp_path: Path) -> None:
-    """缺少现价时必须指出是哪个字段。"""
+    """缺少现价时必须指出是哪个字段（精确路径 + 逐字文案）。"""
     payload = _payload()
     payload.pop("price")
 
-    with pytest.raises(SnapshotValidationError, match="price"):
+    with pytest.raises(SnapshotValidationError) as error:
         load_snapshot(_write(tmp_path, payload))
+
+    assert error.value.field == "snapshot.price"
+    assert error.value.detail == "缺少必填字段"
 
 
 @pytest.mark.parametrize(
