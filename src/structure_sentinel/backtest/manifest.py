@@ -25,17 +25,22 @@ from structure_sentinel.models.contracts import (
 from structure_sentinel.services.thresholds import Thresholds
 
 ENGINE_PACKAGE = Path(__file__).resolve().parents[1] / "engine"
+ENGINE_GLOB = "*.py"
+ENCODING = "utf-8"
+CANONICAL_OPTIONS: dict[str, Any] = {
+    "sort_keys": True,
+    "separators": (",", ":"),
+    "ensure_ascii": False,
+}
 
 
 def canonical_json(payload: Any) -> str:
     """稳定的 JSON 文本（键排序 + 紧凑分隔符）。"""
-    return json.dumps(
-        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    )
+    return json.dumps(payload, **CANONICAL_OPTIONS)
 
 
 def sha256_text(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return hashlib.sha256(text.encode(ENCODING)).hexdigest()
 
 
 def data_hash(bars: Sequence[Bar]) -> str:
@@ -102,6 +107,6 @@ def _engine_files() -> list[list[str]]:
     if not ENGINE_PACKAGE.is_dir():
         return []
     return [
-        [path.relative_to(ENGINE_PACKAGE).as_posix(), path.read_text("utf-8")]
-        for path in sorted(ENGINE_PACKAGE.rglob("*.py"))
+        [path.relative_to(ENGINE_PACKAGE).as_posix(), path.read_text(ENCODING)]
+        for path in sorted(ENGINE_PACKAGE.rglob(ENGINE_GLOB))
     ]

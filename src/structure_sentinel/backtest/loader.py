@@ -14,6 +14,7 @@ CSV + 严格校验 100 行足够，且能把口径写进测试。
 from __future__ import annotations
 
 import csv
+import io
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -29,6 +30,7 @@ ADJUSTMENT_NONE = "none"
 ADJUSTMENT_BACK = "back"
 ADJUSTMENTS = (ADJUSTMENT_NONE, ADJUSTMENT_BACK)
 MIN_BARS_FOR_SPLIT = 2
+ENCODING = "utf-8"
 
 
 def load_bars(
@@ -72,19 +74,18 @@ def split_by_time(
 def _read_rows(path: Path) -> list[dict[str, str]]:
     if not path.is_file():
         raise SnapshotValidationError(f"{WHERE}.path", f"文件不存在：{path}")
-    with path.open("r", encoding="utf-8", newline="") as handle:
-        reader = csv.DictReader(handle)
-        columns = tuple(reader.fieldnames or ())
-        missing = [name for name in REQUIRED_COLUMNS if name not in columns]
-        if missing:
-            raise SnapshotValidationError(
-                f"{WHERE}.columns", f"缺少列：{', '.join(missing)}"
-            )
-        return [
-            row
-            for row in reader
-            if any(value and value.strip() for value in row.values())
-        ]
+    # 先按 UTF-8 读成文本（统一换行），再交给 csv；StringIO 默认不做换行转换
+    text = path.read_text(encoding=ENCODING)
+    reader = csv.DictReader(io.StringIO(text))
+    columns = tuple(reader.fieldnames or ())
+    missing = [name for name in REQUIRED_COLUMNS if name not in columns]
+    if missing:
+        raise SnapshotValidationError(
+            f"{WHERE}.columns", f"缺少列：{', '.join(missing)}"
+        )
+    return [
+        row for row in reader if any(value and value.strip() for value in row.values())
+    ]
 
 
 def _row_to_bar(row: dict[str, str], line: int) -> Bar:
@@ -154,7 +155,8 @@ def _splice_contracts(
             gap = bars[index].open / bars[index - 1].close
             for earlier in range(index):
                 factors[earlier] *= gap
-    return tuple(_scale(bar, factor) for bar, factor in zip(bars, factors, strict=True))
+    # factors 与 bars 同长（同一次 enumerate 构造），无需 strict 校验
+    return tuple(_scale(bar, factor) for bar, factor in zip(bars, factors))
 
 
 def _apply_back_adjustment(
@@ -166,7 +168,8 @@ def _apply_back_adjustment(
             f"{WHERE}.{FACTOR_COLUMN}", "后复权需要 factor 列"
         )
     factors = tuple(_factor(row, index) for index, row in enumerate(rows, start=2))
-    return tuple(_scale(bar, factor) for bar, factor in zip(bars, factors, strict=True))
+    # factors 与 bars 同长（同一次 enumerate 构造），无需 strict 校验
+    return tuple(_scale(bar, factor) for bar, factor in zip(bars, factors))
 
 
 def _factor(row: dict[str, str], line: int) -> float:

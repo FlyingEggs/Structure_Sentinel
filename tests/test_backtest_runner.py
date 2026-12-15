@@ -2,14 +2,25 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from typing import Any
+
 import pytest
 
+from structure_sentinel.backtest import runner as runner_module
+from structure_sentinel.backtest.costs import (
+    fill_price,
+    one_side_fraction,
+    total_cost_fraction,
+)
+from structure_sentinel.backtest.manifest import combined_data_hash
 from structure_sentinel.backtest.runner import (
     END_OF_DATA,
     STOP,
     TARGET,
     TIME_STOP,
     _advance,
+    _close,
     _enter,
     _gross_return,
     _hit_stop,
@@ -26,7 +37,6 @@ from structure_sentinel.models.contracts import (
     CostModel,
     EngineInput,
     PriceBar,
-    TradeOutcome,
 )
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.models.market import LiquidationZone, MarketSnapshot
@@ -334,6 +344,7 @@ def test_non_positive_entry_price_is_rejected() -> None:
         _gross_return("LONG", 0.0, 100.0)
 
     assert error.value.field == "backtest.entry_price"
+    assert error.value.detail == "入场价必须为正"
 
 
 def test_unparsable_timestamps_give_zero_holding_days() -> None:
@@ -347,21 +358,13 @@ def test_unparsable_timestamps_give_zero_holding_days() -> None:
 def _open_without_levels() -> _Open:
     """没有止损/目标/截止的持仓（用于打防御分支）。"""
     return _Open(
-        trade=TradeOutcome(
-            symbol="BTCUSDT",
-            direction="SHORT",
-            entry_time="2026-01-01T00:00:00+00:00",
-            entry_price=100.0,
-            exit_time=None,
-            exit_price=None,
-            stop_loss=None,
-            take_profit=None,
-            size_pct=0.1,
-            gross_return=0.0,
-            net_return=0.0,
-            exit_reason="",
-            holding_days=0.0,
-        ),
+        symbol="BTCUSDT",
+        direction="SHORT",
+        entry_time="2026-01-01T00:00:00+00:00",
+        entry_price=100.0,
+        stop_loss=None,
+        take_profit=None,
+        size_pct=0.1,
         deadline=None,
     )
 
@@ -371,7 +374,242 @@ def test_missing_levels_never_trigger_exits() -> None:
     opened = _open_without_levels()
     bar = _bar(1, (101.0, 101.5, 100.5, 101.2))
 
-    assert _hit_stop(opened.trade, bar) is False
-    assert _hit_target(opened.trade, bar) is False
+    assert _hit_stop(opened, bar) is False
+    assert _hit_target(opened, bar) is False
     assert _past_deadline(opened, bar) is False
     assert _advance(opened, bar, CostModel()) == (opened, None)
+
+
+# —— 组合根与成交细节：入场参数、边界相等、成本方向、清单哈希 ——
+
+
+def _context(bars: tuple[Bar, ...], *, thresholds: Any = DEFAULT_THRESHOLDS) -> _Run:
+    return _Run(
+        bars=bars,
+        inputs=_inputs(bars),
+        params=BTC_PARAMS,
+        thresholds=thresholds,
+        model=CostModel(),
+    )
+
+
+def test_enter_needs_a_next_bar_and_keeps_full_plan(
+    monkeypatch: pytest.MonkeyPatch, make_trade_plan: Any
+) -> None:
+    """第 0 根出信号、第 1 根存在时建仓；最后一根（无下一根）不建仓。"""
+    plan = make_trade_plan(
+        symbol="ETHUSDT",
+        direction="SHORT",
+        decision="TRADE",
+        entry_price=100.0,
+        stop_loss=102.0,
+        take_profit=90.0,
+        position_size_pct=0.2,
+        max_holding_deadline="2026-01-03T00:00:00+00:00",
+    )
+    monkeypatch.setattr(runner_module, "run_pipeline", lambda *a, **k: plan)
+    bars = (_bar(0, (100.0, 101.0, 99.0, 100.0)), _bar(1, (100.5, 101.5, 99.5, 101.0)))
+    run = _context(bars)
+
+    opened = _enter(run, 0)
+
+    assert opened == _Open(
+        symbol="ETHUSDT",
+        direction="SHORT",
+        entry_time=bars[1].timestamp,
+        entry_price=100.5,
+        stop_loss=102.0,
+        take_profit=90.0,
+        size_pct=0.2,
+        deadline="2026-01-03T00:00:00+00:00",
+    )
+    assert _enter(run, 1) is None
+
+
+def test_enter_forwards_thresholds_to_pipeline(
+    monkeypatch: pytest.MonkeyPatch, make_trade_plan: Any
+) -> None:
+    """``thresholds`` 必须原样传给 `run_pipeline`（漏传会退回引擎默认值）。"""
+    seen: list[Any] = []
+    stricter = replace(DEFAULT_THRESHOLDS, odds_threshold=9.9)
+
+    def _pipeline(engine_input: Any, params: Any, thresholds: Any) -> Any:
+        seen.append(thresholds)
+        return make_trade_plan()
+
+    monkeypatch.setattr(runner_module, "run_pipeline", _pipeline)
+    bars = (_bar(0, (100.0, 101.0, 99.0, 100.0)), _bar(1, (100.0, 101.0, 99.0, 100.0)))
+
+    _enter(_context(bars, thresholds=stricter), 0)
+
+    assert seen == [stricter]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"decision": "NO_TRADE"},
+        {"stop_loss": None},
+        {"position_size_pct": None},
+        {"direction": "FLAT"},
+    ],
+    ids=["no-trade", "no-stop", "no-size", "bad-direction"],
+)
+def test_enter_skips_unusable_plans(
+    monkeypatch: pytest.MonkeyPatch, make_trade_plan: Any, overrides: dict[str, Any]
+) -> None:
+    """非 TRADE / 缺止损或缺仓位 / 非法方向 → 一律不建仓（条件用 `or`，不是 `and`）。"""
+    plan = make_trade_plan(**overrides)
+    monkeypatch.setattr(runner_module, "run_pipeline", lambda *a, **k: plan)
+    bars = (_bar(0, (100.0, 101.0, 99.0, 100.0)), _bar(1, (100.0, 101.0, 99.0, 100.0)))
+
+    assert _enter(_context(bars), 0) is None
+
+
+def test_adverse_fill_long_enters_at_high(
+    monkeypatch: pytest.MonkeyPatch, make_trade_plan: Any
+) -> None:
+    """``adverse_fill=True`` 且做多时按最高价成交（方向写错会拿最低价）。"""
+    plan = make_trade_plan(direction="LONG", stop_loss=99.0, take_profit=110.0)
+    monkeypatch.setattr(runner_module, "run_pipeline", lambda *a, **k: plan)
+    bars = (_bar(0, (100.0, 101.0, 99.0, 100.0)), _bar(1, (101.0, 102.0, 100.5, 101.5)))
+    run = _Run(
+        bars=bars,
+        inputs=_inputs(bars),
+        params=BTC_PARAMS,
+        thresholds=DEFAULT_THRESHOLDS,
+        model=CostModel(adverse_fill=True),
+    )
+
+    opened = _enter(run, 0)
+
+    assert opened is not None
+    assert opened.entry_price == pytest.approx(102.0)
+
+
+@pytest.mark.parametrize(
+    ("direction", "stop", "target", "spec", "hits_stop", "hits_target"),
+    [
+        ("SHORT", 102.0, 96.0, (101.0, 102.0, 100.9, 101.5), True, False),
+        ("LONG", 100.0, 110.0, (101.0, 101.5, 100.0, 101.2), True, False),
+        ("LONG", 95.0, 105.0, (101.0, 105.0, 100.9, 101.2), False, True),
+        ("SHORT", 103.0, 97.0, (101.0, 101.2, 97.0, 101.0), False, True),
+    ],
+    ids=[
+        "short-stop-touch",
+        "long-stop-touch",
+        "long-target-touch",
+        "short-target-touch",
+    ],
+)
+def test_exit_levels_are_inclusive(  # noqa: PLR0913, PLR0917  # reason: 参数化用例逐维展示「方向/止损/目标/边界 bar/两个期望」
+    direction: str,
+    stop: float,
+    target: float,
+    spec: tuple[float, float, float, float],
+    hits_stop: bool,
+    hits_target: bool,
+) -> None:
+    """价格**恰等于**止损/目标也要算触及（`<=`/`>=` 写成严格不等会漏掉边界）。"""
+    opened = _Open(
+        symbol="BTCUSDT",
+        direction=direction,  # type: ignore[arg-type]  # reason: 参数化用例只喂 LONG/SHORT
+        entry_time="2026-01-01T00:00:00+00:00",
+        entry_price=101.0,
+        stop_loss=stop,
+        take_profit=target,
+        size_pct=0.1,
+        deadline=None,
+    )
+    bar = _bar(1, spec)
+
+    assert _hit_stop(opened, bar) is hits_stop
+    assert _hit_target(opened, bar) is hits_target
+
+
+def test_close_builds_exact_outcome_with_exit_costs() -> None:
+    """平仓成交逐字段相等：方向/价位/仓位透传，出场按 `opening=False` 计成本。"""
+    model = CostModel(
+        spread_bps=100.0,
+        commission_bps=10.0,
+        financing_bps_per_day=2.0,
+        declared=True,
+    )
+    opened = _Open(
+        symbol="BTCUSDT",
+        direction="SHORT",
+        entry_time="2026-01-01T00:00:00+00:00",
+        entry_price=101.0,
+        stop_loss=103.0,
+        take_profit=96.0,
+        size_pct=0.2,
+        deadline="2026-01-02T00:00:00+00:00",
+    )
+    bar = _bar(24, (101.0, 101.5, 100.5, 101.2))
+
+    outcome = _close(opened, bar, model, TIME_STOP)
+
+    exit_price = bar.open * (1.0 + one_side_fraction(model))
+    gross = -(exit_price - opened.entry_price) / opened.entry_price
+
+    assert outcome.symbol == "BTCUSDT"
+    assert outcome.direction == "SHORT"
+    assert outcome.entry_time == opened.entry_time
+    assert outcome.entry_price == pytest.approx(101.0)
+    assert outcome.exit_time == bar.timestamp
+    assert outcome.exit_price == pytest.approx(exit_price)
+    assert outcome.stop_loss == pytest.approx(103.0)
+    assert outcome.take_profit == pytest.approx(96.0)
+    assert outcome.size_pct == pytest.approx(0.2)
+    assert outcome.gross_return == pytest.approx(gross)
+    assert outcome.net_return == pytest.approx(gross - total_cost_fraction(model, 1.0))
+    assert outcome.exit_reason == TIME_STOP
+    assert outcome.holding_days == pytest.approx(1.0)
+    assert outcome.exit_price == pytest.approx(
+        fill_price(bar.open, "SHORT", model, opening=False)
+    )
+
+
+def test_gross_return_accepts_small_entry_prices() -> None:
+    """入场价小于 1 也合法（阈值写成 `<= 1.0` 会把这些标的全拒）。"""
+    assert _gross_return("LONG", 0.5, 0.55) == pytest.approx(0.1)
+    assert _gross_return("SHORT", 0.5, 0.45) == pytest.approx(0.1)
+
+
+def test_holding_days_is_in_days() -> None:
+    """持仓天数 = 秒数 / 86400（写成乘法或 86401 都会算错资金费）。"""
+    assert _holding_days(
+        "2026-01-01T00:00:00+00:00", "2026-01-01T01:00:00+00:00"
+    ) == pytest.approx(1.0 / 24.0)
+    assert _holding_days(
+        "2026-01-01T00:00:00+00:00", "2026-01-03T00:00:00+00:00"
+    ) == pytest.approx(2.0)
+
+
+def test_alignment_messages_are_exact() -> None:
+    """两类对齐错误的字段与文案都逐字（含具体长度数字）。"""
+    bars = _flat_signal_bars()
+
+    with pytest.raises(SnapshotValidationError) as empty:
+        run_backtest((), (), BTC_PARAMS)
+    assert empty.value.detail == "K 线为空"
+
+    with pytest.raises(SnapshotValidationError) as misaligned:
+        run_backtest(bars, _inputs(bars)[:-1], BTC_PARAMS)
+    assert misaligned.value.detail == (
+        f"与 bars 长度不一致：bars={len(bars)} inputs={len(bars) - 1}"
+    )
+
+
+def test_result_manifest_uses_combined_data_hash() -> None:
+    """结果里的 ``data_hash`` 必须等于 K 线+引擎输入的联合哈希（写成 None 会毁掉可复现）。"""
+    bars = (
+        *_flat_signal_bars(),
+        _bar(6, (101.0, 101.2, 100.8, 100.9)),
+        _bar(7, (100.9, 101.0, 96.5, 97.0)),
+    )
+    inputs = _inputs(bars)
+
+    result = run_backtest(bars, inputs, BTC_PARAMS)
+
+    assert result.manifest.data_hash == combined_data_hash(bars, inputs)
