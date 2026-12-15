@@ -11,6 +11,7 @@ import pytest
 
 from structure_sentinel.execution.risk_gate import evaluate_gate
 from structure_sentinel.models.contracts import (
+    EventWindow,
     GateContext,
     OrderInstruction,
     SessionState,
@@ -18,11 +19,15 @@ from structure_sentinel.models.contracts import (
 )
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.services.adapters import adapter_for
+from structure_sentinel.services.adapters import commodity as commodity_module
 from structure_sentinel.services.adapters.commodity import (
     COMMODITY_INSTRUMENTS,
     CommodityAdapter,
     _consensus,
     _term_type,
+)
+from structure_sentinel.services.adapters.commodity import (
+    _text_or_none as commodity_text_or_none,
 )
 from structure_sentinel.services.sources import DataSourceError
 
@@ -215,6 +220,32 @@ def test_consensus_and_term_helpers_are_total() -> None:
     assert _term_type({"type": 1}) is None
 
 
+def test_consensus_boundaries_are_exact() -> None:
+    """一致度的三个边界：单边为 0、刚好 10% 内、负值两侧相等。"""
+    # net_long 为 0 但 net_short 非 0 → 不是「两边都没数据」
+    assert _consensus(0.0, 5.0) == "BEARISH"
+    # |11-9| = 2 == (11+9)*0.1 → 恰好落在 SPLIT 边界（`<=` 写成 `<` 会判成 BULLISH）
+    assert _consensus(11.0, 9.0) == "SPLIT"
+    # 两侧等额（负数）：差为 0 但和也为负 → 不算 SPLIT，按方向比较判 BEARISH
+    assert _consensus(-5.0, -5.0) == "BEARISH"
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ({"next_rollover_date": "2026-01-15"}, "2026-01-15"),
+        ({"next_rollover_date": 123}, None),
+        ({"next_rollover_date": ""}, None),
+        ({"x": 1}, None),
+    ],
+)
+def test_commodity_text_or_none(
+    payload: Mapping[str, Any], expected: str | None
+) -> None:
+    """换月日只接受非空字符串；其它一律 None（不能把 123 之类原样带出去）。"""
+    assert commodity_text_or_none(payload, "next_rollover_date") == expected
+
+
 def test_holiday_flag_must_be_boolean(
     coinglass_payloads: Callable[[str], Mapping[str, Any]],
 ) -> None:
@@ -244,6 +275,7 @@ def test_translate_order_rejects_incomplete_plan(
         adapter.translate_order(make_trade_plan(entry_price=None))
 
     assert error.value.field == "trade_plan"
+    assert error.value.detail == "适配器收到不完整计划：缺少入场价或仓位"
 
 
 def test_missing_seats_are_rejected(
@@ -258,6 +290,7 @@ def test_missing_seats_are_rejected(
         _adapter(transport).fetch_engine_input()
 
     assert error.value.field == "commodity.seats"
+    assert error.value.detail == "席位数据为空"
 
 
 def test_unknown_instrument_has_no_multiplier(
@@ -274,6 +307,7 @@ def test_unknown_instrument_has_no_multiplier(
         adapter.fetch_engine_input()
 
     assert error.value.field == "commodity.contract_multiplier"
+    assert error.value.detail == "品种 iron_ore 没有配置合约乘数"
 
 
 def _gate_context(
@@ -325,3 +359,334 @@ def test_risk_gate_blocks_holiday_eve_and_closed_session(
 
     assert holiday.reason == "HOLIDAY_EVE"
     assert closed.reason == "OUTSIDE_TRADING_HOURS"
+
+
+# —— 错误路径 / 接线 / 边界（字段路径与文案逐字） ——
+
+_MISSING = object()
+
+
+def _mutated(  # noqa: PLR0913  # reason: 测试辅助逐维列出「可改哪些字段」，便于参数化复用
+    load: Callable[[str], Mapping[str, Any]],
+    *,
+    quote: Mapping[str, Any] | None = None,
+    quote_drop: tuple[str, ...] = (),
+    term: Any = _MISSING,
+    rules: Any = _MISSING,
+    rules_drop: tuple[str, ...] = (),
+    seats: Mapping[str, Any] | None = None,
+    seats_drop: tuple[str, ...] = (),
+) -> _Transport:
+    """只改动指定字段的传输（其余取 rb fixture），并把 is_holiday_eve 补成 False。"""
+    quote_data: dict[str, Any] = dict(load("exchange_quote_rb.json")["data"])
+    rule_data: dict[str, Any] = dict(quote_data["rules"])
+    rule_data.setdefault("is_holiday_eve", False)
+    if rules is not _MISSING:
+        if rules is None:
+            quote_data["rules"] = None
+            rule_data = {}
+        else:
+            rule_data.update(rules)
+    for name in rules_drop:
+        rule_data.pop(name)
+    if rules is not None:
+        quote_data["rules"] = rule_data
+    if term is not _MISSING:
+        quote_data["term_structure"] = term
+    quote_data.update(quote or {})
+    for name in quote_drop:
+        quote_data.pop(name)
+    seats_data: dict[str, Any] = dict(load("eastmoney_seats_rb.json")["data"])
+    seats_data.update(seats or {})
+    for name in seats_drop:
+        seats_data.pop(name)
+    return _Transport(
+        {
+            QUOTE_FRAGMENT: {"data": quote_data},
+            SEATS_FRAGMENT: {"data": seats_data},
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("seats", "expected"),
+    [
+        (["oops"], "commodity.seats[0] 必须是 JSON 对象"),
+        (
+            [{"net_long_change": 1.0}],
+            "commodity.seats[0].net_short_change 缺失或非数值：None",
+        ),
+        (
+            [{"net_short_change": 1.0}],
+            "commodity.seats[0].net_long_change 缺失或非数值：None",
+        ),
+        (
+            [{"net_long_change": 1.0, "net_short_change": 1.0, "top_share": "x"}],
+            "commodity.seats[0].top_share 缺失或非数值：'x'",
+        ),
+    ],
+    ids=["not-object", "no-net-short", "no-net-long", "bad-top-share"],
+)
+def test_seat_errors_are_exact(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+    seats: list[Any],
+    expected: str,
+) -> None:
+    """席位行的每个字段都要报出 `commodity.seats[i].*` 精确路径。"""
+    transport = _mutated(coinglass_payloads, seats={"seats": seats})
+
+    with pytest.raises(DataSourceError) as error:
+        _adapter(transport).fetch_engine_input()
+
+    assert str(error.value) == expected
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        ({"term": None}, "exchange.term_structure 必须是 JSON 对象"),
+        (
+            {"term": {"annualized_roll_yield": "x"}},
+            "exchange.annualized_roll_yield 缺失或非数值：'x'",
+        ),
+        (
+            {"quote": {"taker_buy_ratio": "x"}},
+            "exchange.taker_buy_ratio 缺失或非数值：'x'",
+        ),
+        (
+            {"quote": {"volume_change_pct": "x"}},
+            "exchange.volume_change_pct 缺失或非数值：'x'",
+        ),
+    ],
+    ids=["term-missing", "roll-yield", "taker-buy", "volume-change"],
+)
+def test_capital_errors_are_exact(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+    kwargs: Mapping[str, Any],
+    expected: str,
+) -> None:
+    """资金面字段出错时的路径必须是 `exchange.*`（不能丢前缀）。"""
+    transport = _mutated(coinglass_payloads, **kwargs)
+
+    with pytest.raises(DataSourceError) as error:
+        _adapter(transport).fetch_engine_input()
+
+    assert str(error.value) == expected
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        ({"quote_drop": ("last",)}, "exchange.last 缺失或非数值：None"),
+        ({"quote": {"last": "x"}}, "exchange.last 缺失或非数值：'x'"),
+    ],
+    ids=["last-missing", "last-not-number"],
+)
+def test_quote_price_errors_are_exact(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+    kwargs: Mapping[str, Any],
+    expected: str,
+) -> None:
+    """交易所最新价缺失/非数值必须逐字报出（`exchange.last`）。"""
+    transport = _mutated(coinglass_payloads, **kwargs)
+
+    with pytest.raises(DataSourceError) as error:
+        _adapter(transport).fetch_engine_input()
+
+    assert str(error.value) == expected
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        ({"quote_drop": ("high",)}, "exchange.high 缺失或非数值：None"),
+        (
+            {
+                "seats": {
+                    "seats": [{"net_long_change": 0.0, "net_short_change": 9000.0}]
+                },
+                "quote_drop": ("low",),
+            },
+            "exchange.low 缺失或非数值：None",
+        ),
+    ],
+    ids=["high-missing", "low-missing"],
+)
+def test_zone_level_errors_are_exact(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+    kwargs: Mapping[str, Any],
+    expected: str,
+) -> None:
+    """清算区取 high/low 失败时要报出 `exchange.high` / `exchange.low`。"""
+    transport = _mutated(coinglass_payloads, **kwargs)
+
+    with pytest.raises(DataSourceError) as error:
+        _adapter(transport).fetch_engine_input()
+
+    assert str(error.value) == expected
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        ({"rules": None}, "exchange.rules 必须是 JSON 对象"),
+        (
+            {"rules": {"price_limit_pct": "x"}},
+            "exchange.rules.price_limit_pct 缺失或非数值：'x'",
+        ),
+        (
+            {"rules": {"margin_ratio": "x"}},
+            "exchange.rules.margin_ratio 缺失或非数值：'x'",
+        ),
+        (
+            {"rules_drop": ("min_order_size",)},
+            "exchange.rules.min_order_size 缺失或非数值：None",
+        ),
+        (
+            {"rules_drop": ("tick_size",)},
+            "exchange.rules.tick_size 缺失或非数值：None",
+        ),
+    ],
+    ids=["rules-missing", "limit", "margin", "min-order", "tick"],
+)
+def test_constraint_errors_are_exact(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+    kwargs: Mapping[str, Any],
+    expected: str,
+) -> None:
+    """规则段的错误必须报出 `exchange.rules.*`（不能丢前缀）。"""
+    transport = _mutated(coinglass_payloads, **kwargs)
+
+    with pytest.raises(DataSourceError) as error:
+        _adapter(transport).constraints()
+
+    assert str(error.value) == expected
+
+
+def test_main_contract_must_be_non_empty_string(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """缺主力合约必须报错（下单时没有合约月份等于无法执行）。"""
+    transport = _mutated(coinglass_payloads, rules_drop=("main_contract",))
+
+    with pytest.raises(DataSourceError) as error:
+        _adapter(transport).main_contract()
+
+    assert str(error.value) == "exchange.rules.main_contract 必须是非空字符串"
+
+
+def test_zero_change_produces_no_zone(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """净多 = 净空 → 名义额 0 → 不给 zone（`<=` 写成 `<` 会多出一个 0 名义额 zone）。"""
+    seats = {"seats": [{"net_long_change": 5000.0, "net_short_change": 5000.0}]}
+
+    zones = (
+        _adapter(_mutated(coinglass_payloads, seats=seats))
+        .fetch_engine_input()
+        .market.zones
+    )
+
+    assert zones == ()
+
+
+def test_tiny_notional_still_produces_zone(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """名义额再小也是有效 zone；单位变化（1 手）也按多头处理。"""
+    seats = {"seats": [{"net_long_change": 1.0, "net_short_change": 0.0}]}
+
+    zones = (
+        _adapter(_mutated(coinglass_payloads, quote={"last": 0.001}, seats=seats))
+        .fetch_engine_input()
+        .market.zones
+    )
+
+    assert len(zones) == 1
+    assert zones[0].side == "long"
+    assert zones[0].price == pytest.approx(3520.0)
+
+
+def test_zone_quality_uses_max_top_share(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """集中度取所有席位里最大的 top_share（0.62 → HIGH；丢参数会变 MEDIUM）。"""
+    seats = {
+        "seats": [
+            {"net_long_change": 16000.0, "net_short_change": 8000.0, "top_share": 0.3},
+            {"net_long_change": 0.0, "net_short_change": 0.0, "top_share": 0.62},
+        ]
+    }
+
+    zone = (
+        _adapter(_mutated(coinglass_payloads, seats=seats))
+        .fetch_engine_input()
+        .market.zones[0]
+    )
+
+    assert zone.quality == "HIGH"
+
+
+def test_engine_input_as_of_comes_from_clock(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """as_of 必须等于注入时钟的 ISO 时间（写成 None 会让回放对不上时间）。"""
+    engine_input = _adapter(
+        _Transport(_payloads(coinglass_payloads))
+    ).fetch_engine_input()
+
+    assert engine_input.market.as_of == FIXED_NOW.isoformat()
+
+
+def test_event_windows_returns_injected_events(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """事件窗口由调用方注入，必须原样返回（不能丢成 None）。"""
+    events = (EventWindow("USDA", "2026-01-07T19:00:00Z", "2026-01-07T20:00:00Z"),)
+    adapter = CommodityAdapter(
+        COMMODITY_INSTRUMENTS["rebar"],
+        transport=_Transport(_payloads(coinglass_payloads)),
+        clock=lambda: FIXED_NOW,
+        events=events,
+    )
+
+    assert adapter.event_windows() == events
+
+
+def test_clients_are_wired_with_exact_symbols_and_options(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """交易所客户端与席位客户端都要拿到 `RB` 与 `attempts/cache_ttl_s`。"""
+    calls: list[tuple[str, object]] = []
+    quote = coinglass_payloads("exchange_quote_rb.json")["data"]
+    seats = coinglass_payloads("eastmoney_seats_rb.json")["data"]
+
+    def _factory(name: str, data: Mapping[str, Any]) -> Callable[..., Any]:
+        def _make(transport: object, *, attempts: int, cache_ttl_s: float) -> Any:
+            calls.append((f"{name}-options", (attempts, cache_ttl_s)))
+
+            class _Client:
+                def fetch(self, symbol: str) -> Mapping[str, Any]:
+                    calls.append((f"{name}-symbol", symbol))
+                    return data
+
+            return _Client()
+
+        return _make
+
+    monkeypatch.setattr(commodity_module, "ExchangeClient", _factory("exchange", quote))
+    monkeypatch.setattr(
+        commodity_module, "EastmoneyClient", _factory("eastmoney", seats)
+    )
+
+    _adapter(_Transport({})).fetch_engine_input()
+
+    assert calls == [
+        ("exchange-options", (3, 30.0)),
+        ("exchange-symbol", "RB"),
+        ("eastmoney-options", (3, 30.0)),
+        ("eastmoney-symbol", "RB"),
+        ("exchange-options", (3, 30.0)),
+        ("exchange-symbol", "RB"),
+    ]
