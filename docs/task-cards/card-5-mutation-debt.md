@@ -1,6 +1,6 @@
 # 卡 5 · 变异债务清零（387 → 0）
 
-- **状态**：🚧 进行中（已清零：批 6 / 7 / 10a / 11 / 14 / 16 / 17 / 18；等价已记录：批 1+3 2、批 2 3、**批 12 1**）
+- **状态**：🚧 进行中（已清零：批 5 / 6 / 7 / 10a / 11 / 14 / 16 / 17 / 18；等价已记录：批 1+3 2、批 2 3、批 12 1）
 - **前置**：无（但建议在 4-2 之前先做批次 1，先把小模块清干净）
 - **方案依据**：`docs/architecture.md` §10.4
 - **纪律**：禁止 `pytest.skip` / `xfail` / 删断言 / mock 被测逻辑；等价变异体只能**改实现结构**，不能写假测试。
@@ -34,7 +34,7 @@
 | 批 1 | `http.py` + `sources/__init__.py` + `coinglass.py` | 47 → 0 | **2026-12-14 复跑：27 存活 → 2 个等价**（逐字报错文案 + UTC 时钟 + 请求接线；见 §3.9） |
 | 批 2 | `panel.py` | 49 → 0 | ⚠️ **复核（2026-12-14）**：当前测试集实测 **40 存活**（原记录与代码/测试演进脱节）→ 补逐行文案契约 + 四步阈值敏感快照后 **40 → 3**（3 个等价，见 §3.8） |
 | 批 4 | `snapshot_io.py` | 170 → 0 | 待跑 |
-| 批 5 | `api/cli.py` | 75 → 0 | 待跑（argparse 类变异体全部杀死，不豁免） |
+| 批 5 | `api/cli.py` | 75 → 0 | ✅ **299 个 / 0 存活**（2026-12-14：166 → **0**，无等价豁免，见 §3.13） |
 | 批 6 | `adapters/{btc,eth,__init__}.py` | → 0 | ✅ **129 个 / 0 存活**（42s） |
 | 批 7 | `trend.py` + `market_state.py` + `fred.py` | 435 → 0 | ✅ **502 个 / 0 存活**（2026-12-14：55 → **0**，无等价豁免，见 §3.11） |
 | 批 8 | `backtest/` 核心 7 模块 | → 0 | 待跑 |
@@ -365,6 +365,29 @@ commodity `constraints` 13、`_seat_totals` 12、commodity `fetch_engine_input` 
 > 经验（可复用）：**"被删关键字靠默认值兜底"是最隐蔽的等价源**——`GateContext(live=False)` 删了等于没删，
 > 只有在**调用点**记录 kwargs（间谍）而不是断言结果对象，才分得开"传了"与"没传"。
 
+### 3.13 批 5 清零：166 → 0（2026-12-14）
+
+`batch5`：`api/cli.py`，测试 = `test_cli.py` + **`test_decision.py`**（本轮补进 `mutmut_scope`，理由见下）。
+首轮 **301 个变异体 / 166 行**（130 survived + 36 no tests）；补测后 **299 个 / 0 存活**。
+
+| 根因 | 数量 | 打法 |
+|---|---|---|
+| `_build_parser` 的帮助文本 / `description` / `prog` / `metavar` / `choices` / `default` / `action` | 90 | 新增 `test_parser_contract_is_exact`：把 `parser._actions` 摊成**逐项等值的表**（`flag/dest/kind/default/choices/metavar/help`）+ `prog`/`description`。argparse 参数表本身就是契约，help 漂移等于用户文档漂移 |
+| `_run_plan` 全部被记成 `no tests` | 36 | **测试集漏选**：计划模式的 CLI 用例一直在 `test_decision.py`，`batch5` 只选了 `test_cli.py` → 把 `test_decision.py` 并进批次测试集（同批 14 的教训）；再补 5 例 `--fail-on-reject` 退出码矩阵 + 2 例异常分支（校验失败 2 / 数据源 3）+ `renderer(view)+"\n"` 逐字节 + 请求整对象转发 |
+| `_run_panel` 的接线 / 渲染器 / DEBUG 日志 / 错误文案 | 14 | 面板 spy 断言 `collect_snapshot` 收到 `{snapshot_path, source, api_key, instrument}`；`out == render_text(panel)+"\n"` 与 `render_json` 两条逐字节断言；`caplog` 断言 `渲染面板：as_of=… price=…` 整句 |
+| `main` 的 `api_key` / `_preflight` 返回值 / `_run_plan`·`_run_panel` 实参 | 8 | 记录器断言 `DecisionRequest` **整对象**（含 `state_dir=None` 的第二例）+ live 模式 `api_key` 透传 |
+| `_preflight` 的四条拒绝（条件取反 / 文案改写） | 8 | 参数化 4 例：`stderr == f"{expected}\n"` **且** `caplog` 里那条 ERROR 的 `getMessage()` 逐字相等（同时杀死 `_write_error(None)`） |
+| `_parse_threshold_pairs` 的 `partition`→`rpartition`、`or` 优先级、`field`/`detail` 文案 | 7 | `KEY=VALUE` 三条格式错误改**整句 stderr**；新增 `zone_window_pct=0.05=0.06` 一例钉"按第一个等号切" |
+| `_to_float` 的 `detail` 被改 `None` | 1 | 非数字阈值改整句 stderr |
+| `_write_error` 的 `_LOGGER.error(None)` 与 `"\n"` 改写 | 2 | 同上（日志 + stderr 两处都断言） |
+| `--out` / `--data-dir` 的 `default=None` 被删 | 2 | **改实现**：argparse 的 store 动作默认就是 `None`，这两处字面量冗余 → 删掉（等价源消失，不必豁免） |
+
+**结果**：166 → **0**（本批**无等价豁免**）。`test_cli.py` 35 例（+11，其中参数化展开后 +16 用例）。
+
+> 经验（可复用）：①**"no tests" 不一定是没写测试，可能是测试集选漏了文件**——先确认那条路径的用例在哪个文件；
+> ②`argparse` 的契约可以整表断言（`parser._actions`），这是杀 help/default/choices/metavar 变异的唯一经济办法；
+> ③ `_LOGGER.debug/error` 也要整句断言——日志是审计线索，`_LOGGER.debug(None, …)` 这种变异不写断言就永远活着。
+
 ## 6. CI 变异任务（2026-10-13 落地）
 
 **为什么不放在 PR 门禁里**：本机/共享 runner 上全量跑要数小时；PR 门禁必须 <10 分钟。
@@ -398,7 +421,7 @@ uv run python scripts/mutmut_scope.py --restore           # 兜底还原
 | `batch1_3` | `sources/{http,__init__,coinglass}.py` | http_transport / sources_coinglass / sources_base / sources_contracts |
 | `batch2` | `panel.py` | test_panel / test_panel_wiring |
 | `batch4` | `snapshot_io.py` | test_snapshot_io |
-| `batch5` | `api/cli.py` | test_cli |
+| `batch5` | `api/cli.py` | test_cli / test_decision（卡 5 批 5 补：计划模式用例在后者） |
 | `batch6` | `adapters/{btc,eth,__init__}.py` | test_adapters / test_adapters_eth |
 | `batch7` | `trend` + `market_state` + `fred` | 三个对应测试文件 |
 | `batch8` | `backtest/` 7 模块 | 7 个 `test_backtest_*` |

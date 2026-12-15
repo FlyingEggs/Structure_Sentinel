@@ -150,7 +150,6 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--out",
-        default=None,
         metavar="PATH",
         help="把本次使用的快照落盘，便于事后回放与复盘",
     )
@@ -185,7 +184,6 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--data-dir",
-        default=None,
         metavar="PATH",
         help="状态与交易日志目录（如 data/state）；给出时启用 L9 纪律层",
     )
