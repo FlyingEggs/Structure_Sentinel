@@ -70,7 +70,7 @@ BATCHES: dict[str, Batch] = {
     ),
     "batch5": Batch(
         sources=(f"{SRC}/api/cli.py",),
-        tests=("tests/test_cli.py",),
+        tests=("tests/test_cli.py", "tests/test_decision.py"),
     ),
     "batch6": Batch(
         sources=(
