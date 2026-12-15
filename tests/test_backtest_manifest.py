@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
@@ -13,9 +13,10 @@ from structure_sentinel.backtest.manifest import (
     combined_data_hash,
     data_hash,
     engine_version,
+    inputs_hash,
     sha256_text,
 )
-from structure_sentinel.models.contracts import Bar, EngineInput
+from structure_sentinel.models.contracts import Bar, EngineInput, Manifest
 from structure_sentinel.models.market import LiquidationZone, MarketSnapshot
 from structure_sentinel.services.adapters.btc import BTC_PARAMS
 from structure_sentinel.services.thresholds import DEFAULT_THRESHOLDS
@@ -44,6 +45,11 @@ BARS = (
 def test_canonical_json_sorts_keys() -> None:
     """同一份内容必须得到同一段文本（否则 id 会随插入顺序漂移）。"""
     assert canonical_json({"b": 1, "a": [2, 3]}) == '{"a":[2,3],"b":1}'
+
+
+def test_canonical_json_keeps_chinese_un_escaped() -> None:
+    """中文不转义：清单哈希的文本口径必须与快照一致（不是 `\\uXXXX`）。"""
+    assert canonical_json({"k": "中"}) == '{"k":"中"}'
 
 
 def test_sha256_text_is_hex64() -> None:
@@ -80,7 +86,25 @@ def test_engine_version_handles_missing_engine_dir(
     version = engine_version()
 
     assert len(version) == HEX_LENGTH
-    assert version == engine_version()
+    assert version == sha256_text("[]")
+
+
+def test_engine_version_hashes_sorted_file_contents(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """引擎版本 = 「(相对路径, 内容) 列表」的 canonical JSON 哈希（路径与内容都参与）。"""
+    package = tmp_path / "engine"
+    (package / "nested").mkdir(parents=True)
+    (package / "b.py").write_text("x = 2\n", encoding="utf-8")
+    (package / "nested" / "a.py").write_text("y = 1\n", encoding="utf-8")
+    (package / "readme.txt").write_text("忽略非 .py 文件", encoding="utf-8")
+    monkeypatch.setattr("structure_sentinel.backtest.manifest.ENGINE_PACKAGE", package)
+
+    version = engine_version()
+
+    assert version == sha256_text(
+        canonical_json([["b.py", "x = 2\n"], ["nested/a.py", "y = 1\n"]])
+    )
 
 
 def test_build_manifest_is_deterministic() -> None:
@@ -148,3 +172,48 @@ def test_manifest_changes_when_params_or_thresholds_change() -> None:
     assert base.backtest_id != other_thresholds.backtest_id
     assert base.params_hash != other_params.params_hash
     assert base.thresholds_hash != other_thresholds.thresholds_hash
+
+
+def test_combined_data_hash_uses_named_sections() -> None:
+    """联合哈希的键名固定为 bars / inputs（键被改写会悄悄换掉 id）。"""
+    inputs = (
+        EngineInput(
+            market=MarketSnapshot(as_of="2026-01-01T00:00:00+00:00", price=100.0)
+        ),
+    )
+
+    expected = sha256_text(
+        canonical_json({"bars": data_hash(BARS), "inputs": inputs_hash(inputs)})
+    )
+
+    assert combined_data_hash(BARS, inputs) == expected
+
+
+def test_build_manifest_returns_exact_fields() -> None:
+    """清单字段逐项钉死：五个 hash 都要对上，id 由字面键名重算。"""
+    data = data_hash(BARS)
+    params_hash = sha256_text(canonical_json(asdict(BTC_PARAMS)))
+    thresholds_hash = sha256_text(canonical_json(asdict(DEFAULT_THRESHOLDS)))
+    version = engine_version()
+    expected_id = sha256_text(
+        canonical_json(
+            {
+                "data": data,
+                "params": params_hash,
+                "thresholds": thresholds_hash,
+                "engine": version,
+            }
+        )
+    )
+
+    manifest = build_manifest(
+        data_hash=data, params=BTC_PARAMS, thresholds=DEFAULT_THRESHOLDS
+    )
+
+    assert manifest == Manifest(
+        backtest_id=expected_id,
+        data_hash=data,
+        params_hash=params_hash,
+        thresholds_hash=thresholds_hash,
+        engine_version=version,
+    )

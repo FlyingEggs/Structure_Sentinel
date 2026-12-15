@@ -1,6 +1,6 @@
 # 卡 5 · 变异债务清零（387 → 0）
 
-- **状态**：🚧 进行中（已清零：批 4 / 5 / 6 / 7 / 10a / 11 / 14 / 16 / 17 / 18；等价已记录：批 1+3 2、批 2 3、批 4 1、批 10b 2、批 12 1）
+- **状态**：🚧 进行中（已清零：批 4 / 5 / 6 / 7 / 8 / 10a / 11 / 14 / 16 / 17 / 18；等价已记录：批 1+3 2、批 2 3、批 4 1、批 8 1、批 10b 2、批 12 1）
 - **前置**：无（但建议在 4-2 之前先做批次 1，先把小模块清干净）
 - **方案依据**：`docs/architecture.md` §10.4
 - **纪律**：禁止 `pytest.skip` / `xfail` / 删断言 / mock 被测逻辑；等价变异体只能**改实现结构**，不能写假测试。
@@ -37,7 +37,7 @@
 | 批 5 | `api/cli.py` | 75 → 0 | ✅ **299 个 / 0 存活**（2026-12-14：166 → **0**，无等价豁免，见 §3.13） |
 | 批 6 | `adapters/{btc,eth,__init__}.py` | → 0 | ✅ **129 个 / 0 存活**（42s） |
 | 批 7 | `trend.py` + `market_state.py` + `fred.py` | 435 → 0 | ✅ **502 个 / 0 存活**（2026-12-14：55 → **0**，无等价豁免，见 §3.11） |
-| 批 8 | `backtest/` 核心 7 模块 | → 0 | 待跑 |
+| 批 8 | `backtest/` 核心 7 模块 | → 0 | ✅ **860 个 / 1 等价**（2026-12-15：173 → 1，见 §3.16） |
 | 批 9 | `backtest/audit/` 11 模块 | → 0 | 待跑 |
 | 批 10 | `metal`/`commodity`/`parsing`/`session_rules`/三客户端 | → 0 | **拆分实测**：10a（parsing+session_rules，108 个）✅ **0 存活**（37s）；10b（metal+commodity+三客户端）**917 个 / 2 等价 + 20 suspicious**（2026-12-15：见 §3.15） |
 | 批 11 | `engine/layers/portfolio.py` | → 0 | ✅ **261 个 / 0 存活**（78s；补了 33 例"内部契约"测试） |
@@ -465,6 +465,41 @@ pytest 连收集都进不去，mutmut 把「worker 在测试之外崩溃」记�
 > import-time 执行不会被记到任何测试名下；在测试里**直接调用一次**那个构造器即可（比加断言更关键的是"调用"）。
 > ② `suspicious`（worker 在测试外崩溃）不是 killed：删必填关键字会让模块无法导入，这类变异体只能靠"延迟构造"消除，
 > 否则按卡 §5 逐条说明。③同一个 `>` 在 `if` 与三元表达式里各写一遍 → 等价体翻倍，提成变量即减半。
+
+### 3.16 批 8 清零：173 → 1（1 个等价）（2026-12-15）
+
+`batch8`：`backtest/{loader,costs,metrics,manifest,export,report,runner}.py`，测试集本来就是 7 个
+`test_backtest_*`（无漏选）。首轮 **921 个变异体 / 173 存活**（全 `survived`，0 `no tests`）；
+补测 + 改实现后 **860 个 / 1 存活（等价）**（`no tests` / `suspicious` / `timeout` 均 0）。
+
+| 根因 | 数量 | 打法 |
+|---|---|---|
+| 报错文案（`field`/`detail` 写成 `None`、`XX…XX`、大小写、多列分隔符） | ~55 | 全部改**整句**：`field == "bars.close"` 且 `detail == "第 3 行不是数字：oops"`；`缺少列：low, volume`、`缺少字段：direction, entry_price, …` 逐字 |
+| `enumerate(..., start=N)` 被删/改写，或 `line`/`number` 实参变 `None` | ~25 | 同上：错位会报出「第 0 行 / 第 None 行 / 第 2 行」，逐字断言即杀 |
+| `json.dumps` 的 `ensure_ascii/indent/sort_keys`（export / manifest / report 三处） | ~17 | **改实现**：选项抽成模块常量 dict（`JSON_OPTIONS` / `CANONICAL_OPTIONS` / `REPORT_OPTIONS`）并 `**` 展开（否则每处都会留一个 `ensure_ascii=None` 等价体）；输出用**逐字节/逐行**断言 |
+| 文件编码字面量（`"utf-8"`→`"UTF-8"` / `None` / 丢弃）与 `path.open("r", ..., newline="")` | ~13 | **改实现**：`ENCODING` 常量统一；`_read_rows` 改成 `path.read_text(ENCODING)` + `csv.DictReader(io.StringIO(text))`（StringIO 默认不做换行转换），`open` 那一串可变异参数随之消失；用带中文/emoji 备注列的 CSV 钉住「按 UTF-8 读写」（平台默认编码会在 emoji 上直接失败） |
+| `zip(..., strict=True)` 的三种变异（factors 与 bars 同长 → 天生等价） | 6 | **改实现**：删掉 `strict=True`（同一次 enumerate 构造，长度必然相同） |
+| `_Open` 里 `TradeOutcome` 的占位字段（`gross/net=0.0`、`exit_reason=""`、`holding_days=0.0` 及其 `=None` 变体） | 8 | **改实现**：`_Open` 改为只存**入场要素**（symbol/direction/entry_time/entry_price/stop_loss/take_profit/size_pct/deadline），成交对象在 `_close` 才构造 —— 占位值不再存在，也无从变异 |
+| `_scale` 只缩放 open/close（high/low 漏改 / 改成除法 / 置 `None`） | 6 | 后复权测试断言 open/high/low/close **四个价位**都按因子缩放、成交量不变 |
+| `_splice_contracts` 的反向循环（终点写成 `1`、`step -2`、`contracts[index-2]`、`bars[index-2].close`、`factors[earlier] = gap`） | 6 | 三组新样本：换月发生在 index=1、两次换月**连乘**（`=` 会覆盖）、gap 取错 bar 会算错 |
+| 阈值边界（`notional <= 0`→`<`/`<= 1.0`、`change > 0`→`> 1`、`wins > 0.0`→`>=`/`> 1.0`、`peak > 0.0`→`>=`/`> 1.0`、`entry <= 0.0`→`<= 1.0`、`len(bars) < 2`→`<=`） | ~12 | 边界样本：`change=0` → 无 zone；名义额 0.01 仍出 zone；1 手 = long/high；净收益 0 不算赢、小额盈利仍算赢；峰值 0.5 也要算回撤、初始净值 0 不许除零；入场价 0.5 合法；2 根 K 线可切分 |
+| `manifest` 的键名（`bars`/`inputs`/`data`/`params`/`thresholds`/`engine`）、`build_manifest` 的字段（`data_hash=None`、`engine_version=None`）、`engine_version` 的文件集合 | ~15 | 测试用**字面键名**重算 `combined_data_hash` / `backtest_id`，并断言 `Manifest` 五字段相等；`engine_version` 用临时 `engine/` 目录按 `[["b.py","x = 2\n"], …]` 重算；缺目录时断言等于 `sha256("[]")` |
+| `runner._enter` / `_close` / `_hit_stop` / `_hit_target` / `_adverse_entry` / `_holding_days` | ~25 | `monkeypatch run_pipeline` 的单元用例：第 0 根建仓需第 1 根存在、`thresholds` 原样转发、`decision/stop/size/direction` 任一不合法即跳过、`adverse_fill` 做多取 high；「恰等于止损/目标」四种边界；`_close` 的 `opening=False` 出场成本 + **逐字段**断言（原占位字段在此处才定值）；`_holding_days` 用 1 小时与 2 天两个刻度 |
+| `render_text` 的逐行文案、`_fmt` 的 `or True`、`[:10]` 列前 10 笔 | ~12 | 无成交时**整份报表逐行相等**；有成交（11 笔只列 10 笔）时逐行断言、每个指标按 `:.6f` 格式化 |
+| `report` / `export` 的 JSON 与键名 | ~6 | 逐字节相等（含中文 `exit_reason="目标"`） |
+
+**剩 1 个（等价，记录理由）**
+
+| 变异体 | 位置 | 为什么等价 |
+|---|---|---|
+| `runner.x__close__mutmut_9` | `fill_price(raw, opened.direction, model, opening=None)` | `fill_price` 里只做**真值判断**（`favorable_for_buy if opening else not favorable_for_buy`），`None` 与 `False` 走同一条分支 → 出场价逐位相同 |
+
+**结果**：173 → **1 survived（等价）**；`no tests` / `suspicious` / `timeout` 均 0。
+
+> 经验（可复用）：①**"占位对象"是等价体的温床**——`_Open` 里先造一个带 `0.0/""` 的 `TradeOutcome`
+> 再在平仓时覆盖，占位值怎么改都"等价"；把中间态换成只含入场要素的 dataclass，8 个等价体直接消失且设计更干净。
+> ② `json.dumps(ensure_ascii=False)` 的 `None` 等价体在多个模块重复出现（本仓共 4 处）——把选项抽成模块常量 dict
+> 并 `**` 展开，一次性消掉全部。③ `zip(..., strict=True)` 在长度由构造保证相等的场景里是纯噪声（ruff B905 未启用）。
 
 ## 6. CI 变异任务（2026-10-13 落地）
 

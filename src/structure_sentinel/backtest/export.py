@@ -16,13 +16,15 @@ from structure_sentinel.models.contracts import TradeOutcome
 from structure_sentinel.models.errors import SnapshotValidationError
 
 WHERE = "backtest.trades"
+ENCODING = "utf-8"
+JSON_OPTIONS: dict[str, Any] = {"ensure_ascii": False}
 
 
 def write_trades_jsonl(outcomes: Sequence[TradeOutcome], path: Path) -> Path:
     """写入 JSONL；父目录不存在会自动创建。返回写入路径。"""
     path.parent.mkdir(parents=True, exist_ok=True)
-    lines = [json.dumps(asdict(item), ensure_ascii=False) for item in outcomes]
-    path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    lines = [json.dumps(asdict(item), **JSON_OPTIONS) for item in outcomes]
+    path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding=ENCODING)
     return path
 
 
@@ -32,7 +34,7 @@ def read_trades_jsonl(path: Path) -> tuple[TradeOutcome, ...]:
         raise SnapshotValidationError(f"{WHERE}.path", f"文件不存在：{path}")
     records = []
     for number, line in enumerate(
-        path.read_text(encoding="utf-8").splitlines(), start=1
+        path.read_text(encoding=ENCODING).splitlines(), start=1
     ):
         if line.strip():
             records.append(_record(line, number))

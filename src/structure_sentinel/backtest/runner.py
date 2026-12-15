@@ -38,9 +38,15 @@ LONG: Direction = "LONG"
 
 @dataclass(frozen=True, slots=True)
 class _Open:
-    """持仓中间态：成交记录 + 计划里的时间止损截止（不污染对外契约）。"""
+    """持仓中间态：入场要素 + 计划里的时间止损截止（不污染对外契约）。"""
 
-    trade: TradeOutcome
+    symbol: str
+    direction: Direction
+    entry_time: str
+    entry_price: float
+    stop_loss: float | None
+    take_profit: float | None
+    size_pct: float
     deadline: str | None
 
 
@@ -83,7 +89,7 @@ def run_backtest(
                 continue
         opened = _enter(run, index)
     if opened is not None:
-        outcomes.append(_close(opened.trade, bars[-1], run.model, END_OF_DATA))
+        outcomes.append(_close(opened, bars[-1], run.model, END_OF_DATA))
     records = tuple(outcomes)
     return BacktestResult(
         outcomes=records,
@@ -120,22 +126,16 @@ def _enter(run: _Run, index: int) -> _Open | None:
         return None
     next_bar = run.bars[index + 1]
     raw = _adverse_entry(next_bar, plan.direction, run.model)
-    trade = TradeOutcome(
+    return _Open(
         symbol=plan.symbol,
         direction=plan.direction,
         entry_time=next_bar.timestamp,
         entry_price=fill_price(raw, plan.direction, run.model, opening=True),
-        exit_time=None,
-        exit_price=None,
         stop_loss=plan.stop_loss,
         take_profit=plan.take_profit,
         size_pct=plan.position_size_pct,
-        gross_return=0.0,
-        net_return=0.0,
-        exit_reason="",
-        holding_days=0.0,
+        deadline=plan.max_holding_deadline,
     )
-    return _Open(trade=trade, deadline=plan.max_holding_deadline)
 
 
 def _adverse_entry(bar: Bar, direction: Direction, model: CostModel) -> float:
@@ -149,30 +149,29 @@ def _advance(
     opened: _Open, bar: Bar, model: CostModel
 ) -> tuple[_Open | None, TradeOutcome | None]:
     """推进一根 bar：返回 (仍在持仓, 已平仓成交)，两者至多一个非 None。"""
-    trade = opened.trade
-    if _hit_stop(trade, bar):
-        return None, _close(trade, bar, model, STOP, price=trade.stop_loss)
-    if _hit_target(trade, bar):
-        return None, _close(trade, bar, model, TARGET, price=trade.take_profit)
+    if _hit_stop(opened, bar):
+        return None, _close(opened, bar, model, STOP, price=opened.stop_loss)
+    if _hit_target(opened, bar):
+        return None, _close(opened, bar, model, TARGET, price=opened.take_profit)
     if _past_deadline(opened, bar):
-        return None, _close(trade, bar, model, TIME_STOP)
+        return None, _close(opened, bar, model, TIME_STOP)
     return opened, None
 
 
-def _hit_stop(trade: TradeOutcome, bar: Bar) -> bool:
-    if trade.stop_loss is None:
+def _hit_stop(opened: _Open, bar: Bar) -> bool:
+    if opened.stop_loss is None:
         return False
-    if trade.direction == LONG:
-        return bar.low <= trade.stop_loss
-    return bar.high >= trade.stop_loss
+    if opened.direction == LONG:
+        return bar.low <= opened.stop_loss
+    return bar.high >= opened.stop_loss
 
 
-def _hit_target(trade: TradeOutcome, bar: Bar) -> bool:
-    if trade.take_profit is None:
+def _hit_target(opened: _Open, bar: Bar) -> bool:
+    if opened.take_profit is None:
         return False
-    if trade.direction == LONG:
-        return bar.high >= trade.take_profit
-    return bar.low <= trade.take_profit
+    if opened.direction == LONG:
+        return bar.high >= opened.take_profit
+    return bar.low <= opened.take_profit
 
 
 def _past_deadline(opened: _Open, bar: Bar) -> bool:
@@ -183,7 +182,7 @@ def _past_deadline(opened: _Open, bar: Bar) -> bool:
 
 
 def _close(
-    trade: TradeOutcome,
+    opened: _Open,
     bar: Bar,
     model: CostModel,
     reason: str,
@@ -192,19 +191,19 @@ def _close(
 ) -> TradeOutcome:
     """按给定价格（缺省用开盘价）平仓，并扣掉手续费与资金费。"""
     raw = bar.open if price is None else price
-    exit_price = fill_price(raw, trade.direction, model, opening=False)
-    gross = _gross_return(trade.direction, trade.entry_price, exit_price)
-    days = _holding_days(trade.entry_time, bar.timestamp)
+    exit_price = fill_price(raw, opened.direction, model, opening=False)
+    gross = _gross_return(opened.direction, opened.entry_price, exit_price)
+    days = _holding_days(opened.entry_time, bar.timestamp)
     return TradeOutcome(
-        symbol=trade.symbol,
-        direction=trade.direction,
-        entry_time=trade.entry_time,
-        entry_price=trade.entry_price,
+        symbol=opened.symbol,
+        direction=opened.direction,
+        entry_time=opened.entry_time,
+        entry_price=opened.entry_price,
         exit_time=bar.timestamp,
         exit_price=exit_price,
-        stop_loss=trade.stop_loss,
-        take_profit=trade.take_profit,
-        size_pct=trade.size_pct,
+        stop_loss=opened.stop_loss,
+        take_profit=opened.take_profit,
+        size_pct=opened.size_pct,
         gross_return=gross,
         net_return=gross - total_cost_fraction(model, days),
         exit_reason=reason,

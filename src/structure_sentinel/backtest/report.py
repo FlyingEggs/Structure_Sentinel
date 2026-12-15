@@ -9,6 +9,7 @@ from typing import Any
 from structure_sentinel.models.contracts import BacktestResult
 
 NA = "n/a"
+REPORT_OPTIONS: dict[str, Any] = {"ensure_ascii": False, "indent": 2, "sort_keys": True}
 
 
 def render_text(result: BacktestResult) -> str:
@@ -41,7 +42,7 @@ def render_json(result: BacktestResult) -> str:
         "metrics": asdict(result.metrics),
         "trades": [asdict(item) for item in result.outcomes],
     }
-    return json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True)
+    return json.dumps(payload, **REPORT_OPTIONS)
 
 
 def _fmt(value: float | None) -> str:

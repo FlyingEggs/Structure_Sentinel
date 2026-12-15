@@ -94,3 +94,32 @@ def test_size_pct_scales_pnl() -> None:
     assert full.expectancy == pytest.approx(10.0)
     assert half.expectancy == pytest.approx(5.0)
     assert half.final_equity == pytest.approx(105.0)
+
+
+def test_zero_return_is_not_a_win() -> None:
+    """收益恰为 0 既不算赢也不算亏（`>` 写成 `>=` 会把它算进胜场）。"""
+    metrics = summarize((_outcome(0.0),))
+
+    assert metrics.win_rate == pytest.approx(0.0)
+    assert metrics.profit_factor is None
+
+
+def test_small_profit_counts_as_win() -> None:
+    """绝对盈亏只要为正就算赢（阈值写成 1.0 会漏掉小额盈利）。"""
+    metrics = summarize((_outcome(0.2, size=0.5),), initial_equity=1.0)
+
+    assert metrics.win_rate == pytest.approx(1.0)
+
+
+def test_zero_initial_equity_does_not_divide_by_zero() -> None:
+    """初始净值为 0 时不给回撤（`>= 0` 会在峰值 0 上除零）。"""
+    metrics = summarize((_outcome(0.1),), initial_equity=0.0)
+
+    assert metrics.max_drawdown == pytest.approx(0.0)
+
+
+def test_small_equity_still_measures_drawdown() -> None:
+    """净值曲线很小时也要算回撤（`> 1.0` 会把 <1 的峰值当 0）。"""
+    metrics = summarize((_outcome(-0.5, size=1.0),), initial_equity=0.5)
+
+    assert metrics.max_drawdown == pytest.approx(0.5)
