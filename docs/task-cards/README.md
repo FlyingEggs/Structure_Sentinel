@@ -22,7 +22,7 @@
 | 4-9 | [card-4-9-eth-adapter.md](card-4-9-eth-adapter.md) | ETH adapter（可插拔性最小验证） | 4-5 | 1d | ✅ 已完成（516 tests / 引擎+执行层零 diff；变异复核挂卡 5） |
 | 4-10 | [card-4-10-live-trader-gated.md](card-4-10-live-trader-gated.md) | LiveTrader + 实盘灰度 | 4-3/4-4/4-6/4-7 | 待评估 | **禁止开工（需二次批准）** |
 | 4-11 | [card-4-11-combined-risk.md](card-4-11-combined-risk.md) | 组合级风控（跨品种总风险/单品种上限/相关性归零保护） | 4-6 | 3–5d | ✅ 已完成（857 tests / 98.53%） |
-| 5 | [card-5-mutation-debt.md](card-5-mutation-debt.md) | 变异债务 387 → 0（11 批 + CI 流水线） | — | 10–15d | 🚧 进行中（批 6/7/10a/11/14/16/17/18 已清零；1+3 剩 2 等价、2 剩 3 等价；待处理 4/5/8/9/10b/12） |
+| 5 | [card-5-mutation-debt.md](card-5-mutation-debt.md) | 变异债务 387 → 0（11 批 + CI 流水线） | — | 10–15d | 🚧 进行中（批 6/7/10a/11/14/16/17/18 清零；1+3 剩 2、2 剩 3、12 剩 1 等价；待处理 4/5/8/9/10b） |
 | 6b | [card-6b-evidence-gate.md](card-6b-evidence-gate.md) | 证据门禁（卡片即代码，堵死自评结账） | — | 2–3d | ✅ 已完成（1004 tests / 48 例契约测试 / 4 张卡有证据） |
 | 6c | [card-6c-unified-decision-entry.md](card-6c-unified-decision-entry.md) | 统一决策入口 `--plan`（组合根 + 闸门 + 记账） | 4-2、4-3、4-4、4-11 | 1–1.5d | ✅ 已完成（1052 tests / 8 契约 / PR #2） |
 | 6d | [card-6d-review-fixes.md](card-6d-review-fixes.md) | 云端审查整改（CodeRabbit on PR #2，8 条 → 6 个问题） | 6c | 0.5–1d | ✅ 已完成（1061 tests / 6 条全部修复） |
