@@ -10,7 +10,7 @@ from collections.abc import Sequence
 
 from structure_sentinel.backtest.audit.stats import (
     AC_MIN_N,
-    SIGNIFICANCE,
+    is_significant,
     ljung_box,
     n_eff,
 )
@@ -36,7 +36,7 @@ def check_independence(returns: Sequence[float]) -> SectionResult:
         "pvalue": pvalue,
         "n_eff": effective,
     }
-    if pvalue < SIGNIFICANCE:
+    if is_significant(pvalue):
         return SectionResult(
             name="independence",
             verdict="AUTOCORRELATED",

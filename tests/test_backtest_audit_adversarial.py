@@ -14,6 +14,8 @@ from collections.abc import Sequence
 from dataclasses import replace
 
 from structure_sentinel.backtest.audit import AuditInput, audit, net_total, returns_of
+from structure_sentinel.backtest.audit.randomized import check_randomized_control
+from structure_sentinel.backtest.audit.types import AuditReport, SectionResult
 from structure_sentinel.backtest.metrics import summarize
 from structure_sentinel.models.contracts import (
     BacktestResult,
@@ -170,3 +172,97 @@ def test_deterministic_with_same_seed() -> None:
     assert [item.metrics for item in first.sections] == [
         item.metrics for item in second.sections
     ]
+
+
+def _section_of(report: AuditReport, name: str) -> SectionResult:
+    return next(item for item in report.sections if item.name == name)
+
+
+def test_report_carries_backtest_id() -> None:
+    """审计报告必须带上被审回测的 id（否则报表无法溯源）。"""
+    report = audit(_honest_input())
+
+    assert report.backtest_id == BACKTEST_ID
+
+
+def test_honest_input_verifies_costs_and_records_source() -> None:
+    """costs_verified_against 必须传进成本闸门（否则会被降级成 DECLARED）。"""
+    report = audit(_honest_input())
+
+    costs = _section_of(report, "costs")
+    assert costs.verdict == "VERIFIED"
+    assert costs.warnings == ("成本已按 broker_report 核验",)
+
+
+def test_lagged_run_is_forwarded_to_lookahead() -> None:
+    """对照回测必须真的传进 lookahead 检验（不能拿 None 顶替）。"""
+    lagged = _result(GOOD_RETURNS)
+
+    report = audit(_honest_input(lagged=lagged))
+
+    section = _section_of(report, "lookahead")
+    total = net_total(_result(GOOD_RETURNS))
+    assert section.verdict == "STABLE"
+    assert section.metrics == {
+        "baseline": total,
+        "lagged": total,
+        "retention": 1.0,
+    }
+    assert section.assessed is True
+
+
+def test_optimistic_run_is_forwarded_to_fill_timing() -> None:
+    """同 bar 对照同样要传进 fill_timing（缺省时才标 NOT VERIFIED）。"""
+    optimistic = _result(GOOD_RETURNS)
+
+    report = audit(_honest_input(optimistic=optimistic))
+
+    section = _section_of(report, "fill_timing")
+    total = net_total(_result(GOOD_RETURNS))
+    assert section.verdict == "PASS"
+    assert section.metrics == {
+        "baseline": total,
+        "optimistic": total,
+        "ratio": 1.0,
+    }
+
+
+def test_missing_controls_record_baseline_metrics() -> None:
+    """缺对照回测时，指标里仍要留下基准值（不能整块丢失或变 None）。"""
+    report = audit(_honest_input())
+    total = net_total(_result(GOOD_RETURNS))
+
+    for name, key in (("fill_timing", "baseline"), ("lookahead", "baseline")):
+        section = _section_of(report, name)
+        assert section.assessed is False
+        assert section.metrics == {key: total}
+
+
+def test_expansion_confirmation_is_forwarded() -> None:
+    """expansion_confirmed 必须传进周期膨胀检验（否则 P3 结论会变回 P0）。"""
+    report = audit(
+        _honest_input(
+            fields={"etf_flow": tuple([1.0] * 40)},
+            expansion_confirmed="shifted",
+        )
+    )
+
+    section = _section_of(report, "period_expansion")
+    assert section.verdict == "SUSPECT_RESOLVED"
+    assert [item.severity for item in section.issues] == ["P3"]
+    assert [item.code for item in section.issues] == ["PERIOD_EXPANSION_CONFIRMED"]
+
+
+def test_seed_is_forwarded_to_randomized_control() -> None:
+    """seed 必须传进随机化对照（否则同一份输入每次跑出不同 p 值）。"""
+    returns = tuple(0.02 if index % 3 == 0 else -0.012 for index in range(30))
+    expected = {
+        seed: check_randomized_control(returns, seed=seed).metrics["pvalue"]
+        for seed in (1, 2, 3)
+    }
+    assert len(set(expected.values())) == len(expected)
+
+    for seed, pvalue in expected.items():
+        report = audit(_honest_input(result=_result(returns), seed=seed))
+        section = _section_of(report, "randomized_control")
+        assert section.metrics["pvalue"] == pvalue

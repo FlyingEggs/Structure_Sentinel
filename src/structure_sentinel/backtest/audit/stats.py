@@ -14,9 +14,15 @@ from collections.abc import Sequence
 AC_MIN_N = 20
 MIN_LEN = 2
 MIN_CORRECTION = 1.0
+MIN_N_EFF = 1.0
 SIGN_FLIP = 0.5
 DEFAULT_MAX_LAG = 10
 SIGNIFICANCE = 0.05
+
+
+def is_significant(pvalue: float, level: float = SIGNIFICANCE) -> bool:
+    """``pvalue < level``（严格小于：正好等于临界值不算显著）。"""
+    return pvalue < level
 
 
 def mean(values: Sequence[float]) -> float:
@@ -91,12 +97,15 @@ def n_eff(values: Sequence[float], max_lag: int = DEFAULT_MAX_LAG) -> float:
     if count < AC_MIN_N:
         return float(count)
     correlations = acf(values, max_lag)
-    correction = 1.0 + 2.0 * sum(
-        (1.0 - lag / count) * rho for lag, rho in enumerate(correlations, start=1)
+    correction = max(
+        MIN_CORRECTION,
+        1.0
+        + 2.0
+        * sum(
+            (1.0 - lag / count) * rho for lag, rho in enumerate(correlations, start=1)
+        ),
     )
-    if correction < MIN_CORRECTION:
-        return float(count)
-    return max(1.0, min(float(count), count / correction))
+    return max(MIN_N_EFF, min(float(count), count / correction))
 
 
 def permutation_pvalue(observed: float, null_samples: Sequence[float]) -> float:

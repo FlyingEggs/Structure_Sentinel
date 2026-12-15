@@ -52,7 +52,7 @@ def check_period_expansion(
             offenders[name] = hours
     metrics = {name: hours for name, hours in offenders.items()}
     if not offenders:
-        return SectionResult(name="period_expansion", verdict="PASS", metrics=metrics)
+        return SectionResult(name="period_expansion", verdict="PASS")
     detail = "、".join(
         f"{name} {hours:.1f}h" for name, hours in sorted(offenders.items())
     )
