@@ -114,15 +114,33 @@ def test_leverage_is_capped_and_flagged(make_trade_plan: Any) -> None:
     assert result.adjusted_plan.leverage == pytest.approx(2.0)
 
 
-def test_position_is_scaled_to_risk_budget(make_trade_plan: Any) -> None:
-    """单笔风险超预算：按预算 ÷ 杠杆缩减仓位。"""
-    plan = make_trade_plan(position_size_pct=1.0, leverage=1.0)
+def test_position_is_capped_by_max_position_pct(make_trade_plan: Any) -> None:
+    """仓位超过 ``max_position_pct`` 时按上限缩减（此时离 5% 大仓位线还远，直接放行）。"""
+    params = replace(BTC_PARAMS, max_position_pct=0.04)
 
-    result = evaluate_gate(plan, BASE_CONTEXT)
+    result = evaluate_gate(
+        make_trade_plan(position_size_pct=1.0, leverage=1.0), _ctx(params=params)
+    )
 
+    assert result.status == "APPROVE"
     assert result.reason == RISK_CAPPED
     assert result.adjusted_plan is not None
-    assert result.adjusted_plan.position_size_pct == pytest.approx(0.02)
+    assert result.adjusted_plan.position_size_pct == pytest.approx(0.04)
+
+
+def test_oversized_plan_is_capped_then_needs_confirm(make_trade_plan: Any) -> None:
+    """默认 BTC 参数：按风险口径算出来的仓位会被 ``max_position_pct`` 夹到 10%，
+
+    而 10% 又超过「大仓位」5% 阈值 → 必须人工确认（这正是修复口径后的真实行为）。
+    """
+    result = evaluate_gate(
+        make_trade_plan(position_size_pct=1.0, leverage=1.0), BASE_CONTEXT
+    )
+
+    assert result.status == "NEED_CONFIRM"
+    assert result.reason == LARGE_POSITION
+    assert result.adjusted_plan is not None
+    assert result.adjusted_plan.position_size_pct == pytest.approx(0.10)
 
 
 def test_blackout_halves_size_and_needs_confirm(make_trade_plan: Any) -> None:
@@ -168,25 +186,87 @@ def test_leverage_equal_to_cap_is_not_flagged(make_trade_plan: Any) -> None:
 
 
 def test_risk_boundary_is_inclusive(make_trade_plan: Any) -> None:
-    """仓位×杠杆恰好等于风险预算时不缩减。"""
-    plan = make_trade_plan(position_size_pct=0.01, leverage=2.0)
+    """单笔风险恰好等于预算时不缩减（size×leverage×distance == max_risk_per_trade_pct）。
 
-    result = evaluate_gate(plan, _ctx(params=LARGE_RISK))
+    取二进制精确值（1/32 × 2 × 0.5 == 1/32），避免浮点误差把边界推过线。
+    """
+    params = replace(BTC_PARAMS, max_risk_per_trade_pct=1.0 / 32.0)
+    plan = make_trade_plan(
+        position_size_pct=1.0 / 32.0, leverage=2.0, entry_price=100.0, stop_loss=50.0
+    )
+
+    result = evaluate_gate(plan, _ctx(params=params))
 
     assert result.reason == APPROVED
     assert result.adjusted_plan is not None
-    assert result.adjusted_plan.position_size_pct == pytest.approx(0.01)
+    assert result.adjusted_plan.position_size_pct == pytest.approx(1.0 / 32.0)
 
 
-def test_risk_scale_divides_by_leverage(make_trade_plan: Any) -> None:
-    """缩仓公式是「预算 ÷ 杠杆」，不是乘。"""
-    plan = make_trade_plan(position_size_pct=0.02, leverage=2.0)
+def test_risk_budget_scales_with_leverage_and_stop_distance(
+    make_trade_plan: Any,
+) -> None:
+    """风险预算 = size × 杠杆 × 止损距离：杠杆翻倍 → 上限减半。"""
+    params = replace(BTC_PARAMS, max_risk_per_trade_pct=0.01)
+    single = evaluate_gate(
+        make_trade_plan(position_size_pct=0.5, leverage=1.0, stop_loss=130.0),
+        _ctx(params=params),
+    )
+    doubled = evaluate_gate(
+        make_trade_plan(position_size_pct=0.5, leverage=2.0, stop_loss=130.0),
+        _ctx(params=params),
+    )
+
+    assert single.adjusted_plan is not None
+    assert doubled.adjusted_plan is not None
+    single_size = single.adjusted_plan.position_size_pct
+    assert single_size is not None
+    assert single_size == pytest.approx(0.01 / 0.30)
+    assert doubled.adjusted_plan.position_size_pct == pytest.approx(single_size / 2.0)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "leverage", "expected"),
+    [
+        ({"stop_loss": None}, 2.0, 0.01),
+        ({"stop_loss": 100.0}, 2.0, 0.01),
+        ({"entry_price": 0.0}, 1.0, 0.02),
+    ],
+)
+def test_unknown_stop_distance_falls_back_to_exposure_budget(
+    make_trade_plan: Any, overrides: dict[str, Any], leverage: float, expected: float
+) -> None:
+    """止损缺失/距离为 0/入场价非正时算不出风险 → 退回「敞口 ≤ 预算」的保守口径。"""
+    plan = make_trade_plan(position_size_pct=0.5, leverage=leverage, **overrides)
 
     result = evaluate_gate(plan, BASE_CONTEXT)
 
     assert result.reason == RISK_CAPPED
     assert result.adjusted_plan is not None
-    assert result.adjusted_plan.position_size_pct == pytest.approx(0.01)
+    assert result.adjusted_plan.position_size_pct == pytest.approx(expected)
+
+
+def test_zero_leverage_is_passed_through(make_trade_plan: Any) -> None:
+    """杠杆为 0 时不换算风险（禁止除零），仓位原样保留。"""
+    plan = make_trade_plan(position_size_pct=0.5, leverage=0.0)
+
+    result = evaluate_gate(plan, BASE_CONTEXT)
+
+    assert result.adjusted_plan is not None
+    assert result.adjusted_plan.position_size_pct == pytest.approx(0.5)
+
+
+def test_small_price_entry_still_computes_distance(make_trade_plan: Any) -> None:
+    """入场价 ≤ 1 也要按真实价格算止损距离（不能把 0 < entry ≤ 1 当成"未知"）。"""
+    params = replace(BTC_PARAMS, max_risk_per_trade_pct=0.004)
+    plan = make_trade_plan(
+        position_size_pct=0.5, leverage=1.0, entry_price=0.5, stop_loss=0.4
+    )
+
+    result = evaluate_gate(plan, _ctx(params=params))
+
+    assert result.reason == RISK_CAPPED
+    assert result.adjusted_plan is not None
+    assert result.adjusted_plan.position_size_pct == pytest.approx(0.02)
 
 
 def test_plan_without_size_is_approved_as_is(make_trade_plan: Any) -> None:

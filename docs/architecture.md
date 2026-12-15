@@ -482,7 +482,8 @@ def run_pipeline(inp: EngineInput, params: InstrumentParams, th: Thresholds) -> 
 | 冲突项 | 规则 | 唯一实现点 |
 |---|---|---|
 | 杠杆 | `min(params.max_leverage, constraints.leverage_cap)` | `effective_leverage_cap()` |
-| 仓位 | `min(计划仓位, params.max_position_pct, risk_amount / stop_distance)` | `engine/layers/position.py` |
+| 仓位 | `min(计划仓位, params.max_position_pct, risk_amount / stop_distance)` | `engine/layers/position.py`（`max_position_pct` 目前由闸门落实，见卡 9-1） |
+| 单笔风险 | `size_pct × leverage × 止损距离 ≤ max_risk_per_trade_pct`（只缩不放）；入场/止损/杠杆任一缺失或非正 → 退回「敞口 ≤ 预算」；`leverage ≤ 0` 时原样放行 | `execution/risk_gate.py`（卡 9-1） |
 | 时段 | `constraints.trading_hours` 决定 `can_trade`，config **不可放宽** | `execution/risk_gate.py` |
 | 概率 | `market.scenarios` 非空 → 用之；否则 `config.base_rate`；记录 `probability_source` | `engine/layers` L5 封装 |
 | 燃料 | `remaining_usd = notional × (1 − consumed_ratio)` **唯一口径** | `LiquidationZone.remaining_usd` |
