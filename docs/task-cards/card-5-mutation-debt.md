@@ -1,6 +1,6 @@
 # 卡 5 · 变异债务清零（387 → 0）
 
-- **状态**：🚧 进行中（已清零：批 5 / 6 / 7 / 10a / 11 / 14 / 16 / 17 / 18；等价已记录：批 1+3 2、批 2 3、批 12 1）
+- **状态**：🚧 进行中（已清零：批 4 / 5 / 6 / 7 / 10a / 11 / 14 / 16 / 17 / 18；等价已记录：批 1+3 2、批 2 3、批 4 1、批 12 1）
 - **前置**：无（但建议在 4-2 之前先做批次 1，先把小模块清干净）
 - **方案依据**：`docs/architecture.md` §10.4
 - **纪律**：禁止 `pytest.skip` / `xfail` / 删断言 / mock 被测逻辑；等价变异体只能**改实现结构**，不能写假测试。
@@ -33,7 +33,7 @@
 |---|---|---|---|
 | 批 1 | `http.py` + `sources/__init__.py` + `coinglass.py` | 47 → 0 | **2026-12-14 复跑：27 存活 → 2 个等价**（逐字报错文案 + UTC 时钟 + 请求接线；见 §3.9） |
 | 批 2 | `panel.py` | 49 → 0 | ⚠️ **复核（2026-12-14）**：当前测试集实测 **40 存活**（原记录与代码/测试演进脱节）→ 补逐行文案契约 + 四步阈值敏感快照后 **40 → 3**（3 个等价，见 §3.8） |
-| 批 4 | `snapshot_io.py` | 170 → 0 | 待跑 |
+| 批 4 | `snapshot_io.py` | 170 → 0 | ⚠️ 基线是 170，复跑 **570 个变异体 / 104 存活**（模块已随卡 6a/7-x 长大）→ **1 等价**（2026-12-15：见 §3.14） |
 | 批 5 | `api/cli.py` | 75 → 0 | ✅ **299 个 / 0 存活**（2026-12-14：166 → **0**，无等价豁免，见 §3.13） |
 | 批 6 | `adapters/{btc,eth,__init__}.py` | → 0 | ✅ **129 个 / 0 存活**（42s） |
 | 批 7 | `trend.py` + `market_state.py` + `fred.py` | 435 → 0 | ✅ **502 个 / 0 存活**（2026-12-14：55 → **0**，无等价豁免，见 §3.11） |
@@ -388,6 +388,40 @@ commodity `constraints` 13、`_seat_totals` 12、commodity `fetch_engine_input` 
 > ②`argparse` 的契约可以整表断言（`parser._actions`），这是杀 help/default/choices/metavar 变异的唯一经济办法；
 > ③ `_LOGGER.debug/error` 也要整句断言——日志是审计线索，`_LOGGER.debug(None, …)` 这种变异不写断言就永远活着。
 
+### 3.14 批 4 清零：104 → 1（1 个等价）（2026-12-15）
+
+`batch4`：`services/snapshot_io.py`，测试集本轮补全为
+`test_snapshot_io.py` + `test_snapshot_io_rejects.py` + `test_dump_snapshot.py` + `test_cli.py`
+（原来只选了 `test_snapshot_io.py`，卡 6a 新增的拒绝路径/落盘用例都没进批次）。
+首轮 **574 个变异体 / 104 存活**（0 no tests）；补测后 **570 个 / 1 存活（等价）**。
+
+| 根因 | 数量 | 打法 |
+|---|---|---|
+| `where` 前缀被改成 `None` / 大小写 / `XX…XX`（`_parse_*`、`_require_*`、`_as_*`、`_optional_float`、`_ratio_or_*`、`_check_ratio` 全线） | 66 | 新增 **36 例字段路径矩阵** `VALIDATION_CASES`：每例断言 `field` 精确（`snapshot.zones[0].consumed_ratio`）**且** `detail` 逐字（`缺少必填字段`/`必须是数字`/`必须大于 0`/`必须位于 [0, 1]`/`必须是非空字符串`/`必须是 JSON 对象`/`必须是数组`）。`where=None` 时字段会变 `None.xxx`，只有整句相等才杀得掉；`error.detail in text` 这种子串断言对 `XX…XX` 完全无效 |
+| `_parse_event`：字段写成 `None` / 丢关键字 / 字段名被改写 / `or ZERO` → `and ZERO` | 22 | `test_event_fields_are_preserved_exactly`：完整事件（五个字段全非 0）→ `EventPricing` **整对象相等**；字段名写错或丢参数都会让值变 `None`/`0.0` |
+| `_parse_event` / `_parse_funding` 里 `where` 被丢 | 7 | 同上矩阵（`consensus_dispersion` / `actual` 给了非数字 → 字段路径仍要带 `snapshot.event.`） |
+| `zones` / `scenarios` 缺省值 `[]` → `None` | 2 | payload 不含这两个键 → 必须解析成 `()`（不是报错） |
+| `_require_positive` / `_check_ratio` 的 `<=` → `<` | 2 | 边界两例：`price=0.0` 必须被拒；`probability` / `market_implied_probability` / `consumed_ratio = 1.0` 必须被接受 |
+| `consumed_ratio` 缺省值 `RATIO_MIN` → `None` | 1 | 缺省 → `consumed_ratio == 0.0` 且 `top_address_share is None` |
+| `_parse_overrides` 的 `resolve_thresholds(overrides)` → `(None)` | 1 | 快照内嵌未知键必须报 `threshold_overrides / 未知阈值键：bogus` |
+| `dump_snapshot` 的 `json.dumps` 选项（`ensure_ascii` / `indent` 五种组合） | 5 | 落盘**逐字节**断言：`text == json.dumps(payload, ensure_ascii=False, indent=2) + "\n"`，且 `as_of` 用中文（`ensure_ascii=True` 会转义） |
+| `read_text` / `write_text` 的 `encoding="utf-8"` → `"UTF-8"` | 2 | **改实现**：抽成模块常量 `ENCODING = "utf-8"`（一处声明），字面量上的大小写变异随之消失 |
+| `load_snapshot` / `dump_snapshot` 的错误 field/detail | 10 | 文件缺失 / JSON 破坏 / 目标为目录三类改**逐字**（JSON 破坏还断言 `（第 1 行）`、`无法写入 {path}：` 前缀） |
+| `snapshot_to_payload` 的 `None if … is None else asdict(...)` 与键名 | 4 | 最小快照（event/funding 全 None）调 `snapshot_to_payload`（`and False` 变异会崩在 `asdict(None)`）；键名与顺序整列表相等 |
+
+**剩 1 个（等价，记录理由）**
+
+| 变异体 | 位置 | 为什么等价 |
+|---|---|---|
+| `dump_snapshot #11` | `json.dumps(payload, ensure_ascii=None, indent=2)` | 与批 12 `render_json #2` 同源：`json.dumps` 只判 `ensure_ascii` 的**真值**，`None ≡ False` 输出逐字节相同（已实测） |
+
+**结果**：104 → **1**（1 个等价）。`test_snapshot_io_rejects.py` 由 17 例扩到 **54 例**（其中字段路径矩阵 36 例），
+`test_snapshot_io.py` / `test_dump_snapshot.py` 各加固 3–4 例。
+
+> 经验（可复用）：**"字段路径"是这批真正的考点**——校验器有 15 个，全部靠 `where: str` 拼路径；
+> 变异把 `where` 换成 `None` 时程序**照常报错**，只有整句 `field == "snapshot.x.y"` 的断言才抓得住。
+> 另一个反复出现的等价源是 `json.dumps(ensure_ascii=None)`（只判真值），与批 12 同一条结论。
+
 ## 6. CI 变异任务（2026-10-13 落地）
 
 **为什么不放在 PR 门禁里**：本机/共享 runner 上全量跑要数小时；PR 门禁必须 <10 分钟。
@@ -420,7 +454,7 @@ uv run python scripts/mutmut_scope.py --restore           # 兜底还原
 |---|---|---|
 | `batch1_3` | `sources/{http,__init__,coinglass}.py` | http_transport / sources_coinglass / sources_base / sources_contracts |
 | `batch2` | `panel.py` | test_panel / test_panel_wiring |
-| `batch4` | `snapshot_io.py` | test_snapshot_io |
+| `batch4` | `snapshot_io.py` | test_snapshot_io / test_snapshot_io_rejects / test_dump_snapshot / test_cli（卡 5 批 4 补全） |
 | `batch5` | `api/cli.py` | test_cli / test_decision（卡 5 批 5 补：计划模式用例在后者） |
 | `batch6` | `adapters/{btc,eth,__init__}.py` | test_adapters / test_adapters_eth |
 | `batch7` | `trend` + `market_state` + `fred` | 三个对应测试文件 |

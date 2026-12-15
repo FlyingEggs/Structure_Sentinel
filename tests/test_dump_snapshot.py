@@ -8,7 +8,23 @@ from pathlib import Path
 import pytest
 
 from structure_sentinel.models.errors import SnapshotValidationError
-from structure_sentinel.services.snapshot_io import dump_snapshot, load_snapshot
+from structure_sentinel.models.market import MarketSnapshot
+from structure_sentinel.services.snapshot_io import (
+    dump_snapshot,
+    load_snapshot,
+    snapshot_to_payload,
+)
+
+PAYLOAD_KEYS = [
+    "as_of",
+    "price",
+    "change_24h_pct",
+    "event",
+    "funding",
+    "zones",
+    "scenarios",
+    "threshold_overrides",
+]
 
 
 def test_round_trip_keeps_snapshot_identical(
@@ -54,5 +70,36 @@ def test_dump_to_directory_path_raises(
     directory = tmp_path / "as-dir"
     directory.mkdir()
 
-    with pytest.raises(SnapshotValidationError):
+    with pytest.raises(SnapshotValidationError) as error:
         dump_snapshot(load_snapshot(sample_snapshot_path), directory)
+
+    assert error.value.field == "snapshot"
+    assert error.value.detail is not None
+    assert error.value.detail.startswith(f"无法写入 {directory}：")
+
+
+def test_dump_writes_exact_bytes_and_keys(tmp_path: Path) -> None:
+    """落盘字节逐字节相等（中文不转义、两格缩进、单个换行），键名与顺序固定。"""
+    snapshot = MarketSnapshot(as_of="中文时点", price=1.5)
+    target = tmp_path / "nested" / "snapshot.json"
+
+    dump_snapshot(snapshot, target)
+
+    text = target.read_text(encoding="utf-8")
+    assert text == (
+        json.dumps(snapshot_to_payload(snapshot), ensure_ascii=False, indent=2) + "\n"
+    )
+    assert "中文时点" in text
+    assert list(json.loads(text)) == PAYLOAD_KEYS
+
+
+def test_payload_keeps_empty_event_and_funding_as_null() -> None:
+    """event / funding 缺省时序列化成 null，而不是崩在 asdict(None)。"""
+    snapshot = MarketSnapshot(as_of="2025-12-10T20:30:00Z", price=100.0)
+
+    payload = snapshot_to_payload(snapshot)
+
+    assert payload["event"] is None
+    assert payload["funding"] is None
+    assert payload["zones"] == []
+    assert payload["scenarios"] == []
