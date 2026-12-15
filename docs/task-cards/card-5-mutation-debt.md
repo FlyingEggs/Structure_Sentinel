@@ -1,6 +1,6 @@
 # 卡 5 · 变异债务清零（387 → 0）
 
-- **状态**：🚧 进行中（已清零：批 4 / 5 / 6 / 7 / 10a / 11 / 14 / 16 / 17 / 18；等价已记录：批 1+3 2、批 2 3、批 4 1、批 12 1）
+- **状态**：🚧 进行中（已清零：批 4 / 5 / 6 / 7 / 10a / 11 / 14 / 16 / 17 / 18；等价已记录：批 1+3 2、批 2 3、批 4 1、批 10b 2、批 12 1）
 - **前置**：无（但建议在 4-2 之前先做批次 1，先把小模块清干净）
 - **方案依据**：`docs/architecture.md` §10.4
 - **纪律**：禁止 `pytest.skip` / `xfail` / 删断言 / mock 被测逻辑；等价变异体只能**改实现结构**，不能写假测试。
@@ -39,7 +39,7 @@
 | 批 7 | `trend.py` + `market_state.py` + `fred.py` | 435 → 0 | ✅ **502 个 / 0 存活**（2026-12-14：55 → **0**，无等价豁免，见 §3.11） |
 | 批 8 | `backtest/` 核心 7 模块 | → 0 | 待跑 |
 | 批 9 | `backtest/audit/` 11 模块 | → 0 | 待跑 |
-| 批 10 | `metal`/`commodity`/`parsing`/`session_rules`/三客户端 | → 0 | **拆分实测**：10a（parsing+session_rules，108 个）✅ **0 存活**（37s）；10b（metal+commodity+三客户端，964 个）⚠️ **230 → 163 存活**（差异化 fixture + 接线断言后） |
+| 批 10 | `metal`/`commodity`/`parsing`/`session_rules`/三客户端 | → 0 | **拆分实测**：10a（parsing+session_rules，108 个）✅ **0 存活**（37s）；10b（metal+commodity+三客户端）**917 个 / 2 等价 + 20 suspicious**（2026-12-15：见 §3.15） |
 | 批 11 | `engine/layers/portfolio.py` | → 0 | ✅ **261 个 / 0 存活**（78s；补了 33 例"内部契约"测试） |
 | 批 12 | `app/decision.py` + `services/decision.py` | → 0 | ✅ **380 个 / 1 等价**（2026-12-14：72 → 1，见 §3.12） |
 | 批 13 | `sources/{binance,calendar,fred}.py` + `adapters/btc.py`（K 线/宏观/日历接线） | → 0 | ✅ **557 个 / 1 存活**（唯一存活为等价：`time(h, )` ≡ `time(h, 0)`），见卡 7-1 §10.3 |
@@ -422,6 +422,50 @@ commodity `constraints` 13、`_seat_totals` 12、commodity `fetch_engine_input` 
 > 变异把 `where` 换成 `None` 时程序**照常报错**，只有整句 `field == "snapshot.x.y"` 的断言才抓得住。
 > 另一个反复出现的等价源是 `json.dumps(ensure_ascii=None)`（只判真值），与批 12 同一条结论。
 
+### 3.15 批 10b 清零：256 → 2（2 个等价）+ 20 suspicious（2026-12-15）
+
+`batch10b`：`adapters/metal.py` + `adapters/commodity.py` + `sources/{cftc,eastmoney,exchange}.py`。
+测试集补全为 `test_adapters_{metal,commodity,internals,parsing}.py` + `test_instrument_params_{io,snapshot}.py`
+（原来只有前三个）。
+首轮 **943 个变异体 / 256 行**（157 survived + 99 no tests）；补测 + 改实现后 **917 个 / 2 survived（等价）+ 20 suspicious**（timeout / no tests 均 0）。
+
+| 根因 | 数量 | 打法 |
+|---|---|---|
+| `_metal_params` / `_commodity_params` 被记成 **no tests** | 99 | mutmut 按「函数 → 覆盖它的测试」分派测试；两个构造器**只在导入期执行**，没有任何测试"覆盖"过它 → 在模块常量契约测试里**直接调用** `_metal_params("gold","XAUUSD")` / `_commodity_params("rebar","RB")` 再与字面量期望值比较（一次调用就把 99 个纳入覆盖） |
+| `where` 前缀被改成 `None` / 大写 / `XX…XX`（`require_number` / `optional_number` / `as_mapping` / `require_str` 的全部调用点） | ~100 | 错误路径矩阵：每处都断言**整句** `str(error)`（`cftc.net_long_change 缺失或非数值：None`、`exchange.rules.tick_size 缺失或非数值：None`）或 `field`+`detail`（`metal.cftc_symbol` / `品种 gold 没有配置 etf_symbol`） |
+| `__init__` 的 `self._api_key`、`self._events` 被写成 `None` | 4 | `_api_key` 从未被读取 → **删掉赋值**（保留形参以维持工厂签名）；`_events` 用 `event_windows()` 原样断言 |
+| `fetch_engine_input` / `_quote` 的 `fetch(self._params.symbol)` → `fetch(None)`，以及 `attempts` / `cache_ttl_s` 漏传 | 16 | 三个客户端换**间谍工厂**：记录构造 kwargs 与 `fetch` 收到的 symbol，断言 `{"attempts": 3, "cache_ttl_s": 30.0, "symbol": "XAUUSD/GC/GLD/RB"}`（漏传会让间谍签名直接 `TypeError`） |
+| `_zones` 边界与方向：`notional <= 0` → `<` / `<= 1.0`、`change > 0` → `> 1`、`concentration=share` → `None`、`_seat_totals` 的 `top_share` 汇总 | 15 | `change=0` → 空元组；极小名义额（0.01 美元）仍要出 zone；单位变化（1 手）必须是 long/high；两张席位取 `max(top_share)` → quality `HIGH` |
+| `_constraints` 的 `is_holiday_eve=False` / `t_plus=0` / `compliance_status="FREE"`、`_quality` 的 `staleness_seconds=0.0`、`_commodity_params` 的 `blackout_minutes_before=30` 被删 | 7 | **改实现**：这些值就是 `TradingConstraints` / `DataQuality` / `InstrumentParams` 的默认值 → 删掉冗余关键字（与批 4 的 `default=None` 同一手法） |
+| `_quality` 的 `completeness` 被删（默认 1.0） | 2 | 直接调 `_quality(quote=…, cftc={}, …)`：空对象算缺一路 → `2/3` 与 `1/2` |
+| `_consensus` 的 `and`→`or`、`<=`→`<`、`>`→`>=` | 3 | 三个边界：单边为 0、恰好 10% 边界（11/9）、两侧负数相等（`(-5,-5)` → BEARISH） |
+| `_flag` / `_text_or_none` / `_multiplier` / `_symbol_of` / `translate_order` 的文案与取值 | 8 | 全部改整句；`_text_or_none` 增加 `123`（非字符串真值）→ `None` |
+| 三个客户端 `super().__init__(..., attempts=…, cache_ttl_s=…)` 漏传 | 6 | 用「永远失败的传输」数重试次数（`attempts=1` → 恰好 1 次）、`cache_ttl_s=10` → 同参两次只打一次网络 |
+
+**剩 2 个（等价，记录理由）**
+
+| 变异体 | 位置 | 为什么等价 |
+|---|---|---|
+| `metal.x__zones` / `commodity.x__zones` 的 `is_long = change > 0` → `change >= 0`（各 1） | 两个适配器 | 上一行 `if notional <= 0.0: return ()` 已把 `change == 0` 拦掉（`notional = abs(change) × 合约规模 × price`）→ 可达输入上 `>= 0` 与 `> 0` 完全相同；本轮把 `change > 0` 提成变量 `is_long`，等价体从 4 个（level/side 两处 × 两适配器）降到 2 个 |
+
+**20 个 suspicious（逐条说明：同一类，不是等价体）**
+
+`_metal_params`（10 个）与 `_commodity_params`（10 个）里「**删掉必填关键字**」的变异体：
+`instrument` / `asset_class` / `symbol` / `exchange` / `timeframe` / `max_leverage` /
+`max_risk_per_trade_pct` / `max_position_pct` / `stop_distance_pct` / `time_stop_days`。
+这 10 个字段在 `InstrumentParams` 上没有默认值 → 删掉关键字后**模块导入期**抛 `TypeError`，
+pytest 连收集都进不去，mutmut 把「worker 在测试之外崩溃」记为 `suspicious`（退出码 35），而不是 `killed`。
+它们显然不是等价体（同组的 `X=None` 变体已被常量契约测试杀死）；要变成 killed 只能把模板构造推迟到测试里，
+那会动 `adapters/__init__.py` 的注册表语义，本轮不做。
+
+**结果**：256 → **2 survived（等价）+ 20 suspicious**；`no tests` / `timeout` 均 0。
+三个测试文件合计 **118 例**（metal 36 / commodity 47 / internals 35，新增约 50 例，多为参数化）。
+
+> 经验（可复用）：①**"no tests" 的另一种根因是「函数只在导入期执行」**——mutmut 按测试覆盖分派，
+> import-time 执行不会被记到任何测试名下；在测试里**直接调用一次**那个构造器即可（比加断言更关键的是"调用"）。
+> ② `suspicious`（worker 在测试外崩溃）不是 killed：删必填关键字会让模块无法导入，这类变异体只能靠"延迟构造"消除，
+> 否则按卡 §5 逐条说明。③同一个 `>` 在 `if` 与三元表达式里各写一遍 → 等价体翻倍，提成变量即减半。
+
 ## 6. CI 变异任务（2026-10-13 落地）
 
 **为什么不放在 PR 门禁里**：本机/共享 runner 上全量跑要数小时；PR 门禁必须 <10 分钟。
@@ -461,7 +505,7 @@ uv run python scripts/mutmut_scope.py --restore           # 兜底还原
 | `batch8` | `backtest/` 7 模块 | 7 个 `test_backtest_*` |
 | `batch9` | `backtest/audit/` 11 模块 | 4 个 `test_backtest_audit_*` |
 | `batch10a` | `parsing` + `session_rules` | 两个对应测试文件 |
-| `batch10b` | `metal` + `commodity` + 三客户端 | metal / commodity / internals |
+| `batch10b` | `metal` + `commodity` + 三客户端 | metal / commodity / internals / parsing / instrument_params_io / instrument_params_snapshot（卡 5 批 10b 补全） |
 | `batch11` | `portfolio.py` | portfolio / portfolio_internals |
 
 **夜间默认清单**（`DEFAULT_BATCHES`）：只跑尚未清零的 `batch1_3 / 4 / 5 / 7 / 8 / 9 / 10b`；

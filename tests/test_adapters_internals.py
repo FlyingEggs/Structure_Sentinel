@@ -19,18 +19,27 @@ from structure_sentinel.models.contracts import (
     InstrumentParams,
     TradingConstraints,
 )
+from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.models.market import LiquidationZone
 from structure_sentinel.services.adapters.commodity import (
     COMMODITY_INSTRUMENTS,
     CommodityAdapter,
+    _commodity_params,
     _flag,
     _multiplier,
+)
+from structure_sentinel.services.adapters.commodity import (
+    _quality as commodity_quality,
 )
 from structure_sentinel.services.adapters.metal import (
     CONTRACT_SIZE_OZ,
     METAL_INSTRUMENTS,
     MetalAdapter,
+    _metal_params,
     _symbol_of,
+)
+from structure_sentinel.services.adapters.metal import (
+    _quality as metal_quality,
 )
 from structure_sentinel.services.adapters.metal import (
     _text_or_none as metal_text_or_none,
@@ -133,6 +142,14 @@ def test_metal_quality_is_complete(
     assert quality.staleness_seconds == pytest.approx(0.0)
 
 
+def test_metal_quality_degrades_when_a_source_is_empty() -> None:
+    """有一路返回空对象 → completeness 必须是 2/3（不是默认的 1.0）。"""
+    quality = metal_quality(quote={"last": 1.0}, cftc={}, etf={"net_flow_usd": 1.0})
+
+    assert quality.completeness == pytest.approx(2 / 3)
+    assert quality.staleness_seconds == pytest.approx(0.0)
+
+
 def test_metal_zone_is_exact(
     coinglass_payloads: Callable[[str], Mapping[str, Any]],
 ) -> None:
@@ -151,10 +168,11 @@ def test_metal_zone_is_exact(
 
 
 def test_metal_symbol_map_rejects_unknown() -> None:
-    with pytest.raises(Exception) as error:
+    with pytest.raises(SnapshotValidationError) as error:
         _symbol_of({"gold": "GC"}, "silverish", "cftc_symbol")
 
-    assert "cftc_symbol" in str(error.value)
+    assert error.value.field == "metal.cftc_symbol"
+    assert error.value.detail == "品种 silverish 没有配置 cftc_symbol"
 
 
 @pytest.mark.parametrize(
@@ -213,6 +231,15 @@ def test_commodity_quality_is_complete(
 
     assert quality.sources == ("exchange", "eastmoney")
     assert quality.completeness == pytest.approx(1.0)
+    assert quality.staleness_seconds == pytest.approx(0.0)
+
+
+def test_commodity_quality_degrades_when_a_source_is_empty() -> None:
+    """有一路返回空对象 → completeness 必须是 1/2（不是默认的 1.0）。"""
+    quality = commodity_quality(quote={"last": 1.0}, seats={})
+
+    assert quality.completeness == pytest.approx(0.5)
+    assert quality.staleness_seconds == pytest.approx(0.0)
 
 
 def test_commodity_zone_is_exact(
@@ -331,6 +358,9 @@ def test_metal_param_templates_are_exact() -> None:
     expected_xag = replace(expected_gold, instrument="xag", symbol="XAGUSD")
 
     assert {"gold": expected_gold, "xag": expected_xag} == METAL_INSTRUMENTS
+    # 直接调用构造器：导入期执行过，但**必须由测试再调一次**（否则 mutmut 记为 no tests）
+    assert _metal_params("gold", "XAUUSD") == expected_gold
+    assert _metal_params("xag", "XAGUSD") == expected_xag
 
 
 def test_commodity_param_templates_are_exact() -> None:
@@ -360,6 +390,9 @@ def test_commodity_param_templates_are_exact() -> None:
         "rebar": expected_rebar,
         "soybean_meal": expected_meal,
     } == COMMODITY_INSTRUMENTS
+    # 直接调用构造器：导入期执行过，但**必须由测试再调一次**（否则 mutmut 记为 no tests）
+    assert _commodity_params("rebar", "RB") == expected_rebar
+    assert _commodity_params("soybean_meal", "M") == expected_meal
 
 
 def test_multiplier_and_flag_are_exact() -> None:
@@ -376,3 +409,59 @@ def test_flag_rejects_non_boolean(value: Any) -> None:
         _flag({"is_holiday_eve": value}, "is_holiday_eve")
 
     assert "is_holiday_eve" in str(error.value)
+    assert str(error.value) == f"commodity.is_holiday_eve: 必须是布尔值：{value!r}"
+
+
+class _FlakyTransport:
+    """永远失败的传输：用来数「到底重试了几次」。"""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def get_json(
+        self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
+    ) -> Mapping[str, Any]:
+        self.calls += 1
+        raise DataSourceError("boom")
+
+
+DEFAULT_RETRIES = 3
+REPEAT_CALLS = 2
+
+
+@pytest.mark.parametrize("factory", [CftcClient, EastmoneyClient, ExchangeClient])
+def test_client_forwards_attempts_to_base(factory: Callable[..., Any]) -> None:
+    """``attempts`` 必须转发给基类：不转发就退化成基类默认的 3 次重试。"""
+    transport = _FlakyTransport()
+
+    with pytest.raises(DataSourceError):
+        factory(transport, attempts=1).fetch("X")
+
+    assert transport.calls == 1
+
+
+@pytest.mark.parametrize("factory", [CftcClient, EastmoneyClient, ExchangeClient])
+def test_client_forwards_cache_ttl_to_base(factory: Callable[..., Any]) -> None:
+    """``cache_ttl_s`` 必须转发给基类：不转发就没有缓存（同参请求打两次网络）。"""
+    transport = _Recorder()
+    client = factory(transport, cache_ttl_s=10.0)
+
+    client.fetch("X")
+    client.fetch("X")
+
+    assert len(transport.requests) == 1
+
+
+def test_client_default_attempts_and_cache_ttl_are_declared() -> None:
+    """默认值本身也是契约：3 次重试、0 秒缓存（默认不缓存，避免脏数据）。"""
+    transport = _FlakyTransport()
+
+    with pytest.raises(DataSourceError):
+        CftcClient(transport).fetch("X")
+
+    assert transport.calls == DEFAULT_RETRIES
+    recorder = _Recorder()
+    client = CftcClient(recorder)
+    client.fetch("X")
+    client.fetch("X")
+    assert len(recorder.requests) == REPEAT_CALLS

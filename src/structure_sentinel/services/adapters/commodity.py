@@ -81,7 +81,6 @@ def _commodity_params(instrument: str, symbol: str) -> InstrumentParams:
         stop_method="ATR",
         atr_multiplier=2.5,
         fuel_min_strength=5000.0,
-        blackout_minutes_before=30,
         blackout_minutes_after=30,
     )
 
@@ -104,8 +103,8 @@ class CommodityAdapter:
         clock: Callable[[], datetime] = utc_now,
         events: tuple[EventWindow, ...] = (),
     ) -> None:
+        # api_key 仅为与其他适配器保持同一工厂签名（交易所/龙虎榜端点不鉴权）
         self._params = params
-        self._api_key = api_key
         self._transport = transport
         self._clock = clock
         self._events = events
@@ -159,7 +158,6 @@ class CommodityAdapter:
         return TradingConstraints(
             trading_hours=SESSION_HOURS,
             is_holiday_eve=_flag(rules, "is_holiday_eve"),
-            t_plus=0,
             price_limit_pct=optional_number(rules, "price_limit_pct", "exchange.rules"),
             margin_ratio=optional_number(rules, "margin_ratio", "exchange.rules"),
             leverage_cap=LEVERAGE_CAP,
@@ -222,16 +220,17 @@ def _zones(
     notional = abs(change) * multiplier * price
     if notional <= 0.0:
         return ()
+    is_long = change > 0
     level = (
         require_number(quote, "high", "exchange")
-        if change > 0
+        if is_long
         else require_number(quote, "low", "exchange")
     )
     return (
         seat_zone(
             price=level,
             notional_usd=notional,
-            side="long" if change > 0 else "short",
+            side="long" if is_long else "short",
             concentration=share,
             source=ZONE_SOURCE,
         ),
@@ -305,7 +304,6 @@ def _quality(*, quote: Mapping[str, Any], seats: Mapping[str, Any]) -> DataQuali
     filled = sum(1 for item in (quote, seats) if item)
     return DataQuality(
         sources=DATA_SOURCES,
-        staleness_seconds=0.0,
         completeness=filled / len(DATA_SOURCES),
     )
 

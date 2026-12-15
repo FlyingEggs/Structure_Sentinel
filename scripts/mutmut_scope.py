@@ -166,6 +166,9 @@ BATCHES: dict[str, Batch] = {
             "tests/test_adapters_metal.py",
             "tests/test_adapters_commodity.py",
             "tests/test_adapters_internals.py",
+            "tests/test_adapters_parsing.py",
+            "tests/test_instrument_params_io.py",
+            "tests/test_instrument_params_snapshot.py",
         ),
     ),
     "batch11": Batch(
