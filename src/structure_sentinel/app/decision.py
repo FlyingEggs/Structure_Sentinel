@@ -96,22 +96,28 @@ def run_decision(request: DecisionRequest) -> DecisionView:
         ),
     )
     notes = _record_if_needed(request, adapter, plan, gate, now)
+    executable = _effective_plan(plan, gate)
     return DecisionView(
-        as_of=plan.timestamp,
-        symbol=plan.symbol,
-        decision=plan.decision,
-        no_trade_reason=plan.no_trade_reason,
-        entry_price=plan.entry_price,
-        stop_loss=plan.stop_loss,
-        take_profit=plan.take_profit,
-        position_size_pct=plan.position_size_pct,
-        leverage=plan.leverage,
-        confidence=plan.confidence,
+        as_of=executable.timestamp,
+        symbol=executable.symbol,
+        decision=executable.decision,
+        no_trade_reason=executable.no_trade_reason,
+        entry_price=executable.entry_price,
+        stop_loss=executable.stop_loss,
+        take_profit=executable.take_profit,
+        position_size_pct=executable.position_size_pct,
+        leverage=executable.leverage,
+        confidence=executable.confidence,
         gate_status=gate.status,
         gate_reason=gate.reason,
         data_gaps=gaps,
         notes=notes,
     )
+
+
+def _effective_plan(plan: TradePlan, gate: GateResult) -> TradePlan:
+    """闸门给出调整副本时以副本为准；``REJECT``（无副本）退回原计划，仅用于展示（卡 9-2）。"""
+    return gate.adjusted_plan or plan
 
 
 def decision_id(plan: TradePlan) -> str:
@@ -166,16 +172,21 @@ def _record_if_needed(
     gate: GateResult,
     now: datetime,
 ) -> tuple[str, ...]:
-    """只有「显式要求 + 有计划 + 闸门放行」才落账；否则如实说明为什么没记。"""
+    """只有「显式要求 + 有计划 + 闸门放行」才落账；否则如实说明为什么没记。
+
+    卡 9-2：记账/下单/指纹一律用**可执行计划**（``gate.adjusted_plan or plan``），
+    否则闸门夹出来的仓位只停留在"建议"上、与实际成交不一致。
+    """
     if not request.record:
         return ()
-    if plan.decision != "TRADE":
+    executable = _effective_plan(plan, gate)
+    if executable.decision != "TRADE":
         return ("未成交，无需记账",)
     if gate.status != "APPROVE":
         return (f"闸门未放行（{gate.status}），不记账",)
     if request.state_dir is None:
         raise SnapshotValidationError(f"{WHERE}.state_dir", "记录交易必须提供状态目录")
-    return _write_record(request, adapter, plan, gate, now)
+    return _write_record(request, adapter, executable, gate, now)
 
 
 def _write_record(
