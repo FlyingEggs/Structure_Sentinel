@@ -16,14 +16,18 @@ from structure_sentinel.backtest.costs import fill_price, total_cost_fraction
 from structure_sentinel.backtest.manifest import build_manifest, combined_data_hash
 from structure_sentinel.backtest.metrics import summarize
 from structure_sentinel.engine.pipeline import run_pipeline
+from structure_sentinel.execution.risk_gate import evaluate_gate
 from structure_sentinel.models.contracts import (
     BacktestResult,
     Bar,
     CostModel,
     Direction,
     EngineInput,
+    GateContext,
     InstrumentParams,
+    SessionState,
     TradeOutcome,
+    TradePlan,
 )
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.services.thresholds import DEFAULT_THRESHOLDS, Thresholds
@@ -34,6 +38,8 @@ TARGET = "TARGET"
 TIME_STOP = "TIME_STOP"
 END_OF_DATA = "END_OF_DATA"
 LONG: Direction = "LONG"
+# 回测里的闸门上下文：K 线回放默认视为可交易（时段/合规的实证留实盘闸门）
+BACKTEST_SESSION = SessionState(is_open=True, label="BACKTEST")
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,26 +122,54 @@ def _require_alignment(
 
 
 def _enter(run: _Run, index: int) -> _Open | None:
-    """第 index 根出信号，第 index+1 根开盘成交；缺字段或没有下一根都不做。"""
+    """第 index 根出信号，第 index+1 根开盘成交；缺字段或没有下一根都不做。
+
+    卡 9-4：候选计划必须过 ``evaluate_gate``（与实盘/纸交易同一条闸门）：
+    ``REJECT`` 不建仓；``APPROVE`` 与 ``NEED_CONFIRM`` 都按可执行计划（调整副本优先）建仓
+    ——回测没有人工确认节点，``NEED_CONFIRM`` 按「已确认」口径，只把 ``REJECT`` 视为不建仓。
+    """
     if index + 1 >= len(run.bars):
         return None
-    plan = run_pipeline(run.inputs[index], run.params, run.thresholds)
+    engine_input = run.inputs[index]
+    plan = run_pipeline(engine_input, run.params, run.thresholds)
     if plan.decision != "TRADE" or plan.direction not in ("LONG", "SHORT"):
         return None
-    if plan.stop_loss is None or plan.position_size_pct is None:
+    executable = _gate_plan(plan, run, engine_input)
+    if executable is None:
+        return None
+    if executable.stop_loss is None or executable.position_size_pct is None:
         return None
     next_bar = run.bars[index + 1]
-    raw = _adverse_entry(next_bar, plan.direction, run.model)
+    raw = _adverse_entry(next_bar, executable.direction, run.model)
     return _Open(
-        symbol=plan.symbol,
-        direction=plan.direction,
+        symbol=executable.symbol,
+        direction=executable.direction,
         entry_time=next_bar.timestamp,
-        entry_price=fill_price(raw, plan.direction, run.model, opening=True),
-        stop_loss=plan.stop_loss,
-        take_profit=plan.take_profit,
-        size_pct=plan.position_size_pct,
-        deadline=plan.max_holding_deadline,
+        entry_price=fill_price(raw, executable.direction, run.model, opening=True),
+        stop_loss=executable.stop_loss,
+        take_profit=executable.take_profit,
+        size_pct=executable.position_size_pct,
+        deadline=executable.max_holding_deadline,
     )
+
+
+def _gate_plan(
+    plan: TradePlan, run: _Run, engine_input: EngineInput
+) -> TradePlan | None:
+    """过闸门：``REJECT`` → ``None``（不建仓）；否则返回可执行计划（调整副本优先，卡 9-4）。"""
+    gate = evaluate_gate(
+        plan,
+        GateContext(
+            params=run.params,
+            constraints=engine_input.constraints,
+            session=BACKTEST_SESSION,
+            live=False,
+            blackout=False,
+        ),
+    )
+    if gate.status == "REJECT":
+        return None
+    return gate.adjusted_plan or plan
 
 
 def _adverse_entry(bar: Bar, direction: Direction, model: CostModel) -> float:

@@ -2,7 +2,7 @@
 # 证据 · card-9-1-position-risk-caliber
 
 - card: docs/task-cards/card-9-1-position-risk-caliber.md
-- card_sha256: dad14bf5c1edf45735616dec17065128932e5ddf20d2bab3e20bf1ee1d95acfd
+- card_sha256: 17d6995cc894763bbebb6676bf0c2dabb3ad837ea50b06ced49f89e3738bbb9e
 - tool_version: 1
 - result: pass
 

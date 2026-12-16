@@ -317,7 +317,7 @@ def test_pipeline_skips_fragility_without_input() -> None:
 
     assert plan.decision == "TRADE"
     assert plan.reasoning["layer_3_6_fragility"] == "SKIPPED|NO_INPUT"
-    assert plan.position_size_pct == pytest.approx(1.0)
+    assert plan.position_size_pct == pytest.approx(0.10)
 
 
 def test_pipeline_applies_fragility_multiplier() -> None:
@@ -326,7 +326,7 @@ def test_pipeline_applies_fragility_multiplier() -> None:
 
     assert plan.decision == "TRADE"
     assert plan.direction == "SHORT"
-    assert plan.position_size_pct == pytest.approx(0.5)
+    assert plan.position_size_pct == pytest.approx(0.05)
     assert plan.reasoning["layer_3_6_fragility"] == "HIGH_FRAGILE x0.50"
 
 
@@ -349,7 +349,7 @@ def test_pipeline_combines_tail_and_fragility_multipliers() -> None:
         now=NOW,
     )
 
-    assert plan.position_size_pct == pytest.approx(0.25)
+    assert plan.position_size_pct == pytest.approx(0.025)
     assert plan.reasoning["layer_10_tail_risk"] == "multiplier=0.50"
     assert plan.reasoning["layer_3_6_fragility"] == "HIGH_FRAGILE x0.50"
 
@@ -366,7 +366,7 @@ def test_combined_multiplier_respects_floor() -> None:
         now=NOW,
     )
 
-    assert plan.position_size_pct == pytest.approx(0.4)
+    assert plan.position_size_pct == pytest.approx(0.04)
 
 
 def test_fragility_never_blocks_a_trade() -> None:

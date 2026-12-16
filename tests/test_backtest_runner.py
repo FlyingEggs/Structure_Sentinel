@@ -32,11 +32,15 @@ from structure_sentinel.backtest.runner import (
     run_backtest,
 )
 from structure_sentinel.models.contracts import (
+    DEFAULT_CONSTRAINTS,
     BacktestResult,
     Bar,
     CostModel,
     EngineInput,
+    GateContext,
+    GateResult,
     PriceBar,
+    SessionState,
 )
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.models.market import LiquidationZone, MarketSnapshot
@@ -396,7 +400,10 @@ def _context(bars: tuple[Bar, ...], *, thresholds: Any = DEFAULT_THRESHOLDS) -> 
 def test_enter_needs_a_next_bar_and_keeps_full_plan(
     monkeypatch: pytest.MonkeyPatch, make_trade_plan: Any
 ) -> None:
-    """第 0 根出信号、第 1 根存在时建仓；最后一根（无下一根）不建仓。"""
+    """第 0 根出信号、第 1 根存在时建仓；最后一根（无下一根）不建仓。
+
+    仓位取 4%（≤ 各闸门上限），这样过闸不会改动计划，「原样保留」才测得准。
+    """
     plan = make_trade_plan(
         symbol="ETHUSDT",
         direction="SHORT",
@@ -404,7 +411,7 @@ def test_enter_needs_a_next_bar_and_keeps_full_plan(
         entry_price=100.0,
         stop_loss=102.0,
         take_profit=90.0,
-        position_size_pct=0.2,
+        position_size_pct=0.04,
         max_holding_deadline="2026-01-03T00:00:00+00:00",
     )
     monkeypatch.setattr(runner_module, "run_pipeline", lambda *a, **k: plan)
@@ -420,10 +427,111 @@ def test_enter_needs_a_next_bar_and_keeps_full_plan(
         entry_price=100.5,
         stop_loss=102.0,
         take_profit=90.0,
-        size_pct=0.2,
+        size_pct=0.04,
         deadline="2026-01-03T00:00:00+00:00",
     )
     assert _enter(run, 1) is None
+
+
+def test_enter_uses_gate_adjusted_plan(
+    monkeypatch: pytest.MonkeyPatch, make_trade_plan: Any
+) -> None:
+    """卡 9-4：闸门夹过的仓位（adjusted_plan）才是回测真正用的仓位（0.2 → 上限 0.10）。"""
+    plan = make_trade_plan(
+        symbol="BTCUSDT",
+        direction="SHORT",
+        decision="TRADE",
+        entry_price=100.0,
+        stop_loss=102.0,
+        take_profit=90.0,
+        position_size_pct=0.2,
+        leverage=1.0,
+    )
+    monkeypatch.setattr(runner_module, "run_pipeline", lambda *a, **k: plan)
+    bars = (_bar(0, (100.0, 101.0, 99.0, 100.0)), _bar(1, (100.5, 101.5, 99.5, 101.0)))
+
+    opened = _enter(_context(bars), 0)
+
+    assert opened is not None
+    assert opened.size_pct == pytest.approx(BTC_PARAMS.max_position_pct)
+
+
+def test_enter_accepts_need_confirm_as_confirmed(
+    monkeypatch: pytest.MonkeyPatch, make_trade_plan: Any
+) -> None:
+    """回测没有人工确认节点：``NEED_CONFIRM``（大仓位）按「已确认」建仓、仓位不被改动。"""
+    plan = make_trade_plan(
+        symbol="BTCUSDT",
+        direction="SHORT",
+        decision="TRADE",
+        entry_price=100.0,
+        stop_loss=102.0,
+        take_profit=90.0,
+        position_size_pct=0.06,
+        leverage=1.0,
+    )
+    monkeypatch.setattr(runner_module, "run_pipeline", lambda *a, **k: plan)
+    bars = (_bar(0, (100.0, 101.0, 99.0, 100.0)), _bar(1, (100.5, 101.5, 99.5, 101.0)))
+
+    opened = _enter(_context(bars), 0)
+
+    assert opened is not None
+    assert opened.size_pct == pytest.approx(0.06)
+
+
+def test_enter_skips_gate_rejected_plan(
+    monkeypatch: pytest.MonkeyPatch, make_trade_plan: Any
+) -> None:
+    """闸门 ``REJECT``（合规/时段/节前）→ 回测也不建仓。"""
+    plan = make_trade_plan(
+        decision="TRADE", direction="SHORT", entry_price=100.0, stop_loss=102.0
+    )
+    monkeypatch.setattr(runner_module, "run_pipeline", lambda *a, **k: plan)
+    monkeypatch.setattr(
+        runner_module,
+        "evaluate_gate",
+        lambda *a, **k: GateResult(
+            status="REJECT", reason="HOLIDAY_EVE", adjusted_plan=None
+        ),
+    )
+    bars = (_bar(0, (100.0, 101.0, 99.0, 100.0)), _bar(1, (100.5, 101.5, 99.5, 101.0)))
+
+    assert _enter(_context(bars), 0) is None
+
+
+def test_enter_builds_backtest_gate_context(
+    monkeypatch: pytest.MonkeyPatch, make_trade_plan: Any
+) -> None:
+    """闸门上下文逐字段钉死：params=回测参数、constraints=该 bar 的输入、session 固定开放、live/blackout=False。"""
+    plan = make_trade_plan(
+        decision="TRADE", direction="SHORT", entry_price=100.0, stop_loss=102.0
+    )
+    captured: dict[str, Any] = {}
+
+    def _spy_context(**kwargs: Any) -> Any:
+        captured.update(kwargs)
+        return GateContext(**kwargs)
+
+    monkeypatch.setattr(runner_module, "run_pipeline", lambda *a, **k: plan)
+    monkeypatch.setattr(
+        runner_module,
+        "evaluate_gate",
+        lambda candidate, context: GateResult(
+            status="APPROVE", reason="APPROVED", adjusted_plan=candidate
+        ),
+    )
+    monkeypatch.setattr(runner_module, "GateContext", _spy_context)
+    bars = (_bar(0, (100.0, 101.0, 99.0, 100.0)), _bar(1, (100.5, 101.5, 99.5, 101.0)))
+
+    _enter(_context(bars), 0)
+
+    assert captured == {
+        "params": BTC_PARAMS,
+        "constraints": DEFAULT_CONSTRAINTS,
+        "session": SessionState(is_open=True, label="BACKTEST"),
+        "live": False,
+        "blackout": False,
+    }
 
 
 def test_enter_forwards_thresholds_to_pipeline(
