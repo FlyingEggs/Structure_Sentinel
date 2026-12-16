@@ -46,6 +46,12 @@ class Thresholds:
     etf_flow_consecutive_days: int = 3
     # —— 第 10 层：黑天鹅窗口仓位乘数 ——
     blackout_position_multiplier: float = 0.5
+    # —— 第 3.6 层：脆弱性状态（卡 7-3，分位统一 0–100）——
+    fragility_compression_below: float = 15.0
+    fragility_crowding_above: float = 90.0
+    fragility_deviation_above: float = 95.0
+    fragility_decay_multiplier: float = 1.0
+    min_position_multiplier: float = 0.25
 
 
 DEFAULT_THRESHOLDS = Thresholds()

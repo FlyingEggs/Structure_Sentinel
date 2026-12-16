@@ -265,6 +265,14 @@ BATCHES: dict[str, Batch] = {
             "tests/test_decision.py",
         ),
     ),
+    # 卡 7-3：L3.6 脆弱性状态（只出敞口乘数，不做方向否决）
+    "batch20": Batch(
+        sources=(f"{SRC}/engine/layers/fragility.py",),
+        tests=(
+            "tests/test_engine_fragility.py",
+            "tests/test_engine_pipeline.py",
+        ),
+    ),
 }
 
 
