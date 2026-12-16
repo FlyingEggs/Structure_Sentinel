@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from structure_sentinel.engine.layers.confirmation import evaluate_confirmation
 from structure_sentinel.engine.layers.discipline import check_discipline
 from structure_sentinel.engine.layers.exit import build_exit_plan
+from structure_sentinel.engine.layers.fragility import NO_INPUT, evaluate_fragility
 from structure_sentinel.engine.layers.market_state import (
     ADX_PERIOD,
     classify_regime,
@@ -35,6 +36,7 @@ from structure_sentinel.models.contracts import (
     Decision,
     Direction,
     EngineInput,
+    FragilityResult,
     InstrumentParams,
     MarketState,
     OrderType,
@@ -102,6 +104,8 @@ def run_pipeline(
         if inp.market.funding is not None
         else None
     )
+    # 卡 7-3：L3.6 脆弱性状态——只影响敞口乘数，不产生方向/早退（L3 之后、L5 之前）
+    fragility = evaluate_fragility(inp.fragility, thresholds)
     odds = assess_odds(
         OddsInputs(
             price=inp.market.price,
@@ -153,7 +157,11 @@ def run_pipeline(
         params=params,
         constraints=inp.constraints,
     )
-    multiplier = tail.position_multiplier if tail is not None else 1.0
+    tail_multiplier = tail.position_multiplier if tail is not None else 1.0
+    multiplier = max(
+        tail_multiplier * fragility.position_multiplier,
+        thresholds.min_position_multiplier,
+    )
     plan = TradePlan(
         symbol=symbol,
         timestamp=timestamp,
@@ -173,6 +181,7 @@ def run_pipeline(
             "layer_0_5_state": _state_label(state),
             "layer_2_event": event.kind if event is not None else "NO_EVENT",
             "layer_3_fuel": odds.asymmetry,
+            "layer_3_6_fragility": _fragility_label(fragility),
             "layer_4_capital": flow.label if flow is not None else "NO_FLOW",
             "layer_5_odds": f"{odds_ratio:.3f}",
             "layer_5_alerts": str(len(odds.alerts)),
@@ -181,7 +190,7 @@ def run_pipeline(
             "layer_8_exit": f"stop={exits.stop_loss:.2f}",
             "layer_9_discipline": discipline_reason or "SKIPPED",
             "layer_10_tail_risk": (
-                f"multiplier={multiplier:.2f}" if tail is not None else "SKIPPED"
+                f"multiplier={tail_multiplier:.2f}" if tail is not None else "SKIPPED"
             ),
             "layer_11_portfolio": "SKIPPED",
         },
@@ -263,6 +272,14 @@ def _state_label(state: MarketState | None) -> str:
         return "SKIPPED"
     regime = classify_regime(state.adx_14)
     return f"{state.trend_direction}|ADX={state.adx_14:.1f}|{regime}"
+
+
+def _fragility_label(fragility: FragilityResult) -> str:
+    """reasoning 里的 L3.6 标签：整体缺输入写 SKIPPED，证据不全标 PARTIAL。"""
+    if fragility.reason == NO_INPUT:
+        return "SKIPPED|NO_INPUT"
+    suffix = "" if fragility.assessed else "|PARTIAL"
+    return f"{fragility.label} x{fragility.position_multiplier:.2f}{suffix}"
 
 
 def _deadline(timestamp: str, params: InstrumentParams) -> str | None:

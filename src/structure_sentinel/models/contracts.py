@@ -12,7 +12,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
-from structure_sentinel.models.market import FuelQuality, FuelSource, MarketSnapshot
+from structure_sentinel.models.market import (
+    FragilityInput,
+    FuelQuality,
+    FuelSource,
+    MarketSnapshot,
+)
 
 AssetClass = Literal["CRYPTO", "US_STOCK", "COMMODITY", "METAL", "FX", "INDEX"]
 TrendState = Literal["UP", "DOWN", "RANGE"]
@@ -272,6 +277,20 @@ class TailRiskResult:
 
 
 @dataclass(frozen=True, slots=True)
+class FragilityResult:
+    """第 3.6 层结论：状态标签 + 敞口乘数（**不做方向否决**，卡 7-3）。
+
+    ``assessed=False`` 表示证据不全（整体缺输入或分位缺项）——此时字段仍然给出，
+    但绝不能把"没数据"当成已核验的 ``STABLE``。
+    """
+
+    label: str
+    position_multiplier: float
+    assessed: bool
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
 class TradePlan:
     """引擎唯一出口：纯数字 + 可审计理由，不含任何指令动词。"""
 
@@ -502,3 +521,4 @@ class EngineInput:
     events: tuple[EventWindow, ...] = ()
     capital: CapitalFlow | None = None
     portfolio: PortfolioContext | None = None
+    fragility: FragilityInput | None = None

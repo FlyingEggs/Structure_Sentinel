@@ -49,6 +49,7 @@
 | L1 | 时间框架 | ⚪ 配置 | — | 全部（INTRADAY/SWING/TREND） | `InstrumentParams.timeframe` |
 | L2 | 事件定价 | 🟡 半自动 | 隐含概率分档判定 | 预期差方向、措辞解读 | 现有 `services/event_pricing.py`（薄封装） |
 | L3 | 燃料结构 | 🟢 全自动（只读标准字段） | 体量/距离/消耗/集中度计算 | 燃料质量最终裁定 | 现有 `services/fuel_structure.py` + adapter 供数 |
+| L3.6 | 脆弱性状态 | 🟢 全自动（只给乘数，卡 7-3） | 压缩/拥挤/偏离分位 + 持仓衰减 → 标签与敞口乘数；**不做方向否决** | 阈值与乘数校准 | 新增 `engine/layers/fragility.py`（输入 `EngineInput.fragility`，缺输入 `SKIPPED\|NO_INPUT`） |
 | L4 | 资金验证 | 🟢 全自动 | 费率/基差/CVD/OI/ETF/席位 规则化 | — | 现有 `services/funding_flow.py` |
 | L5 | 概率赔率 | 🟡 半自动 | 赔率计算 + 门槛判断 | 概率先验/人工覆盖 | 现有 `services/odds.py` + `services/scenarios.py` |
 | L6 | 确认信号 | 🟢 全自动 | 放量收回、回踩不破、量价配合 | 第一根针 vs 第二波边界 | 新增 `engine/layers/confirmation.py` |
@@ -408,6 +409,7 @@ def run_pipeline(inp: EngineInput, params: InstrumentParams, th: Thresholds) -> 
 | L1 | `params.timeframe` | 无决策 | — |
 | L2 | `market.event` | `{priced_in, surprise_risk}` | HIGH + 配置 |
 | L3 | `market.zones/price` | `{bias, asymmetry}` | — |
+| L3.6 | `inp.fragility`（可选） | `{label, multiplier, assessed, reason}` | — （只乘仓位，绝不早退） |
 | L4 | `market.funding`（加密）/ `capital`（股票/金属/商品） | `{sustainability, score}` | 缺数据 → `conflict`（卡 7-2） |
 | L5 | L3+L4+L2 | `{odds_ratio, pass}` | 门槛未过 |
 | L6 | 价格行为 + 成交量 | `{confirmed, signals}` | `WAIT_CONFIRMATION` |
@@ -495,7 +497,8 @@ def run_pipeline(inp: EngineInput, params: InstrumentParams, th: Thresholds) -> 
   现有：`priced_probability`、`partial_probability`、`zone_window_pct`、`top_address_concentration`、`squeeze_short_liquidation_share`、`probability_sum_tolerance`、`baseline_probability`、`funding_neutral_band`、`asymmetry_tolerance`；
   卡 4-2：`odds_threshold=1.5`、`adx_trend_threshold=25`、`atr_pct_range=(1,5)`、`volume_multiplier=1.5`、`retest_tolerance_pct=0.3`、`bars_confirmation=2`；
   卡 4-4：`blackout_position_multiplier=0.5`、`state_staleness_s=60`；
-  卡 4-8 / v2.2 补充：`base_rate_up=0.45`、`base_rate_down=0.45`、`base_rate_range=0.10`、`min_sustainable_signals=2`、`cvd_bearish_below=-1e8`、`funding_rate_bearish_below=-0.01`、`funding_rate_bullish_above=0.01`、`etf_flow_consecutive_days=3`、`max_staleness_s=60`、`min_completeness=0.80`。
+  卡 4-8 / v2.2 补充：`base_rate_up=0.45`、`base_rate_down=0.45`、`base_rate_range=0.10`、`min_sustainable_signals=2`、`cvd_bearish_below=-1e8`、`funding_rate_bearish_below=-0.01`、`funding_rate_bullish_above=0.01`、`etf_flow_consecutive_days=3`、`max_staleness_s=60`、`min_completeness=0.80`；
+  卡 7-3（L3.6）：`fragility_compression_below=15.0`、`fragility_crowding_above=90.0`、`fragility_deviation_above=95.0`、`fragility_decay_multiplier=1.0`（1.0 = 只留标签不惩罚）、`min_position_multiplier=0.25`（L10×L3.6 合成乘数的 floor）。
 - `InstrumentParams` 只放**品种风控/数据口径数字**（§7.1 全表）：杠杆、风险、仓位、止损方式、燃料阈值、周线口径、黑名单分钟数、币种、报备状态。
 - **口径冲突的裁决**：`odds_threshold` 属引擎口径（跨品种可比），不进品种配置；
   `funding_neutral_band`（还债判定）与新增 `funding_rate_bearish_below/bullish_above`（L4 打分）并存、互不替代，避免改动已清零的 L4 判定。

@@ -104,3 +104,24 @@ class MarketSnapshot:
     zones: tuple[LiquidationZone, ...] = ()
     scenarios: tuple[Scenario, ...] = ()
     threshold_overrides: dict[str, float] | None = None
+
+
+# 第 3.6 层（卡 7-3）：持仓"衰减"只允许三态，禁止「有方向但 flag=False」这种自相矛盾的组合
+DecaySide = Literal["LONG", "SHORT", "NONE"]
+FRAGILITY_PERCENTILE_MIN = 0.0
+FRAGILITY_PERCENTILE_MAX = 100.0
+
+
+@dataclass(frozen=True, slots=True)
+class FragilityInput:
+    """第 3.6 层输入：脆弱性三项历史分位（统一 0–100，与 ``volatility_percentile`` 同单位）。
+
+    三项都可以为 ``None``：拿不到就不猜（引擎层降级成 ``assessed=False``），
+    绝不用 0 或 50 冒充"正常"。
+    """
+
+    compression_percentile: float | None = None
+    crowding_percentile: float | None = None
+    deviation_percentile: float | None = None
+    decay: DecaySide = "NONE"
+    data_source: str = "unknown"

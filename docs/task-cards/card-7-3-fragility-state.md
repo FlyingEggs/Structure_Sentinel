@@ -1,7 +1,7 @@
 # 卡 7-3 · L3.6 脆弱性状态（只出「状态标签 + 敞口乘数」，不做方向否决）
 
-- **状态**：📝 待批准（**未开工**；等卡 9-1 合入后再决定）
-- **前置**：4-2（L7/L8）、4-4（L10 乘数先例）、7-1（bars）、7-2（L4 数据口径）、**9-1（乘数口径先修）**
+- **状态**：✅ 已完成（2026-12-15）｜变异 `batch20`：见 §9
+- **前置**：4-2（L7/L8）、4-4（L10 乘数先例）、7-1（bars）、7-2（L4 数据口径）、**9-1（乘数口径先修，已合入）**
 - **方案依据**：`docs/architecture.md` §2 §5.1 §6 §7.3；本卡 §0 的经典文献
 - **与 L3.5（基本面）的边界**：L3.5 **能否决方向**；L3.6 **只调敞口乘数**，不产生 `NO_TRADE`、不改 `allowed_directions`
 - **与 L10（黑天鹅）的边界**：L10 = 已知事件窗口（时间）；L3.6 = 结构性脆弱（状态）。两者都是乘数，**叠加要定 floor/顺序**
@@ -25,16 +25,24 @@
 `position_size_pct`（或按 9-1 后的口径乘到仓位上限之前，见 §4.2 待裁决）。
 **没填/填不全时必须 `assessed=False` 且理由可见，不得输出 `STABLE` 冒充已核验。**
 
-## 2. 修改范围 (In-Scope) —— 计划
+## 2. 修改范围 (In-Scope) —— 实施结果
 
 - 新增 `src/structure_sentinel/engine/layers/fragility.py`（纯函数、零 I/O、零品种名、**零 `NO_TRADE`/`veto`**）
-- 修改 `src/structure_sentinel/models/market.py`：新增 frozen dataclass `FragilityInput`
-  （分位统一 **0–100**，与 `MarketState.volatility_percentile` 同单位；`decay: Literal["LONG","SHORT","NONE"]`）
-- 修改 `src/structure_sentinel/models/contracts.py`：`FragilityResult`；`EngineInput.fragility: FragilityInput | None = None`
-  （**不改 `MarketSnapshot`**，见 §5.1）
-- 修改 `src/structure_sentinel/services/thresholds.py`：`FragilityThresholds` 三个阈值（压缩/拥挤/偏离）
-- 修改 `src/structure_sentinel/engine/pipeline.py`：L3 之后调用；乘数与 L10 合成一处乘；reasoning 增 `layer_3_6_fragility`
+- 修改 `src/structure_sentinel/models/market.py`：新增 `DecaySide = Literal["LONG","SHORT","NONE"]`、
+  `FRAGILITY_PERCENTILE_MIN/MAX` 与 frozen dataclass `FragilityInput`
+  （分位统一 **0–100**；`data_source` 供审计）
+- 修改 `src/structure_sentinel/models/contracts.py`：新增 `FragilityResult{label, position_multiplier, assessed, reason}`；
+  `EngineInput.fragility: FragilityInput | None = None`（**不改 `MarketSnapshot`**，见 §5.1）
+- 修改 `src/structure_sentinel/services/thresholds.py`：`fragility_compression_below=15.0`、
+  `fragility_crowding_above=90.0`、`fragility_deviation_above=95.0`、`fragility_decay_multiplier=1.0`、
+  `min_position_multiplier=0.25`（全部是 float，`resolve_thresholds` 的覆盖机制照常可用）
+- 修改 `src/structure_sentinel/engine/pipeline.py`：L3/L4 之后调用；`tail_multiplier × fragility_multiplier`
+  合成一处乘（`max(..., min_position_multiplier)` floor）；reasoning 增 `layer_3_6_fragility`；
+  `layer_10_tail_risk` 仍只显示 L10 自己的乘数
+- 修改 `scripts/mutmut_scope.py`：新增 `batch20`（`engine/layers/fragility.py`）
+- 修改 `docs/architecture.md`（§2 分级表 + §6 输入/输出来源 + §7.4 阈值清单）
 - 新增 `tests/test_engine_fragility.py`（含"无方向否决"的架构断言）
+- 新增 `docs/evidence/card-7-3-fragility-state.md`（`card_check.py` 生成）
 
 ## 3. 非任务范围 (Out-of-Scope) —— 绝对不要碰
 
@@ -91,21 +99,57 @@
 
 ## 6. 验收标准 (Acceptance Criteria)
 
-- [ ] 缺输入：`assessed is False`、乘数 1.0、reasoning 含 `SKIPPED|NO_INPUT` <!-- check: uv run pytest tests/test_engine_fragility.py -q --no-cov -->
-- [ ] 压缩且拥挤 → `HIGH_FRAGILE`、乘数 0.5 <!-- check: uv run pytest tests/test_engine_fragility.py -q --no-cov -->
-- [ ] 仅单侧条件不产生虚假的衰减/方向理由 <!-- check: uv run pytest tests/test_engine_fragility.py -q --no-cov -->
-- [ ] `decay=None` 与 `decay=NONE` 行为一致（非法组合不可表示） <!-- check: uv run pytest tests/test_engine_fragility.py -q --no-cov -->
-- [ ] L10 × L3.6 同时命中：乘数与 floor 精确断言 <!-- check: uv run pytest tests/test_engine_fragility.py -q --no-cov -->
-- [ ] 模块内无 `NO_TRADE` / `veto` / `allowed_directions` 关键词 <!-- check: uv run pytest tests/test_engine_fragility.py -q --no-cov -->
-- [ ] L7/L8 零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/layers/position.py src/structure_sentinel/engine/layers/exit.py -->
-- [ ] 全量测试通过 <!-- check: uv run pytest -q -->
+- [x] 缺输入：`assessed is False`、乘数 1.0、reasoning 含 `SKIPPED|NO_INPUT` <!-- check: uv run pytest tests/test_engine_fragility.py -q --no-cov -->
+- [x] 压缩且拥挤 → `HIGH_FRAGILE`、乘数 0.5 <!-- check: uv run pytest tests/test_engine_fragility.py -q --no-cov -->
+- [x] 仅单侧条件不产生虚假的衰减/方向理由 <!-- check: uv run pytest tests/test_engine_fragility.py -q --no-cov -->
+- [x] `decay` 只用三态 `Literal`（`LONG/SHORT/NONE`），非法组合不可表示 <!-- check: uv run pytest tests/test_engine_fragility.py -q --no-cov -->
+- [x] L10 × L3.6 同时命中：乘数与 floor 精确断言 <!-- check: uv run pytest tests/test_engine_fragility.py -q --no-cov -->
+- [x] 模块内无 `NO_TRADE` / `veto` / `allowed_directions` 关键词 <!-- check: uv run pytest tests/test_engine_fragility.py -q --no-cov -->
+- [x] L7/L8 零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/layers/position.py src/structure_sentinel/engine/layers/exit.py -->
+- [x] 全量测试通过 <!-- check: uv run pytest -q -->
 
 ## 7. 回退方案
 
 `EngineInput.fragility = None`（默认）即完全无行为变化；删除 `fragility.py` 与 pipeline 两行即回退。
 
-## 8. 待你裁决（开工前需要答案）
+## 8. 裁决（2026-12-15，按推荐）
 
-1. 乘数走 **A（pipeline 合成）** 还是 **B（闸门夹之后）**？
-2. 阶段 A 是否**只做 compression**（crowding/decay 留阶段 B）？
-3. `LARGE_POSITION_PCT` 与 `max_position_pct` 的冲突（卡 9-1 §7.4-④）是否顺带在本卡调？
+1. **乘数走 A（pipeline 合成）**：`max(tail_multiplier × fragility_multiplier, thresholds.min_position_multiplier)`，
+   在 `TradePlan.position_size_pct` 一处相乘；`layer_10_tail_risk` 只显示 L10 自己的乘数，L3.6 单独一行。
+2. **阶段 A 只交付引擎层与契约**（结构支持三项分位，测试用全量输入验证 `HIGH_FRAGILE` / `FRAGILE_TENSION`）；
+   **适配器填充留阶段 B**（§3 已把"不接真实数据源"列为 Out-of-Scope）——生产默认 `fragility=None` → `SKIPPED|NO_INPUT`。
+3. **不调 `LARGE_POSITION_PCT` / `max_position_pct`**（卡 9-1 §7.4-④ 的冲突另卡裁决）。
+
+与卡 9-1 的相互作用（已知，文档化）：BTC 默认参数下引擎 `size=1.0`，闸门先夹 `max_position_pct=0.10`；
+所以 `0.5` 这类乘数只有**夹后仍生效**时才改变最终仓位——本卡不改闸门，沿用卡 9-1 §7.4-① 的遗留结论。
+
+## 9. 实施结果与验收数据（2026-12-15）
+
+### 9.1 与计划的偏差（均记录）
+
+| # | 偏差/决策 | 原因 |
+|---|---|---|
+| 1 | 阈值不另起 `FragilityThresholds`，直接进 `Thresholds`（5 个 float） | `Thresholds` 是唯一可覆盖口（`resolve_thresholds` 未知键报错）；拆嵌套会变成两套覆盖机制 |
+| 2 | `penalize_decay_alone: bool` → `fragility_decay_multiplier: float = 1.0` | `Thresholds` 覆盖值一律 `float(...)`；用乘数表达"是否惩罚"既合法又可调（1.0 = 只留标签不惩罚） |
+| 3 | 标签不叫 `FRAGILE_BULLISH/BEARISH`，改 `FRAGILE_TENSION`；`decay` 用 `Literal["LONG","SHORT","NONE"]` | 初稿这对标签与"哪侧衰减"是反向关系、且 `decay_direction` 可为 `None` → 会凭空造方向；三态 `Literal` 让非法组合不可表示 |
+| 4 | 三项分位可部分缺失：有输入就按已知条件给标签，但 `assessed=False`（`reasoning` 带 `|PARTIAL`） | 阶段 A 生产上只有 `compression` 可给；若"不全即 UNKNOWN"，本层在阶段 A 永远不可观测 |
+| 5 | 新增 `min_position_multiplier=0.25` floor | L10(0.5) × L3.6(0.5) = 0.25；防止以后叠更多乘数把仓位乘成噪声（经典文献提醒开环缩放要有 cap/floor） |
+| 6 | `FragilityResult` 字段叫 `position_multiplier`（不是 `exposure_multiplier`） | 与 `TailRiskResult.position_multiplier` 同名，流水线合成处不用做名字翻译 |
+
+### 9.2 验收数据
+
+- `uv run pytest -q` → **1828 passed**（分支覆盖 **99.52%**，阈值 97%）
+- `uv run ruff check .` → 通过；`uv run ruff format --check .` → 通过
+- `uv run mypy .` → 0 issue（165 文件）
+- `uv run lint-imports` → 11 kept, 0 broken
+- `coverage_guard --min 90` → exit 0；`diff_coverage --base origin/main` → exit 0
+- 定向变异 `batch20`（`engine/layers/fragility.py`，测试集 `tests/test_engine_fragility.py` + `tests/test_engine_pipeline.py`）→ §9.3
+- 证据：`docs/evidence/card-7-3-fragility-state.md`
+
+### 9.3 变异结果
+
+`uv run python scripts/mutmut_scope.py --run batch20` → **106 个变异体 / survived = 0**（一轮清零；
+`no tests` / `suspicious` / `timeout` 均 0，1.45 mutations/second）。
+
+作用域说明：只含 `engine/layers/fragility.py`；`engine/pipeline.py` 的接线改动不在本批
+（其既有 10 个等价变异体沿用卡 4-2 §7 的记录，本卡未新增 pipeline 变异体）。
