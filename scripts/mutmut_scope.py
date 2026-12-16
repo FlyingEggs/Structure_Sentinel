@@ -287,6 +287,20 @@ BATCHES: dict[str, Batch] = {
             "tests/test_adapters.py",
         ),
     ),
+    # 卡 9-3：L7 仓位上限 + 杠杆进分母
+    "batch22": Batch(
+        sources=(f"{SRC}/engine/layers/position.py",),
+        tests=(
+            "tests/test_engine_position.py",
+            "tests/test_engine_pipeline.py",
+            "tests/test_engine_fragility.py",
+        ),
+    ),
+    # 卡 9-4：回测 runner 走闸门
+    "batch23": Batch(
+        sources=(f"{SRC}/backtest/runner.py",),
+        tests=("tests/test_backtest_runner.py",),
+    ),
 }
 
 

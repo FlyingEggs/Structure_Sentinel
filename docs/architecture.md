@@ -484,7 +484,7 @@ def run_pipeline(inp: EngineInput, params: InstrumentParams, th: Thresholds) -> 
 | 冲突项 | 规则 | 唯一实现点 |
 |---|---|---|
 | 杠杆 | `min(params.max_leverage, constraints.leverage_cap)` | `effective_leverage_cap()` |
-| 仓位 | `min(计划仓位, params.max_position_pct, risk_amount / stop_distance)` | `engine/layers/position.py`（`max_position_pct` 目前由闸门落实，见卡 9-1） |
+| 仓位 | `min(risk_amount / (leverage × 止损距离), params.max_position_pct)`（卡 9-3；`leverage ≤ 0` → 0 + `ZERO_LEVERAGE`） | `engine/layers/position.py` |
 | 单笔风险 | `size_pct × leverage × 止损距离 ≤ max_risk_per_trade_pct`（只缩不放）；入场/止损/杠杆任一缺失或非正 → 退回「敞口 ≤ 预算」；`leverage ≤ 0` 时原样放行 | `execution/risk_gate.py`（卡 9-1） |
 | 时段 | `constraints.trading_hours` 决定 `can_trade`，config **不可放宽** | `execution/risk_gate.py` |
 | 概率 | `market.scenarios` 非空 → 用之；否则 `config.base_rate`；记录 `probability_source` | `engine/layers` L5 封装 |
@@ -567,6 +567,9 @@ TradePlan → RiskGate(三态) → OrderTranslator(adapter 翻译) → PaperTrad
 > **可执行计划 = `gate.adjusted_plan or plan`**（卡 9-2）：统一决策入口 `app/decision.py` 的
 > 视图、`translate_order`、`trade_log` 记录与 `decision_id` 指纹一律用这份计划；
 > `REJECT`（无调整副本）时退回原计划**仅用于展示**，绝不记账。
+> **回测 runner 同样过这道闸门**（卡 9-4）：`REJECT` 不建仓；`APPROVE` / `NEED_CONFIRM` 都按
+> 可执行计划建仓（回测没有人工确认节点，`NEED_CONFIRM` 按「已确认」口径；session 固定 `BACKTEST` 开放、
+> `blackout=False`——L9/L10 在回测的启用另卡）。
 
 
 **人工确认节点**

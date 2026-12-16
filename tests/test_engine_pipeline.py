@@ -96,7 +96,7 @@ def test_active_path_produces_trade_plan() -> None:
     assert plan.entry_price == pytest.approx(PRICE)
     assert plan.stop_loss == pytest.approx(102.0)
     assert plan.take_profit == pytest.approx(90.0)
-    assert plan.position_size_pct == pytest.approx(1.0)
+    assert plan.position_size_pct == pytest.approx(0.10)
     assert plan.leverage == pytest.approx(1.0)
     assert plan.max_holding_deadline is not None
     assert plan.max_holding_deadline.startswith("2025-12-15")
@@ -157,12 +157,24 @@ def test_portfolio_layer_is_skipped_without_context() -> None:
     plan = run_pipeline(_input(), BTC_PARAMS, DEFAULT_THRESHOLDS)
 
     assert plan.reasoning["layer_11_portfolio"] == "SKIPPED"
-    assert plan.position_size_pct == pytest.approx(1.0)
+    assert plan.position_size_pct == pytest.approx(0.10)
 
 
-def test_portfolio_layer_rejects_oversized_single_instrument() -> None:
-    """注入默认组合参数后，单品种 100% 仓位被拒（>10%）。"""
+def test_portfolio_layer_scales_oversized_plan_by_total_risk() -> None:
+    """默认组合上限下：单品种 10% 敞口未超 10% 上限，但 10% > 总上限 6% → 按比例缩到 6%。"""
     ctx = PortfolioContext()
+    plan = run_pipeline(
+        replace(_input(), portfolio=ctx), BTC_PARAMS, DEFAULT_THRESHOLDS
+    )
+
+    assert plan.decision == "TRADE"
+    assert plan.position_size_pct == pytest.approx(0.06)
+    assert plan.reasoning["layer_11_portfolio"] == "scale=0.60|PORTFOLIO_TOTAL_RISK"
+
+
+def test_portfolio_layer_rejects_when_open_risk_breaks_single_limit() -> None:
+    """已有持仓风险 + 新敞口超过单品种上限（10%）→ 一票否决。"""
+    ctx = PortfolioContext(state=PortfolioState(open_risks=(("BTCUSDT", 0.05),)))
     plan = run_pipeline(
         replace(_input(), portfolio=ctx), BTC_PARAMS, DEFAULT_THRESHOLDS
     )
@@ -188,13 +200,13 @@ def test_portfolio_layer_scales_within_limits() -> None:
 
 
 def test_portfolio_layer_applies_correlation_zero() -> None:
-    """相关性归零时仓位再打对折（1.0 → 0.5）。"""
+    """相关性归零时仓位再打对折（0.10 → 0.05）。"""
     ctx = PortfolioContext(params=RELAXED, state=PortfolioState(correlation_zero=True))
     plan = run_pipeline(
         replace(_input(), portfolio=ctx), BTC_PARAMS, DEFAULT_THRESHOLDS
     )
 
-    assert plan.position_size_pct == pytest.approx(0.5)
+    assert plan.position_size_pct == pytest.approx(0.05)
     assert "CORRELATION_ZERO" in plan.reasoning["layer_11_portfolio"]
 
 
@@ -541,7 +553,7 @@ def test_blackout_halves_position_size() -> None:
     )
 
     assert plan.decision == "TRADE"
-    assert plan.position_size_pct == pytest.approx(0.5)
+    assert plan.position_size_pct == pytest.approx(0.05)
     assert plan.reasoning["layer_10_tail_risk"] == "multiplier=0.50"
 
 
@@ -552,7 +564,7 @@ def test_blackout_multiplier_comes_from_thresholds() -> None:
 
     plan = run_pipeline(inp, BTC_PARAMS, thresholds, trade_state=TradeState(), now=NOW)
 
-    assert plan.position_size_pct == pytest.approx(0.25)
+    assert plan.position_size_pct == pytest.approx(0.025)
     assert plan.reasoning["layer_10_tail_risk"] == "multiplier=0.25"
 
 
@@ -568,5 +580,5 @@ def test_outside_blackout_keeps_full_size() -> None:
         now=NOW + timedelta(hours=1),
     )
 
-    assert plan.position_size_pct == pytest.approx(1.0)
+    assert plan.position_size_pct == pytest.approx(0.10)
     assert plan.reasoning["layer_10_tail_risk"] == "multiplier=1.00"

@@ -35,6 +35,8 @@
 | 7-3 | [card-7-3-fragility-state.md](card-7-3-fragility-state.md) | L3.6 脆弱性状态（只出敞口乘数，不做方向否决） | 7-1、7-2、9-1 | 1–2d（阶段 A） | ✅ 已完成（2026-12-15；只交引擎层 + 契约，适配器填充留阶段 B；变异见卡 §9.3） |
 | 7-4 | [card-7-4-fragility-inputs.md](card-7-4-fragility-inputs.md) | L3.6 阶段 B：适配器填分位（BBW + 多空比历史）+ `data_gaps` 增 fragility | 7-3、7-2 | 0.5–1d | ✅ 已完成（2026-12-15；阈值仍未校准，deviation/decay 缺口见卡 §8.4） |
 | 9-2 | [card-9-2-decision-adjust-plan.md](card-9-2-decision-adjust-plan.md) | 决策入口采用 `gate.adjusted_plan`（关闭卡 9-1 §7.4-②） | 4-3、6c、9-1 | 0.5d | ✅ 已完成（2026-12-15；batch12 变异 393:1 等价已记录） |
+| 9-3 | [card-9-3-position-cap.md](card-9-3-position-cap.md) | L7 仓位上限 + 杠杆进分母（关闭卡 9-1 §7.4-①） | 4-2、9-1、9-2 | 0.5d | ✅ 已完成（2026-12-15；BTC 引擎 size 1.0→0.10） |
+| 9-4 | [card-9-4-backtest-gate.md](card-9-4-backtest-gate.md) | 回测 runner 走 `evaluate_gate`（关闭卡 9-1 §7.4-③） | 4-7、4-3、9-1、9-3 | 0.5d | ✅ 已完成（2026-12-15；REJECT 不建仓 / NEED_CONFIRM 视作已确认） |
 
 ## 二、依赖图与关键路径
 
