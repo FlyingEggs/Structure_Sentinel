@@ -11,9 +11,10 @@ from typing import Any, cast
 
 import pytest
 
+from structure_sentinel.engine.layers.fragility import HIGH_FRAGILE, evaluate_fragility
 from structure_sentinel.models.contracts import PriceBar
 from structure_sentinel.models.errors import SnapshotValidationError
-from structure_sentinel.models.market import MarketSnapshot
+from structure_sentinel.models.market import FragilityInput, MarketSnapshot
 from structure_sentinel.services.adapters import btc as btc_module
 from structure_sentinel.services.adapters import get_params
 from structure_sentinel.services.adapters.btc import BtcAdapter
@@ -56,7 +57,7 @@ class _Binance:
         self.limits.append(limit)
         if self._boom:
             raise DataSourceError("boom.klines")
-        return tuple(object() for _ in range(BAR_COUNT))
+        return tuple(PriceBar(close=100.0, volume=1.0) for _ in range(BAR_COUNT))
 
 
 class _Fred:
@@ -558,6 +559,7 @@ class _Futures:
         self._boom = {boom} if isinstance(boom, str) else set(boom or ())
         self.calls: list[str] = []
         self.symbols: list[str] = []
+        self.history_symbols: list[str] = []
 
     def _maybe_boom(self, name: str, symbol: str) -> None:
         self.calls.append(name)
@@ -586,6 +588,16 @@ class _Futures:
         self._maybe_boom("long_short_ratio", symbol)
         return 2.18
 
+    def long_short_history(self, symbol: str, **_: object) -> tuple[float, ...]:
+        """24 期递增序列（1..24）→ 最新多空比分位恒为 100，便于断言（卡 7-4）。"""
+        self.history_symbols.append(symbol)
+        if "long_short_history" in self._boom:
+            raise DataSourceError("boom.long_short_history")
+        return tuple(float(index) for index in range(1, LONG_SHORT_COUNT + 1))
+
+
+LONG_SHORT_COUNT = 24
+
 
 class _FailingFutures(_Futures):
     """五项全失败：验证「退回快照」而不是整段 funding 变 None。"""
@@ -604,6 +616,9 @@ class _FailingFutures(_Futures):
 
     def long_short_ratio(self, symbol: str, **_: object) -> float:
         raise DataSourceError("boom.long_short_ratio")
+
+    def long_short_history(self, symbol: str, **_: object) -> tuple[float, ...]:
+        raise DataSourceError("boom.long_short_history")
 
 
 def test_capital_filled_from_free_futures(
@@ -753,6 +768,97 @@ def test_only_one_source_alive_still_builds_funding(
             assert value == pytest.approx(expected)
         else:
             assert value is None
+
+
+# —— 卡 7-4：L3.6 输入（bars → compression 分位；多空比历史 → crowding 分位）——
+
+FRAGILITY_SPLIT = 20
+
+
+def _fragility_bars() -> tuple[PriceBar, ...]:
+    """40 根 K 线：前 20 根振幅 5、后 20 根振幅 0.5 → 最新 BBW 严格最小（分位 0）。"""
+    return tuple(
+        PriceBar(
+            close=48_000.0
+            + (5.0 if index < FRAGILITY_SPLIT else 0.5)
+            * (1.0 if index % 2 == 0 else -1.0),
+            volume=1.0,
+        )
+        for index in range(40)
+    )
+
+
+def test_fragility_filled_from_bars_and_long_short_history(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """两个源都可用：compression=0（最压缩）、crowding=100（多空比历史新高）→ HIGH_FRAGILE。"""
+    futures = _Futures()
+    monkeypatch.setattr(
+        btc_module, "_binance_client", lambda: _BarBinance(_fragility_bars())
+    )
+    monkeypatch.setattr(btc_module, "_futures_client", lambda: futures)
+
+    engine_input = _adapter(sample_snapshot_path).fetch_engine_input()
+
+    assert engine_input.fragility == FragilityInput(
+        compression_percentile=0.0,
+        crowding_percentile=100.0,
+        data_source="bars:bbw+futures:long_short",
+    )
+    assert futures.history_symbols == ["BTCUSDT"]
+    assert evaluate_fragility(engine_input.fragility).label == HIGH_FRAGILE
+
+
+def test_fragility_is_none_when_both_sources_missing(
+    sample_snapshot_path: Path,
+) -> None:
+    """离线默认（K 线与多空比历史都取不到）→ fragility 必须是 None，不编造分位。"""
+    engine_input = _adapter(sample_snapshot_path).fetch_engine_input()
+
+    assert engine_input.fragility is None
+
+
+def test_fragility_keeps_only_available_source(
+    sample_snapshot_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """多空比历史挂了只影响 crowding：compression 照常、data_source 只写真正填上的源。"""
+    monkeypatch.setattr(
+        btc_module, "_binance_client", lambda: _BarBinance(_fragility_bars())
+    )
+    monkeypatch.setattr(
+        btc_module, "_futures_client", lambda: _Futures(boom="long_short_history")
+    )
+
+    with caplog.at_level(
+        logging.WARNING, logger="structure_sentinel.services.adapters.btc"
+    ):
+        engine_input = _adapter(sample_snapshot_path).fetch_engine_input()
+
+    assert engine_input.fragility == FragilityInput(
+        compression_percentile=0.0,
+        crowding_percentile=None,
+        data_source="bars:bbw",
+    )
+    assert "多空比历史不可用，L3.6 crowding 留空：boom.long_short_history" in [
+        record.getMessage() for record in caplog.records
+    ]
+
+
+def test_fragility_crowding_only_when_bars_unavailable(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """K 线拿不到（离线）但多空比历史可用 → 只填 crowding（不把 None 写成 0）。"""
+    monkeypatch.setattr(btc_module, "_futures_client", _Futures)
+
+    engine_input = _adapter(sample_snapshot_path).fetch_engine_input()
+
+    assert engine_input.fragility == FragilityInput(
+        compression_percentile=None,
+        crowding_percentile=100.0,
+        data_source="futures:long_short",
+    )
 
 
 # —— 卡 7-2 Phase 2：L3 燃料来源开关（默认 snapshot 不变，代理自报来源）——

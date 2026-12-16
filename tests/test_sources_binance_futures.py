@@ -18,6 +18,7 @@ from structure_sentinel.services.sources.binance_futures import (
     change_pct,
     funding_of,
     long_short_of,
+    long_short_values,
     oi_values,
     taker_delta,
     taker_ratio,
@@ -35,6 +36,11 @@ TAKER_ROWS = [
 LONG_SHORT = [
     {"symbol": "BTCUSDT", "longShortRatio": "2.1766", "longAccount": "0.6852"}
 ]
+# 卡 7-4：多空比历史（旧 → 新），L3.6 用它算 crowding 分位
+LONG_SHORT_HISTORY = [
+    {"symbol": "BTCUSDT", "longShortRatio": "1.50", "longAccount": "0.60"},
+    {"symbol": "BTCUSDT", "longShortRatio": "2.25", "longAccount": "0.69"},
+]
 ATTEMPTS = 2
 SYMBOL = "BTCUSDT"
 # 每个客户端方法对应的「合法响应」，用于参数接线测试
@@ -44,6 +50,7 @@ PAYLOADS: dict[str, object] = {
     "taker_delta": TAKER_ROWS,
     "taker_ratio": TAKER_ROWS,
     "long_short_ratio": LONG_SHORT,
+    "long_short_history": LONG_SHORT_HISTORY,
 }
 
 
@@ -84,6 +91,51 @@ def test_taker_ratio_uses_latest_row() -> None:
 def test_long_short_maps_ratio() -> None:
     """多空比取 ``longShortRatio``。"""
     assert long_short_of(LONG_SHORT) == pytest.approx(2.1766)
+
+
+def test_long_short_values_keep_order() -> None:
+    """多空比历史按服务端顺序（旧 → 新）逐期取出，不排序、不聚合（卡 7-4）。"""
+    assert long_short_values(LONG_SHORT_HISTORY) == pytest.approx((1.5, 2.25))
+
+
+def test_long_short_values_reject_missing_ratio() -> None:
+    """缺 ``longShortRatio`` 要报出精确下标与字段（不许跳过该期）。"""
+    with pytest.raises(DataSourceError, match=r"longShort\[1\]\.longShortRatio"):
+        long_short_values([{"longShortRatio": "1.0"}, {"longAccount": "0.5"}])
+
+
+def test_long_short_values_reject_non_array_with_exact_path() -> None:
+    """外层不是数组时错误信息必须带 ``binance.futures.longShort`` 路径。"""
+    with pytest.raises(DataSourceError) as error:
+        long_short_values({"longShortRatio": "1.0"})
+
+    assert str(error.value) == "binance.futures.longShort 必须是数组"
+
+
+def test_long_short_values_reject_empty_array_with_exact_path() -> None:
+    """空数组也算没数据，且错误要指明是哪个端点字段为空。"""
+    with pytest.raises(DataSourceError) as error:
+        long_short_values([])
+
+    assert str(error.value) == "binance.futures.longShort 为空数组：没有数据可用"
+
+
+def test_long_short_values_reject_non_object_row_with_exact_path() -> None:
+    """某期不是对象时必须报出精确下标（不能只说"必须是 JSON 对象"）。"""
+    with pytest.raises(DataSourceError) as error:
+        long_short_values(["not-an-object"])
+
+    assert str(error.value) == "binance.futures.longShort[0] 必须是 JSON 对象"
+
+
+def test_long_short_history_uses_configurable_limit() -> None:
+    """``long_short_history`` 的 limit 可覆盖（默认 LONG_SHORT_WINDOW）。"""
+    transport = _Transport(LONG_SHORT_HISTORY)
+
+    BinanceFuturesClient(transport).long_short_history(SYMBOL, limit=5)
+
+    _, params = transport.calls[0]
+    assert params == {"symbol": SYMBOL, "period": fut.INTERVAL, "limit": "5"}
 
 
 @pytest.mark.parametrize(
@@ -234,6 +286,15 @@ def test_retries_then_raises() -> None:
             "long_short_ratio",
             "/futures/data/globalLongShortAccountRatio",
             {"symbol": SYMBOL, "period": fut.INTERVAL, "limit": "1"},
+        ),
+        (
+            "long_short_history",
+            "/futures/data/globalLongShortAccountRatio",
+            {
+                "symbol": SYMBOL,
+                "period": fut.INTERVAL,
+                "limit": str(fut.LONG_SHORT_WINDOW),
+            },
         ),
     ],
 )

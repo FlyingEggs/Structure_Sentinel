@@ -32,6 +32,7 @@ from structure_sentinel.models.contracts import (
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.models.market import (
     FUEL_SOURCE_VOLUME_PROFILE,
+    FragilityInput,
     FundingFlowSnapshot,
     LiquidationZone,
     MarketSnapshot,
@@ -40,6 +41,10 @@ from structure_sentinel.services.adapters.wiring import (
     SourceFactory,
     build_source,
     compute_staleness,
+)
+from structure_sentinel.services.fragility_metrics import (
+    compression_percentile,
+    percentile_rank,
 )
 from structure_sentinel.services.sources import DataSourceError, MarketDataSource
 from structure_sentinel.services.sources.binance import BinanceClient
@@ -68,6 +73,9 @@ DXY_SERIES = "DTWEXBGS"
 US10Y_SERIES = "DGS10"
 REAL_YIELD_SERIES = "DFII10"
 PERCENT = 100.0
+# L3.6 输入来源标签（审计要能分清"真值"与"代理"，卡 7-4）
+FRAGILITY_SOURCE_BARS = "bars:bbw"
+FRAGILITY_SOURCE_FUTURES = "futures:long_short"
 
 BTC_PARAMS = InstrumentParams(
     instrument="btc",
@@ -146,6 +154,7 @@ class CryptoAdapter:
             bars=bars,
             macro=self._macro(),
             events=self.event_windows(),
+            fragility=self._fragility(bars),
         )
 
     def event_windows(self) -> tuple[EventWindow, ...]:
@@ -254,6 +263,37 @@ class CryptoAdapter:
         except DataSourceError as exc:
             _LOGGER.warning("K 线不可用，L6/L0.5 本轮不生效：%s", exc)
             return ()
+
+    def _fragility(self, bars: tuple[PriceBar, ...]) -> FragilityInput | None:
+        """L3.6 输入（卡 7-4）：bars → compression 分位；多空比历史 → crowding 分位。
+
+        - 两个源都拿不到 → ``None``（引擎标 ``SKIPPED|NO_INPUT``），**绝不拿 0/50 冒充分位**；
+        - ``deviation_percentile`` / ``decay`` 目前没有数据源（卡 7-3 §4.3），保持 ``None``；
+        - ``data_source`` 只写真正填上的源，审计能区分"真值"与"代理"。
+        """
+        compression = compression_percentile(bars)
+        crowding = self._crowding_percentile()
+        if compression is None and crowding is None:
+            return None
+        sources: list[str] = []
+        if compression is not None:
+            sources.append(FRAGILITY_SOURCE_BARS)
+        if crowding is not None:
+            sources.append(FRAGILITY_SOURCE_FUTURES)
+        return FragilityInput(
+            compression_percentile=compression,
+            crowding_percentile=crowding,
+            data_source="+".join(sources),
+        )
+
+    def _crowding_percentile(self) -> float | None:
+        """多空比历史的分位（拥挤度代理）；取不到或样本不足 → ``None``。"""
+        try:
+            history = _futures_client().long_short_history(self._params.symbol)
+        except DataSourceError as exc:
+            _LOGGER.warning("多空比历史不可用，L3.6 crowding 留空：%s", exc)
+            return None
+        return percentile_rank(history)
 
     def _zones(
         self, snapshot: MarketSnapshot, bars: tuple[PriceBar, ...]

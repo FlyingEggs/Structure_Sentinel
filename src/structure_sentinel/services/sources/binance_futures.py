@@ -31,6 +31,7 @@ LONG_SHORT_PATH = "/futures/data/globalLongShortAccountRatio"
 INTERVAL = "1h"
 OI_WINDOW = 2
 TAKER_WINDOW = 5
+LONG_SHORT_WINDOW = 24
 PERCENT = 100.0
 WHERE = "binance.futures"
 
@@ -86,6 +87,16 @@ class BinanceFuturesClient:
         )
         return long_short_of(payload)
 
+    def long_short_history(
+        self, symbol: str, *, limit: int = LONG_SHORT_WINDOW
+    ) -> tuple[float, ...]:
+        """最近 ``limit`` 期的全市场账户多空比（旧 → 新），供 L3.6 算分位（卡 7-4）。"""
+        payload = self._get(
+            LONG_SHORT_PATH,
+            {"symbol": symbol, "period": INTERVAL, "limit": str(limit)},
+        )
+        return long_short_values(payload)
+
     def _get(self, path: str, params: Mapping[str, str]) -> object:
         return fetch_json(
             self._transport,
@@ -138,6 +149,17 @@ def long_short_of(payload: object) -> float:
     mapping = _mapping(rows[-1], f"{WHERE}.longShort[0]")
     ratio = mapping.get("longShortRatio")
     return _number(ratio, f"{WHERE}.longShort[0].longShortRatio")
+
+
+def long_short_values(payload: object) -> tuple[float, ...]:
+    """``globalLongShortAccountRatio`` → 每期 ``longShortRatio``（旧 → 新）。"""
+    rows = _sequence(payload, f"{WHERE}.longShort")
+    values: list[float] = []
+    for index, row in enumerate(rows):
+        where = f"{WHERE}.longShort[{index}]"
+        mapping = _mapping(row, where)
+        values.append(_number(mapping.get("longShortRatio"), f"{where}.longShortRatio"))
+    return tuple(values)
 
 
 def change_pct(values: Sequence[float]) -> float | None:

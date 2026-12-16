@@ -49,7 +49,7 @@
 | L1 | 时间框架 | ⚪ 配置 | — | 全部（INTRADAY/SWING/TREND） | `InstrumentParams.timeframe` |
 | L2 | 事件定价 | 🟡 半自动 | 隐含概率分档判定 | 预期差方向、措辞解读 | 现有 `services/event_pricing.py`（薄封装） |
 | L3 | 燃料结构 | 🟢 全自动（只读标准字段） | 体量/距离/消耗/集中度计算 | 燃料质量最终裁定 | 现有 `services/fuel_structure.py` + adapter 供数 |
-| L3.6 | 脆弱性状态 | 🟢 全自动（只给乘数，卡 7-3） | 压缩/拥挤/偏离分位 + 持仓衰减 → 标签与敞口乘数；**不做方向否决** | 阈值与乘数校准 | 新增 `engine/layers/fragility.py`（输入 `EngineInput.fragility`，缺输入 `SKIPPED\|NO_INPUT`） |
+| L3.6 | 脆弱性状态 | 🟢 全自动（只给乘数，卡 7-3） | 压缩/拥挤/偏离分位 + 持仓衰减 → 标签与敞口乘数；**不做方向否决** | 阈值与乘数校准 | 新增 `engine/layers/fragility.py`（输入 `EngineInput.fragility`，缺输入 `SKIPPED\|NO_INPUT`）；加密侧由 `services/fragility_metrics.py` + 适配器填 compression/crowding（卡 7-4） |
 | L4 | 资金验证 | 🟢 全自动 | 费率/基差/CVD/OI/ETF/席位 规则化 | — | 现有 `services/funding_flow.py` |
 | L5 | 概率赔率 | 🟡 半自动 | 赔率计算 + 门槛判断 | 概率先验/人工覆盖 | 现有 `services/odds.py` + `services/scenarios.py` |
 | L6 | 确认信号 | 🟢 全自动 | 放量收回、回踩不破、量价配合 | 第一根针 vs 第二波边界 | 新增 `engine/layers/confirmation.py` |
