@@ -67,6 +67,7 @@ ENTRY = 48_400.0
 STOP = 49_500.0
 TAKE_PROFIT = 46_000.0
 SIZE = 0.03
+ADJUSTED_SIZE = 0.01
 LEVERAGE = 2.0
 CONFIDENCE = 0.42
 
@@ -242,6 +243,106 @@ def test_run_decision_maps_every_field(
     assert view.gate_status == "NEED_CONFIRM"
     assert view.gate_reason == "NEED_HUMAN"
     assert view.notes == ()
+
+
+def test_run_decision_uses_adjusted_plan(
+    sample_snapshot_path: Path, make_trade_plan: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """卡 9-2：闸门给出调整副本时，视图数值必须用副本（否则展示与记账两张皮）。"""
+    plan = _distinct_plan(make_trade_plan)
+    adjusted = replace(plan, position_size_pct=ADJUSTED_SIZE, leverage=1.0)
+    gate = GateResult(status="APPROVE", reason="RISK_CAPPED", adjusted_plan=adjusted)
+    monkeypatch.setattr(app_decision, "run_pipeline", lambda *a, **k: plan)
+    monkeypatch.setattr(app_decision, "evaluate_gate", lambda *a, **k: gate)
+    monkeypatch.setattr(app_decision, "adapter_for", lambda *a, **k: _StubAdapter())
+
+    view = run_decision(
+        DecisionRequest(snapshot_path=sample_snapshot_path, clock=lambda: FIXED_NOW)
+    )
+
+    assert view.position_size_pct == ADJUSTED_SIZE
+    assert view.leverage == 1.0
+    assert view.entry_price == ENTRY
+    assert view.stop_loss == STOP
+    assert view.gate_status == "APPROVE"
+    assert view.gate_reason == "RISK_CAPPED"
+
+
+def test_run_decision_reject_keeps_raw_plan_for_display(
+    sample_snapshot_path: Path, make_trade_plan: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``REJECT``（无调整副本）时退回原计划，仅供展示：数字仍在、闸门明示拒绝。"""
+    plan = _distinct_plan(make_trade_plan)
+    gate = GateResult(
+        status="REJECT", reason="OUTSIDE_TRADING_HOURS", adjusted_plan=None
+    )
+    monkeypatch.setattr(app_decision, "run_pipeline", lambda *a, **k: plan)
+    monkeypatch.setattr(app_decision, "evaluate_gate", lambda *a, **k: gate)
+    monkeypatch.setattr(app_decision, "adapter_for", lambda *a, **k: _StubAdapter())
+
+    view = run_decision(
+        DecisionRequest(snapshot_path=sample_snapshot_path, clock=lambda: FIXED_NOW)
+    )
+
+    assert view.gate_status == "REJECT"
+    assert view.position_size_pct == SIZE
+    assert view.leverage == LEVERAGE
+
+
+def test_record_if_needed_uses_adjusted_plan(
+    tmp_path: Path, make_trade_plan: Any
+) -> None:
+    """``_record_if_needed`` 直接调用时同样以调整副本落账（指纹/仓位都是副本的）。"""
+    plan = _distinct_plan(make_trade_plan)
+    adjusted = replace(plan, position_size_pct=ADJUSTED_SIZE, leverage=1.0)
+    gate = GateResult(status="APPROVE", reason="RISK_CAPPED", adjusted_plan=adjusted)
+
+    notes = _record_if_needed(
+        DecisionRequest(
+            snapshot_path=Path("unused.json"), state_dir=tmp_path, record=True
+        ),
+        _StubAdapter(),
+        plan,
+        gate,
+        FIXED_NOW,
+    )
+
+    assert notes[0].startswith("已记账：成交价")
+    records = trade_log.load_all(tmp_path)
+    assert [item.position_size_pct for item in records] == [ADJUSTED_SIZE]
+    assert [item.decision_id for item in records] == [decision_id(adjusted)]
+    assert records[0].gate_reason == "RISK_CAPPED"
+
+
+def test_run_decision_records_adjusted_plan(
+    tmp_path: Path,
+    sample_snapshot_path: Path,
+    make_trade_plan: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """端到端：记账与状态文件都必须提交「可执行计划」的指纹与仓位（卡 9-2）。"""
+    plan = _distinct_plan(make_trade_plan)
+    adjusted = replace(plan, position_size_pct=ADJUSTED_SIZE, leverage=1.0)
+    gate = GateResult(status="APPROVE", reason="RISK_CAPPED", adjusted_plan=adjusted)
+    monkeypatch.setattr(app_decision, "run_pipeline", lambda *a, **k: plan)
+    monkeypatch.setattr(app_decision, "evaluate_gate", lambda *a, **k: gate)
+    monkeypatch.setattr(app_decision, "adapter_for", lambda *a, **k: _StubAdapter())
+
+    view = run_decision(
+        DecisionRequest(
+            snapshot_path=sample_snapshot_path,
+            state_dir=tmp_path,
+            record=True,
+            clock=lambda: FIXED_NOW,
+        )
+    )
+
+    assert view.notes[0].startswith("已记账：成交价")
+    record = trade_log.load_all(tmp_path)[0]
+    assert record.position_size_pct == ADJUSTED_SIZE
+    assert record.decision_id == decision_id(adjusted)
+    state = json.loads((tmp_path / "btc.json").read_text(encoding="utf-8"))
+    assert state["last_decision_id"] == decision_id(adjusted)
 
 
 def test_run_decision_uses_loaded_state(

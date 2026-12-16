@@ -108,7 +108,7 @@
 | # | 事实 | 影响 | 建议 |
 |---|---|---|---|
 | ① | L7 `size_position` 没落地 `min(max_position_pct, …)`（卡 4-2 文字有、验收数字 1.0 没有） | `size = 1.0` 表示"全仓保证金"，与 10% 上限矛盾；回测用 1.0 算净值 | 单独卡：L7 加 cap（会改回测/流水线金标准，需重跑 batch 11/回测证据） |
-| ② | `app/decision.py` 用 raw `plan`：`DecisionView` / `trade_log` / `translate_order` 都**不用** `gate.adjusted_plan` | 闸门夹出来的仓位/杠杆只是"建议"，实际记账与纸交易用的是未夹的计划 | 单独卡：采用 `adjusted_plan`（`NEED_CONFIRM` 语义一起定） |
+| ② | `app/decision.py` 用 raw `plan`：`DecisionView` / `trade_log` / `translate_order` 都**不用** `gate.adjusted_plan` | 闸门夹出来的仓位/杠杆只是"建议"，实际记账与纸交易用的是未夹的计划 | ✅ **已由卡 9-2 关闭** |
 | ③ | 回测 `runner` 不走 `evaluate_gate` | 回测里看不到闸门效果（本轮实验：`110.79` vs 过闸后 `100.22`） | 卡 9-2 候选 |
 | ④ | `LARGE_POSITION_PCT = 0.05` 与 `max_position_pct = 0.10` 冲突（见 §7.2） | 默认参数恒 `NEED_CONFIRM` | 参数/阈值层裁决 |
 

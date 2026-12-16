@@ -2,7 +2,7 @@
 # 证据 · card-9-1-position-risk-caliber
 
 - card: docs/task-cards/card-9-1-position-risk-caliber.md
-- card_sha256: 612ff7be835a2a1d3ab299859406650ecd24ca833f95a7515d49c49e26abf993
+- card_sha256: dad14bf5c1edf45735616dec17065128932e5ddf20d2bab3e20bf1ee1d95acfd
 - tool_version: 1
 - result: pass
 
@@ -15,7 +15,7 @@
 | 5 | 杠杆为 0 / None 原样放行（禁止除零） | `uv run pytest tests/test_risk_gate.py -q --no-cov` | 0 | pass | 9ee9203ef08eee18 |
 | 6 | 闸门全量用例通过 | `uv run pytest tests/test_risk_gate.py -q --no-cov` | 0 | pass | 9ee9203ef08eee18 |
 | 7 | 全量测试通过（分支覆盖 ≥ 97%） | `uv run pytest -q` | 0 | pass | 9ee9203ef08eee18 |
-| 8 | 类型检查通过 | `uv run mypy .` | 0 | pass | 11f7df018c7c2240 |
+| 8 | 类型检查通过 | `uv run mypy .` | 0 | pass | 403d3b46572f037d |
 | 9 | 分层契约不破 | `uv run lint-imports` | 0 | pass | ff9f35f64544cec2 |
 
 ## 输出摘要
@@ -71,8 +71,8 @@
 
 ### 8. 类型检查通过
 - exit: 0
-- sha256: 11f7df018c7c22401f88bb65fd88aed4cfa5df2b19660d6a34a8ed2c22a7e50b
-- Success: no issues found in 163 source files
+- sha256: 403d3b46572f037d433ec7d96f365cbeb8bcaeef973cf1776ecc2945acac3b89
+- Success: no issues found in 167 source files
 
 ### 9. 分层契约不破
 - exit: 0

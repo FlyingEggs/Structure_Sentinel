@@ -560,9 +560,14 @@ TradePlan → RiskGate(三态) → OrderTranslator(adapter 翻译) → PaperTrad
 | 1 | 合规 `REPORT_REQUIRED` | 实盘 → `REJECT("COMPLIANCE_NOT_FILED")`；纸交易 → `APPROVE(reason="PAPER_BYPASS_COMPLIANCE")` |
 | 2 | 交易时段 / 节前夜盘 | 越界 → `REJECT("OUTSIDE_TRADING_HOURS")` / `REJECT("HOLIDAY_EVE")` |
 | 3 | 杠杆 | 超 `effective_leverage_cap` → 降杠杆 |
-| 4 | 单笔风险 | 超 `max_risk_per_trade_pct` → 降仓位 |
+| 4 | 单笔风险 | 超预算（`size×leverage×止损距离 > max_risk_per_trade_pct`）或超 `max_position_pct` → 降仓位（卡 9-1） |
 | 5 | 黑天鹅窗口 | `position_size_pct ×= position_multiplier`（默认 0.5）→ `NEED_CONFIRM("BLACKOUT_WINDOW")` |
 | 6 | 人工确认节点 | 首笔/大仓位/合规变更/黑窗口/解除冷却 → `NEED_CONFIRM` |
+
+> **可执行计划 = `gate.adjusted_plan or plan`**（卡 9-2）：统一决策入口 `app/decision.py` 的
+> 视图、`translate_order`、`trade_log` 记录与 `decision_id` 指纹一律用这份计划；
+> `REJECT`（无调整副本）时退回原计划**仅用于展示**，绝不记账。
+
 
 **人工确认节点**
 
