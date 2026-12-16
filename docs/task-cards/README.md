@@ -33,6 +33,7 @@
 | 7-2 | [card-7-2-l4-funding-free-sources.md](card-7-2-l4-funding-free-sources.md) | 免费补 L4 资金验证（Binance 合约 funding/OI/taker）+ L3 燃料代理 | 7-1 | 2.5–3.5d | ✅ 已完成（1379 tests；Phase 1 = PR #7、Phase 2 = PR #8；batch16 变异 90:2 等价已记录） |
 | 9-1 | [card-9-1-position-risk-caliber.md](card-9-1-position-risk-caliber.md) | 闸门「单笔风险」口径修正（`size×leverage×止损距离` + 接上 `max_position_pct`） | 4-3、4-7、4-11 | 0.5d | ✅ 已完成（2026-12-15；行为变化见卡 §7.2，遗留 4 项见 §7.4） |
 | 7-3 | [card-7-3-fragility-state.md](card-7-3-fragility-state.md) | L3.6 脆弱性状态（只出敞口乘数，不做方向否决） | 7-1、7-2、9-1 | 1–2d（阶段 A） | ✅ 已完成（2026-12-15；只交引擎层 + 契约，适配器填充留阶段 B；变异见卡 §9.3） |
+| 7-4 | [card-7-4-fragility-inputs.md](card-7-4-fragility-inputs.md) | L3.6 阶段 B：适配器填分位（BBW + 多空比历史）+ `data_gaps` 增 fragility | 7-3、7-2 | 0.5–1d | ✅ 已完成（2026-12-15；阈值仍未校准，deviation/decay 缺口见卡 §8.4） |
 
 ## 二、依赖图与关键路径
 

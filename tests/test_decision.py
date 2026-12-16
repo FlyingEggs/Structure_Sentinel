@@ -32,6 +32,7 @@ from structure_sentinel.models.contracts import (
     DataQuality,
     EngineInput,
     EventWindow,
+    FragilityInput,
     GateContext,
     GateResult,
     GateStatus,
@@ -129,7 +130,7 @@ def test_data_gaps_lists_every_missing_input(sample_snapshot_path: Path) -> None
         snapshot_path=sample_snapshot_path, source="file", instrument="btc"
     )
 
-    assert data_gaps(engine_input) == ("macro", "state", "bars", "events")
+    assert data_gaps(engine_input) == ("macro", "state", "bars", "events", "fragility")
 
 
 def test_file_mode_fills_exactly_three_fields(sample_snapshot_path: Path) -> None:
@@ -147,6 +148,7 @@ def test_file_mode_fills_exactly_three_fields(sample_snapshot_path: Path) -> Non
     assert engine_input.events == ()
     assert engine_input.capital is None
     assert engine_input.portfolio is None
+    assert engine_input.fragility is None
 
 
 def test_live_mode_passes_every_field_through(
@@ -164,6 +166,7 @@ def test_live_mode_passes_every_field_through(
         events=(EventWindow("CPI", "2025-12-10T20:00:00Z", "2025-12-10T21:00:00Z"),),
         capital="CAPITAL",  # type: ignore[arg-type]  # reason: 同上
         portfolio="PORTFOLIO",  # type: ignore[arg-type]  # reason: 同上
+        fragility="FRAGILITY",  # type: ignore[arg-type]  # reason: 只验证透传
     )
 
     class _Adapter:
@@ -187,6 +190,7 @@ def test_live_mode_passes_every_field_through(
     assert engine_input.events == stub_input.events
     assert engine_input.capital == "CAPITAL"
     assert engine_input.portfolio == "PORTFOLIO"
+    assert engine_input.fragility == "FRAGILITY"
     assert engine_input.quality == stub_input.quality
     assert engine_input.constraints == CRYPTO_CONSTRAINTS
 
@@ -588,6 +592,7 @@ def test_gaps_after_full_injection_are_empty(sample_snapshot_path: Path) -> None
         macro=MacroState(dxy=1.0, us10y_yield=4.0, real_yield=1.5, dxy_change_pct=0.5),
         events=(EventWindow(name="CPI", starts_at=START_ISO, ends_at=END_ISO),),
         capital=CapitalFlow(etf_flow=1.0),
+        fragility=FragilityInput(compression_percentile=50.0),
     )
 
     assert data_gaps(full) == ()
@@ -775,7 +780,7 @@ def test_run_decision_returns_no_trade_with_reason(sample_snapshot_path: Path) -
     assert view.decision == "NO_TRADE"
     assert view.no_trade_reason == "L5_ODDS_BELOW_THRESHOLD"
     assert view.gate_status == "APPROVE"
-    assert view.data_gaps == ("macro", "state", "bars", "events")
+    assert view.data_gaps == ("macro", "state", "bars", "events", "fragility")
 
 
 @pytest.mark.parametrize(

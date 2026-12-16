@@ -87,6 +87,9 @@ class _OfflineFutures:
     def long_short_ratio(self, symbol: str, **_: object) -> float:
         raise DataSourceError(f"offline.long_short.{symbol}")
 
+    def long_short_history(self, symbol: str, **_: object) -> tuple[float, ...]:
+        raise DataSourceError(f"offline.long_short_history.{symbol}")
+
 
 def _offline_binance() -> _OfflineBinance:
     """离线 Binance 客户端（断言期不触网）。"""

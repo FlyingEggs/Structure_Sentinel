@@ -273,6 +273,20 @@ BATCHES: dict[str, Batch] = {
             "tests/test_engine_pipeline.py",
         ),
     ),
+    # 卡 7-4：L3.6 阶段 B（BBW / 多空比历史分位 → 适配器填 FragilityInput）
+    "batch21": Batch(
+        sources=(
+            f"{SRC}/services/fragility_metrics.py",
+            f"{SRC}/services/sources/binance_futures.py",
+            f"{SRC}/services/adapters/btc.py",
+        ),
+        tests=(
+            "tests/test_fragility_metrics.py",
+            "tests/test_sources_binance_futures.py",
+            "tests/test_adapters_market_data.py",
+            "tests/test_adapters.py",
+        ),
+    ),
 }
 
 

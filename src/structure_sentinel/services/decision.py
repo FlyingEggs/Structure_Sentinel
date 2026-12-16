@@ -29,7 +29,14 @@ from structure_sentinel.services.sources.http import HttpTransport
 WHERE = "decision"
 # file 模式只支持静态约束可得的品种（加密）；其余品种的约束需 live 报价派生
 FILE_MODE_INSTRUMENTS: tuple[str, ...] = ("btc", "eth")
-_GAP_FIELDS: tuple[str, ...] = ("macro", "state", "bars", "events", "capital")
+_GAP_FIELDS: tuple[str, ...] = (
+    "macro",
+    "state",
+    "bars",
+    "events",
+    "capital",
+    "fragility",
+)
 # 缺哪一项会让哪一层不工作（用于把「为什么没交易」追到层号）
 _GAP_LAYERS: dict[str, str] = {
     "macro": "L0",
@@ -37,6 +44,7 @@ _GAP_LAYERS: dict[str, str] = {
     "bars": "L6",
     "events": "L10",
     "capital": "L4",
+    "fragility": "L3.6",
 }
 # 卡 7-2：L4 的输入按品种口径不同 ——
 # - 加密：引擎读 ``market.funding``（FundingFlowSnapshot：费率/爆仓/CVD/ETF）
@@ -91,6 +99,7 @@ def build_engine_input(  # noqa: PLR0913  # reason: 公开入口，3 个注入�
         events=live.events,
         capital=live.capital,
         portfolio=live.portfolio,
+        fragility=live.fragility,
     )
 
 
