@@ -31,6 +31,7 @@ from structure_sentinel.backtest.runner import (
     _Run,
     run_backtest,
 )
+from structure_sentinel.execution import risk_gate as risk_gate_module
 from structure_sentinel.models.contracts import (
     DEFAULT_CONSTRAINTS,
     BacktestResult,
@@ -459,7 +460,7 @@ def test_enter_uses_gate_adjusted_plan(
 def test_enter_accepts_need_confirm_as_confirmed(
     monkeypatch: pytest.MonkeyPatch, make_trade_plan: Any
 ) -> None:
-    """回测没有人工确认节点：``NEED_CONFIRM``（大仓位）按「已确认」建仓、仓位不被改动。"""
+    """回测没有人工确认节点：``NEED_CONFIRM``（上游要求超上限）按「已确认」口径建仓。"""
     plan = make_trade_plan(
         symbol="BTCUSDT",
         direction="SHORT",
@@ -467,16 +468,25 @@ def test_enter_accepts_need_confirm_as_confirmed(
         entry_price=100.0,
         stop_loss=102.0,
         take_profit=90.0,
-        position_size_pct=0.06,
+        position_size_pct=0.2,
         leverage=1.0,
     )
+    statuses: list[str] = []
+
+    def _spy(candidate: Any, context: Any) -> Any:
+        result = risk_gate_module.evaluate_gate(candidate, context)
+        statuses.append(result.status)
+        return result
+
     monkeypatch.setattr(runner_module, "run_pipeline", lambda *a, **k: plan)
+    monkeypatch.setattr(runner_module, "evaluate_gate", _spy)
     bars = (_bar(0, (100.0, 101.0, 99.0, 100.0)), _bar(1, (100.5, 101.5, 99.5, 101.0)))
 
     opened = _enter(_context(bars), 0)
 
+    assert statuses == ["NEED_CONFIRM"]
     assert opened is not None
-    assert opened.size_pct == pytest.approx(0.06)
+    assert opened.size_pct == pytest.approx(BTC_PARAMS.max_position_pct)
 
 
 def test_enter_skips_gate_rejected_plan(

@@ -118,7 +118,7 @@
    在 `TradePlan.position_size_pct` 一处相乘；`layer_10_tail_risk` 只显示 L10 自己的乘数，L3.6 单独一行。
 2. **阶段 A 只交付引擎层与契约**（结构支持三项分位，测试用全量输入验证 `HIGH_FRAGILE` / `FRAGILE_TENSION`）；
    **适配器填充留阶段 B**（§3 已把"不接真实数据源"列为 Out-of-Scope）——生产默认 `fragility=None` → `SKIPPED|NO_INPUT`。
-3. **不调 `LARGE_POSITION_PCT` / `max_position_pct`**（卡 9-1 §7.4-④ 的冲突另卡裁决）。
+3. **不调 `LARGE_POSITION_PCT` / `max_position_pct`**（卡 9-1 §7.4-④ 的冲突另卡裁决 —— 已由卡 9-5 关闭）。
 
 与卡 9-1 的相互作用（已知，文档化）：BTC 默认参数下引擎 `size=1.0`，闸门先夹 `max_position_pct=0.10`；
 所以 `0.5` 这类乘数只有**夹后仍生效**时才改变最终仓位——本卡不改闸门，沿用卡 9-1 §7.4-① 的遗留结论。

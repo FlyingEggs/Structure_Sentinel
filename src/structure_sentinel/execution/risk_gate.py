@@ -27,7 +27,6 @@ LARGE_POSITION = "LARGE_POSITION"
 APPROVED = "APPROVED"
 
 BLACKOUT_MULTIPLIER = 0.5
-LARGE_POSITION_PCT = 0.05
 # 止损信息缺失时按「距离 = 100%」处理（最保守），与兜底公式 max_risk / leverage 等价
 UNKNOWN_STOP_DISTANCE = 1.0
 
@@ -73,11 +72,22 @@ def _apply_limits(plan: TradePlan, *, context: GateContext, reason: str) -> Gate
         return GateResult(
             status="NEED_CONFIRM", reason=BLACKOUT_WINDOW, adjusted_plan=shrunk
         )
-    if size > LARGE_POSITION_PCT:
+    if _requests_above_cap(plan, context.params):
         return GateResult(
             status="NEED_CONFIRM", reason=LARGE_POSITION, adjusted_plan=adjusted
         )
     return GateResult(status="APPROVE", reason=reason, adjusted_plan=adjusted)
+
+
+def _requests_above_cap(plan: TradePlan, params: InstrumentParams) -> bool:
+    """上游要求的仓位是否超出品种上限 ``max_position_pct``（超限 = 大仓位，需人工确认）。
+
+    必须看**原始计划**：闸门随后会把仓位缩到上限，用缩后的仓位判定会恒为真
+    ——引擎产出的仓位恰好等于上限时也会被误判成「大仓位」（卡 9-1 §7.4-④）。
+    严格大于才算超限（恰好等于上限是引擎的正常产出，自动放行）。
+    """
+    requested = plan.position_size_pct
+    return requested is not None and requested > params.max_position_pct
 
 
 def _risk_adjusted_size(plan: TradePlan, params: InstrumentParams) -> float | None:

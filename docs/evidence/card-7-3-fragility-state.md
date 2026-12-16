@@ -2,7 +2,7 @@
 # 证据 · card-7-3-fragility-state
 
 - card: docs/task-cards/card-7-3-fragility-state.md
-- card_sha256: 91b6407f5e6e07a1f99350f8cdac9592f818748a191ff0041198d89caa8728fb
+- card_sha256: cbe17f00eabf60337169e3ee82bbfe1030f25e940fccdb59b79af6e85e182151
 - tool_version: 1
 - result: pass
 
