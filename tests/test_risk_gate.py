@@ -7,6 +7,8 @@ from typing import Any
 
 import pytest
 
+from structure_sentinel.engine.layers.position import size_position
+from structure_sentinel.execution import risk_gate as risk_gate_module
 from structure_sentinel.execution.risk_gate import (
     APPROVED,
     BLACKOUT_WINDOW,
@@ -115,24 +117,33 @@ def test_leverage_is_capped_and_flagged(make_trade_plan: Any) -> None:
 
 
 def test_position_is_capped_by_max_position_pct(make_trade_plan: Any) -> None:
-    """仓位超过 ``max_position_pct`` 时按上限缩减（此时离 5% 大仓位线还远，直接放行）。"""
+    """原始仓位超上限：缩到上限，并且「上游要求超限」必须人工确认（卡 9-5）。"""
     params = replace(BTC_PARAMS, max_position_pct=0.04)
 
     result = evaluate_gate(
         make_trade_plan(position_size_pct=1.0, leverage=1.0), _ctx(params=params)
     )
 
-    assert result.status == "APPROVE"
-    assert result.reason == RISK_CAPPED
+    assert result.status == "NEED_CONFIRM"
+    assert result.reason == LARGE_POSITION
     assert result.adjusted_plan is not None
     assert result.adjusted_plan.position_size_pct == pytest.approx(0.04)
 
 
-def test_oversized_plan_is_capped_then_needs_confirm(make_trade_plan: Any) -> None:
-    """默认 BTC 参数：按风险口径算出来的仓位会被 ``max_position_pct`` 夹到 10%，
+def test_risk_budget_cap_within_limit_is_approved(make_trade_plan: Any) -> None:
+    """风险预算咬合（0.08 → 0.05）但未超品种上限 → 只缩仓位、自动放行（卡 9-5）。"""
+    params = replace(BTC_PARAMS, max_risk_per_trade_pct=0.001)
 
-    而 10% 又超过「大仓位」5% 阈值 → 必须人工确认（这正是修复口径后的真实行为）。
-    """
+    result = evaluate_gate(make_trade_plan(position_size_pct=0.08), _ctx(params=params))
+
+    assert result.status == "APPROVE"
+    assert result.reason == RISK_CAPPED
+    assert result.adjusted_plan is not None
+    assert result.adjusted_plan.position_size_pct == pytest.approx(0.05)
+
+
+def test_oversized_plan_is_capped_then_needs_confirm(make_trade_plan: Any) -> None:
+    """上游要 100%（远超上限 10%）→ 缩到上限，且因超限 → 必须人工确认。"""
     result = evaluate_gate(
         make_trade_plan(position_size_pct=1.0, leverage=1.0), BASE_CONTEXT
     )
@@ -156,9 +167,9 @@ def test_blackout_halves_size_and_needs_confirm(make_trade_plan: Any) -> None:
 
 
 def test_large_position_needs_confirm(make_trade_plan: Any) -> None:
-    """大仓位（>5% 资金）必须人工确认。"""
+    """上游要求的仓位超上限（0.20 > 0.10）必须人工确认。"""
     result = evaluate_gate(
-        make_trade_plan(position_size_pct=0.06), _ctx(params=LARGE_RISK)
+        make_trade_plan(position_size_pct=0.20), _ctx(params=LARGE_RISK)
     )
 
     assert result.status == "NEED_CONFIRM"
@@ -236,7 +247,7 @@ def test_unknown_stop_distance_falls_back_to_exposure_budget(
     make_trade_plan: Any, overrides: dict[str, Any], leverage: float, expected: float
 ) -> None:
     """止损缺失/距离为 0/入场价非正时算不出风险 → 退回「敞口 ≤ 预算」的保守口径。"""
-    plan = make_trade_plan(position_size_pct=0.5, leverage=leverage, **overrides)
+    plan = make_trade_plan(position_size_pct=0.08, leverage=leverage, **overrides)
 
     result = evaluate_gate(plan, BASE_CONTEXT)
 
@@ -246,11 +257,12 @@ def test_unknown_stop_distance_falls_back_to_exposure_budget(
 
 
 def test_zero_leverage_is_passed_through(make_trade_plan: Any) -> None:
-    """杠杆为 0 时不换算风险（禁止除零），仓位原样保留。"""
+    """杠杆为 0 时不换算风险（禁止除零），仓位原样保留；但超上限仍要人工确认。"""
     plan = make_trade_plan(position_size_pct=0.5, leverage=0.0)
 
     result = evaluate_gate(plan, BASE_CONTEXT)
 
+    assert result.reason == LARGE_POSITION
     assert result.adjusted_plan is not None
     assert result.adjusted_plan.position_size_pct == pytest.approx(0.5)
 
@@ -259,7 +271,7 @@ def test_small_price_entry_still_computes_distance(make_trade_plan: Any) -> None
     """入场价 ≤ 1 也要按真实价格算止损距离（不能把 0 < entry ≤ 1 当成"未知"）。"""
     params = replace(BTC_PARAMS, max_risk_per_trade_pct=0.004)
     plan = make_trade_plan(
-        position_size_pct=0.5, leverage=1.0, entry_price=0.5, stop_loss=0.4
+        position_size_pct=0.08, leverage=1.0, entry_price=0.5, stop_loss=0.4
     )
 
     result = evaluate_gate(plan, _ctx(params=params))
@@ -292,9 +304,10 @@ def test_plan_with_leverage_missing_is_passed_through(make_trade_plan: Any) -> N
 
 
 def test_large_position_boundary_needs_no_confirm(make_trade_plan: Any) -> None:
-    """仓位恰为 5% 不算「大仓位」。"""
+    """仓位恰等于上限不算「大仓位」（严格大于才算超限，卡 9-5）。"""
     result = evaluate_gate(
-        make_trade_plan(position_size_pct=0.05), _ctx(params=LARGE_RISK)
+        make_trade_plan(position_size_pct=BTC_PARAMS.max_position_pct),
+        _ctx(params=LARGE_RISK),
     )
 
     assert result.status == "APPROVE"
@@ -303,9 +316,36 @@ def test_large_position_boundary_needs_no_confirm(make_trade_plan: Any) -> None:
 def test_large_position_confirm_keeps_adjusted_plan(make_trade_plan: Any) -> None:
     """需要确认时也必须带上可直接使用的计划，不能只给一个空结论。"""
     result = evaluate_gate(
-        make_trade_plan(position_size_pct=0.06), _ctx(params=LARGE_RISK)
+        make_trade_plan(position_size_pct=0.20), _ctx(params=LARGE_RISK)
     )
 
     assert result.reason == LARGE_POSITION
     assert result.adjusted_plan is not None
-    assert result.adjusted_plan.position_size_pct == pytest.approx(0.06)
+    assert result.adjusted_plan.position_size_pct == pytest.approx(0.10)
+
+
+def test_no_fixed_large_position_constant() -> None:
+    """卡 9-5：全局「大仓位 5%」魔数已删除，判据改为相对品种上限。"""
+    assert not hasattr(risk_gate_module, "LARGE_POSITION_PCT")
+
+
+def test_default_engine_plan_is_auto_approved(make_trade_plan: Any) -> None:
+    """卡 9-5：默认 BTC 链路（L7 产出 = 上限 0.10）不再恒需人工确认，必须自动放行。"""
+    position = size_position(
+        risk_pct=BTC_PARAMS.max_risk_per_trade_pct,
+        entry=100.0,
+        stop=98.0,
+        params=BTC_PARAMS,
+        constraints=BTC_CONSTRAINTS,
+    )
+    plan = make_trade_plan(
+        position_size_pct=position.size_pct,
+        leverage=position.leverage,
+        stop_loss=98.0,
+    )
+
+    result = evaluate_gate(plan, BASE_CONTEXT)
+
+    assert position.size_pct == pytest.approx(BTC_PARAMS.max_position_pct)
+    assert result.status == "APPROVE"
+    assert result.reason == APPROVED

@@ -301,6 +301,14 @@ BATCHES: dict[str, Batch] = {
         sources=(f"{SRC}/backtest/runner.py",),
         tests=("tests/test_backtest_runner.py",),
     ),
+    # 卡 9-5：大仓位确认口径（原始仓位超上限才需人工确认）
+    "batch24": Batch(
+        sources=(f"{SRC}/execution/risk_gate.py",),
+        tests=(
+            "tests/test_risk_gate.py",
+            "tests/test_decision.py",
+        ),
+    ),
 }
 
 

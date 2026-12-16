@@ -40,6 +40,7 @@
 
 - **D1**：回测没有人工确认节点 → `NEED_CONFIRM` 按「已确认」口径建仓；**只把 `REJECT` 当作不建仓**。
   否则默认参数（`max_position_pct=0.10 > LARGE_POSITION_PCT=0.05`）下 `NEED_CONFIRM` 恒触发 → 回测恒 0 笔。
+  （卡 9-5 之后大仓位判据改为「原始仓位 > 上限」，默认链路不再触发；D1 的处置口径不变，仍保留。）
 - **D2**：`session` 固定 `SessionState(is_open=True, label="BACKTEST")`——K 线回放默认可交易；
   时段/节假日的实证属 adapter + 实盘闸门。
 - **D3**：`blackout=False`（L10 未在回测启用，见 §3）。
@@ -48,7 +49,7 @@
 ## 5. 验收标准 (Acceptance Criteria)
 
 - [x] 闸门夹过的仓位是回测真正用的仓位（0.2 → 上限 0.10） <!-- check: uv run pytest tests/test_backtest_runner.py -q --no-cov -->
-- [x] `NEED_CONFIRM`（大仓位 0.06）按已确认口径建仓、仓位不被改 <!-- check: uv run pytest tests/test_backtest_runner.py -q --no-cov -->
+- [x] `NEED_CONFIRM`（大仓位 = 上游要求超上限 0.20）按已确认口径建仓（仓位缩到上限 0.10） <!-- check: uv run pytest tests/test_backtest_runner.py -q --no-cov -->
 - [x] `REJECT` → 不建仓 <!-- check: uv run pytest tests/test_backtest_runner.py -q --no-cov -->
 - [x] 闸门上下文逐字段（params/constraints/session/live/blackout） <!-- check: uv run pytest tests/test_backtest_runner.py -q --no-cov -->
 - [x] 全量测试通过 <!-- check: uv run pytest -q -->

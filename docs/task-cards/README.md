@@ -37,6 +37,7 @@
 | 9-2 | [card-9-2-decision-adjust-plan.md](card-9-2-decision-adjust-plan.md) | 决策入口采用 `gate.adjusted_plan`（关闭卡 9-1 §7.4-②） | 4-3、6c、9-1 | 0.5d | ✅ 已完成（2026-12-15；batch12 变异 393:1 等价已记录） |
 | 9-3 | [card-9-3-position-cap.md](card-9-3-position-cap.md) | L7 仓位上限 + 杠杆进分母（关闭卡 9-1 §7.4-①） | 4-2、9-1、9-2 | 0.5d | ✅ 已完成（2026-12-15；BTC 引擎 size 1.0→0.10） |
 | 9-4 | [card-9-4-backtest-gate.md](card-9-4-backtest-gate.md) | 回测 runner 走 `evaluate_gate`（关闭卡 9-1 §7.4-③） | 4-7、4-3、9-1、9-3 | 0.5d | ✅ 已完成（2026-12-15；REJECT 不建仓 / NEED_CONFIRM 视作已确认） |
+| 9-5 | [card-9-5-large-position-caliber.md](card-9-5-large-position-caliber.md) | 大仓位确认口径统一（关闭卡 9-1 §7.4-④） | 4-3、9-1、9-3 | 0.5d | ✅ 已完成（2026-12-16；判据改为「原始仓位 > 上限」，batch24 变异 138:0） |
 
 ## 二、依赖图与关键路径
 

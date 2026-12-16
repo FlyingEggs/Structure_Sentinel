@@ -570,6 +570,11 @@ TradePlan → RiskGate(三态) → OrderTranslator(adapter 翻译) → PaperTrad
 > **回测 runner 同样过这道闸门**（卡 9-4）：`REJECT` 不建仓；`APPROVE` / `NEED_CONFIRM` 都按
 > 可执行计划建仓（回测没有人工确认节点，`NEED_CONFIRM` 按「已确认」口径；session 固定 `BACKTEST` 开放、
 > `blackout=False`——L9/L10 在回测的启用另卡）。
+>
+> **大仓位确认的判据是「超上限」**（卡 9-5）：看**原始计划** `position_size_pct` 是否
+> `> params.max_position_pct`，而不是看被闸门缩过的仓位。引擎产出恰好等于上限
+> （BTC 默认 0.10）→ 自动放行；外部/手工计划要得更多 → `NEED_CONFIRM / LARGE_POSITION`
+> 并给出缩到上限的 `adjusted_plan`。
 
 
 **人工确认节点**
@@ -577,7 +582,7 @@ TradePlan → RiskGate(三态) → OrderTranslator(adapter 翻译) → PaperTrad
 | 节点 | 触发 | 方式 |
 |---|---|---|
 | 首次实盘 | 启动后第一笔 | 人工确认 |
-| 大仓位 | >5% 资金 | 人工确认 |
+| 大仓位 | 上游要求的仓位 > `params.max_position_pct`（默认 10%） | 人工确认（卡 9-5） |
 | 合规变更 | `REPORT_REQUIRED` | 确认已报备 |
 | 黑天鹅窗口内下单 | 黑名单事件前后 | 人工确认 |
 | 连亏解除冷却 | L9 触发 | 人工确认 |
