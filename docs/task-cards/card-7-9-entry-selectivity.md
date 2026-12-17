@@ -60,13 +60,13 @@
 
 ## 5. 验收标准 (Acceptance Criteria)
 
-- [x] 网格是 9 点：`odds_threshold` 3 档 × `volume_multiplier` 3 档，且 `min_reward_risk` / `trail_trigger_r` 为单值轴 <!-- check: uv run python -c "from structure_sentinel.services.thresholds import CALIBRATION_GRID as g; from structure_sentinel.backtest.calibration import grid_points; p=grid_points(g); assert len(p)==9 and len(g['odds_threshold'])==3 and len(g['volume_multiplier'])==3 and len(g['min_reward_risk'])==1 and len(g['trail_trigger_r'])==1" -->
+- [x] 网格是 9 点：`odds_threshold` 3 档 × `volume_multiplier` 3 档，且 `min_reward_risk` / `trail_trigger_r` 为单值轴（按**归档的网格文件**核对——`CALIBRATION_GRID` 已被卡 7-10 换成 6 点，见 §7.3） <!-- check: uv run python -c "import json,pathlib; g=json.loads(pathlib.Path('docs/reports/card-7-9-entry-grid.json').read_text(encoding='utf-8')); assert len(g['odds_threshold'])==3 and len(g['volume_multiplier'])==3 and len(g['min_reward_risk'])==1 and len(g['trail_trigger_r'])==1 and 3*3*1*1==9" -->
 - [x] 阈值默认值一个不动 + `DEFAULT_GRID` 冻结快照同步 <!-- check: uv run pytest tests/test_backtest_calibration.py -q --no-cov -k "frozen or untouched" -->
 - [x] 全量测试通过（分支覆盖 ≥97%） <!-- check: uv run pytest -q -->
 - [x] 类型检查 / Lint / 分层契约 <!-- check: uv run mypy . -->
 - [x] 引擎零品种名、契约/执行层/依赖零改动 <!-- check: git diff --quiet -- src/structure_sentinel/models/ src/structure_sentinel/execution/ pyproject.toml uv.lock -->
 - [x] 9 点复测报表已归档（含 `data_sha256` / `verdict` / `expectancy` / `odds_threshold` / `volume_multiplier`） <!-- check: uv run python -c "import pathlib,sys; p=pathlib.Path('docs/reports/card-7-9-btc-1h-entry.md'); t=p.read_text(encoding='utf-8') if p.exists() else ''; sys.exit(0 if all(k in t for k in ('data_sha256','verdict','expectancy','odds_threshold','volume_multiplier')) else 1)" -->
-- [x] 本卡不改业务代码 ⇒ **不新增 mutmut batch**（只改网格常量，`batch25` 的测试集已覆盖 `calibration`） <!-- check: uv run python -c "import pathlib,sys; t=pathlib.Path('scripts/mutmut_scope.py').read_text(encoding='utf-8'); sys.exit(0 if 'batch29' not in t else 1)" -->
+- [ ] 本卡不改业务代码 ⇒ **当轮未新增 mutmut batch**（只改网格常量）；**注意**：卡 7-10 之后 `batch29` 已加入 `mutmut_scope.py`，本项的历史断言（"batch29 不存在"）已不适用 ⇒ 保留记录、不再勾选（见 §7.3）
 
 ## 6. 回退方案
 
@@ -131,3 +131,7 @@ PF 推到 §10.3 的 1.5（最好样本外 1.0868 < 1.1753）。**阈值旋钮�
 - 新网格的 4 个键都是 `Thresholds` 已有字段（无新阈值），所以**没有改动任何默认值**、也没有新增 mutmut batch；
 - 网格为了把 7-8 的出场口径钉住，加了两个单值轴（`min_reward_risk: (2.0,)`、`trail_trigger_r: (1.0,)`），
   因此报表每行会打印 4 个键（比 7-8 的 3 键长），属预期。
+- **后续覆盖（2026-12-17，卡 7-10）**：`CALIBRATION_GRID` 已换成 7-10 的 6 点（分批止盈），`mutmut_scope.py` 也新增了
+  `batch29`；因此本卡 §5 里「网格是 9 点（查 `CALIBRATION_GRID`）」与「不新增 mutmut batch（查 `batch29` 不存在）」
+  两条**历史断言**已不成立 —— 前者改为**核对归档网格文件** `docs/reports/card-7-9-entry-grid.json`，后者保留为未勾选记录。
+  本卡的读数（§7.2）本身是归档在 `docs/reports/card-7-9-btc-1h-entry.{md,json}` 里的，不受影响；但它**在 R 基准修正后重跑过**。
