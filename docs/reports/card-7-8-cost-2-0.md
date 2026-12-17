@@ -14,12 +14,12 @@ commission_bps: 0
 verdict: FAIL
 reasons: PROFIT_FACTOR_BELOW_1_5
 span_days: 1476.00
-thresholds_hash: 8182437c17f83279292daaf7c46c16d66c41860acf4367df37ded1bb203b4da7
-audit_verdict: CONDITIONAL PASS
+thresholds_hash: 5b645a907c79cd548a834858a90e7574ee86060b601c7d2546f66561bdcc56d2
+audit_verdict: PASS
 
 -- 样本内网格（1 点）--
-min_reward_risk=1.5, trail_trigger_r=1 :: trades=608 win_rate=0.4934 profit_factor=1.1096 expectancy=0.0130 max_drawdown=0.0427 final_equity=107.9126
+min_reward_risk=1.5, trail_trigger_r=1 :: trades=551 win_rate=0.5263 profit_factor=1.1430 expectancy=0.0162 max_drawdown=0.0402 final_equity=108.9443
 
 chosen: min_reward_risk=1.5, trail_trigger_r=1
-in_sample: trades=608 win_rate=0.4934 profit_factor=1.1096 expectancy=0.0130 max_drawdown=0.0427 final_equity=107.9126
-out_of_sample: trades=149 win_rate=0.5101 profit_factor=1.0903 expectancy=0.0099 max_drawdown=0.0206 final_equity=101.4815
+in_sample: trades=551 win_rate=0.5263 profit_factor=1.1430 expectancy=0.0162 max_drawdown=0.0402 final_equity=108.9443
+out_of_sample: trades=138 win_rate=0.5435 profit_factor=1.2271 expectancy=0.0242 max_drawdown=0.0185 final_equity=103.3400

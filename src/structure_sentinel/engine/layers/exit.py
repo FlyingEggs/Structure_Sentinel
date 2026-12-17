@@ -125,6 +125,34 @@ def _target_price(
     return price * (1.0 + sign * multiple * distance)
 
 
+# —— 卡 7-10：分批止盈（分段离场）—— 路径规则，同样不进 ExitPlan ——
+def partial_take_profit_level(
+    *,
+    direction: Direction,
+    entry: float,
+    stop_loss: float | None,
+    thresholds: Thresholds,
+) -> float | None:
+    """第一批落袋价：`entry + partial_take_profit_r × R`（空头取下方）；返回 ``None`` = **不分批**。
+
+    返回 None 的情形：``partial_take_profit_r <= 0``（默认关闭）/ 没有初始止损 /
+    ``partial_fraction`` 不在 ``(0, 1)`` 开区间 / ``R = |entry − stop_loss| <= 0``。
+    注意：与 :func:`next_trailing_stop` 不同，分批是**事先挂好的限价单**，可以由**当前 bar** 的极值触发
+    （trailing 必须等 bar 收盘，否则就是拿本根极值判本根）。
+    """
+    if thresholds.partial_take_profit_r <= 0.0 or stop_loss is None:
+        return None
+    if not 0.0 < thresholds.partial_fraction < 1.0:
+        return None
+    risk = abs(entry - stop_loss)
+    if risk <= 0.0:
+        return None
+    distance = thresholds.partial_take_profit_r * risk
+    if direction == "LONG":
+        return entry + distance
+    return entry - distance
+
+
 # —— 卡 7-8：移动止损（trailing stop）—— 路径规则，不是计划字段 ——
 def next_trailing_stop(
     *,

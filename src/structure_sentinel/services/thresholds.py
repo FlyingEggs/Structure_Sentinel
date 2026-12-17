@@ -31,6 +31,10 @@ class Thresholds:
     # 打开后：浮动盈利达 `trail_trigger_r × R` 时，止损收紧到「最有利价 ∓ trail_distance_r × R」（只收紧不放松）。
     trail_trigger_r: float = 0.0
     trail_distance_r: float = 1.0
+    # 卡 7-10：分批止盈（分段离场）。`partial_take_profit_r = 0` 即**关闭**（默认 ⇒ 与卡 7-9 逐字段一致）；
+    # 打开后：浮盈达 `partial_take_profit_r × R` 时先平掉 `partial_fraction` 比例，剩余腿继续走原规则。
+    partial_take_profit_r: float = 0.0
+    partial_fraction: float = 0.5
     adx_trend_threshold: float = 25.0
     atr_pct_min: float = 1.0
     atr_pct_max: float = 5.0
@@ -72,16 +76,15 @@ THRESHOLD_NAMES: frozenset[str] = frozenset(item.name for item in fields(Thresho
 # 卡 7-6：网格换成 `odds_threshold × min_reward_risk` = 9 点（≤ MAX_GRID_POINTS=24）。
 # 去掉 `volume_multiplier` 轴：卡 7-5 实测它只是「成交数旋钮」（1.5→2.0 把 trades 从
 # 1553 压到 810/714，期望仍为负），本轮把网格名额让给新的 R:R 轴。
-# 卡 7-9：网格换成 **入场侧选择性**（9 点，≤ MAX_GRID_POINTS=24）：
-# `odds_threshold(1.2,1.5,2.0) × volume_multiplier(1.5,2.5,4.0)`，而卡 7-8 选出的出场口径
-# （`min_reward_risk=2.0` / `trail_trigger_r=1.0`）写成**单值轴**钉住 —— 9 个点共用同一出场口径，只动 L5/L6。
-# 上一轮（7-8）扫的是出场侧；入场侧的 `odds_threshold` / `volume_multiplier` 自 7-5 起没在
-# 新出场口径下重扫过（7-5 的「只是成交数旋钮」结论属于旧的「最近燃料区 + 固定 2% 止损」口径）。
+# 卡 7-10：网格换成 **分段离场**（6 点，≤ MAX_GRID_POINTS=24）：
+# `partial_take_profit_r(0.0,1.0,1.5) × partial_fraction(0.5,0.75)`，`min_reward_risk=2.0` /
+# `trail_trigger_r=1.0` 仍为单值轴（钉住卡 7-8 的最佳出场口径）。
+# 说明：`partial_take_profit_r=0.0` 的两行是**关闭对照**（数值必然相同 —— 关闭时分批比例不生效）。
 CALIBRATION_GRID: dict[str, tuple[float, ...]] = {
     "min_reward_risk": (2.0,),
     "trail_trigger_r": (1.0,),
-    "odds_threshold": (1.2, 1.5, 2.0),
-    "volume_multiplier": (1.5, 2.5, 4.0),
+    "partial_take_profit_r": (0.0, 1.0, 1.5),
+    "partial_fraction": (0.5, 0.75),
 }
 
 

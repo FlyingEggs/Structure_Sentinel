@@ -14,20 +14,20 @@ commission_bps: 4
 verdict: FAIL
 reasons: PROFIT_FACTOR_BELOW_1_5
 span_days: 1476.00
-thresholds_hash: cfce4962e05cdb8734e02a2721e4e95da0cad0cb89a62cd3a7859fa80ea6f308
+thresholds_hash: 7d1ef4cccfb9a160d11195668107b027da0ee1420bfcb3e8f75fa825d11405b4
 audit_verdict: PASS
 
 -- 样本内网格（9 点）--
-min_reward_risk=2, odds_threshold=1.2, trail_trigger_r=1, volume_multiplier=1.5 :: trades=592 win_rate=0.4916 profit_factor=1.0511 expectancy=0.0062 max_drawdown=0.0432 final_equity=103.6546
-min_reward_risk=2, odds_threshold=1.2, trail_trigger_r=1, volume_multiplier=2.5 :: trades=267 win_rate=0.4944 profit_factor=1.1052 expectancy=0.0130 max_drawdown=0.0333 final_equity=103.4824
-min_reward_risk=2, odds_threshold=1.2, trail_trigger_r=1, volume_multiplier=4 :: trades=81 win_rate=0.4938 profit_factor=1.0477 expectancy=0.0070 max_drawdown=0.0316 final_equity=100.5658
-min_reward_risk=2, odds_threshold=1.5, trail_trigger_r=1, volume_multiplier=1.5 :: trades=580 win_rate=0.4879 profit_factor=1.0410 expectancy=0.0049 max_drawdown=0.0377 final_equity=102.8479
-min_reward_risk=2, odds_threshold=1.5, trail_trigger_r=1, volume_multiplier=2.5 :: trades=254 win_rate=0.4882 profit_factor=1.0960 expectancy=0.0118 max_drawdown=0.0316 final_equity=102.9951
-min_reward_risk=2, odds_threshold=1.5, trail_trigger_r=1, volume_multiplier=4 :: trades=78 win_rate=0.5000 profit_factor=1.0622 expectancy=0.0090 max_drawdown=0.0285 final_equity=100.7046
-min_reward_risk=2, odds_threshold=2, trail_trigger_r=1, volume_multiplier=1.5 :: trades=572 win_rate=0.4930 profit_factor=1.0603 expectancy=0.0072 max_drawdown=0.0657 final_equity=104.1433
-min_reward_risk=2, odds_threshold=2, trail_trigger_r=1, volume_multiplier=2.5 :: trades=239 win_rate=0.4854 profit_factor=1.0977 expectancy=0.0121 max_drawdown=0.0314 final_equity=102.8954
-min_reward_risk=2, odds_threshold=2, trail_trigger_r=1, volume_multiplier=4 :: trades=74 win_rate=0.5000 profit_factor=1.0398 expectancy=0.0059 max_drawdown=0.0285 final_equity=100.4333
+min_reward_risk=2, odds_threshold=1.2, trail_trigger_r=1, volume_multiplier=1.5 :: trades=526 win_rate=0.4962 profit_factor=1.0510 expectancy=0.0058 max_drawdown=0.0374 final_equity=103.0585
+min_reward_risk=2, odds_threshold=1.2, trail_trigger_r=1, volume_multiplier=2.5 :: trades=257 win_rate=0.4825 profit_factor=1.0066 expectancy=0.0008 max_drawdown=0.0508 final_equity=100.1992
+min_reward_risk=2, odds_threshold=1.2, trail_trigger_r=1, volume_multiplier=4 :: trades=80 win_rate=0.4875 profit_factor=0.8841 expectancy=-0.0167 max_drawdown=0.0336 final_equity=98.6634
+min_reward_risk=2, odds_threshold=1.5, trail_trigger_r=1, volume_multiplier=1.5 :: trades=514 win_rate=0.4961 profit_factor=1.0706 expectancy=0.0081 max_drawdown=0.0346 final_equity=104.1890
+min_reward_risk=2, odds_threshold=1.5, trail_trigger_r=1, volume_multiplier=2.5 :: trades=246 win_rate=0.4715 profit_factor=0.9776 expectancy=-0.0027 max_drawdown=0.0549 final_equity=99.3367
+min_reward_risk=2, odds_threshold=1.5, trail_trigger_r=1, volume_multiplier=4 :: trades=77 win_rate=0.4935 profit_factor=0.9059 expectancy=-0.0134 max_drawdown=0.0329 final_equity=98.9654
+min_reward_risk=2, odds_threshold=2, trail_trigger_r=1, volume_multiplier=1.5 :: trades=506 win_rate=0.4980 profit_factor=1.0972 expectancy=0.0113 max_drawdown=0.0504 final_equity=105.7157
+min_reward_risk=2, odds_threshold=2, trail_trigger_r=1, volume_multiplier=2.5 :: trades=231 win_rate=0.4675 profit_factor=0.9801 expectancy=-0.0024 max_drawdown=0.0586 final_equity=99.4396
+min_reward_risk=2, odds_threshold=2, trail_trigger_r=1, volume_multiplier=4 :: trades=73 win_rate=0.4932 profit_factor=0.8673 expectancy=-0.0192 max_drawdown=0.0394 final_equity=98.5972
 
-chosen: min_reward_risk=2, odds_threshold=1.2, trail_trigger_r=1, volume_multiplier=2.5
-in_sample: trades=267 win_rate=0.4944 profit_factor=1.1052 expectancy=0.0130 max_drawdown=0.0333 final_equity=103.4824
-out_of_sample: trades=55 win_rate=0.5636 profit_factor=1.2185 expectancy=0.0255 max_drawdown=0.0221 final_equity=101.4012
+chosen: min_reward_risk=2, odds_threshold=2, trail_trigger_r=1, volume_multiplier=1.5
+in_sample: trades=506 win_rate=0.4980 profit_factor=1.0972 expectancy=0.0113 max_drawdown=0.0504 final_equity=105.7157
+out_of_sample: trades=129 win_rate=0.5349 profit_factor=1.0868 expectancy=0.0092 max_drawdown=0.0449 final_equity=101.1834

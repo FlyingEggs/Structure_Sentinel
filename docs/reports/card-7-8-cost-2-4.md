@@ -12,14 +12,14 @@ stop_distance_pct: 0.02
 spread_bps: 2
 commission_bps: 4
 verdict: FAIL
-reasons: PROFIT_FACTOR_BELOW_1_5, OOS_DEGRADED
+reasons: PROFIT_FACTOR_BELOW_1_5
 span_days: 1476.00
-thresholds_hash: 8182437c17f83279292daaf7c46c16d66c41860acf4367df37ded1bb203b4da7
-audit_verdict: CONDITIONAL PASS
+thresholds_hash: 5b645a907c79cd548a834858a90e7574ee86060b601c7d2546f66561bdcc56d2
+audit_verdict: PASS
 
 -- 样本内网格（1 点）--
-min_reward_risk=1.5, trail_trigger_r=1 :: trades=608 win_rate=0.4868 profit_factor=1.0383 expectancy=0.0046 max_drawdown=0.0492 final_equity=102.7898
+min_reward_risk=1.5, trail_trigger_r=1 :: trades=551 win_rate=0.4991 profit_factor=1.0671 expectancy=0.0077 max_drawdown=0.0428 final_equity=104.2469
 
 chosen: min_reward_risk=1.5, trail_trigger_r=1
-in_sample: trades=608 win_rate=0.4868 profit_factor=1.0383 expectancy=0.0046 max_drawdown=0.0492 final_equity=102.7898
-out_of_sample: trades=149 win_rate=0.5034 profit_factor=1.0165 expectancy=0.0019 max_drawdown=0.0223 final_equity=100.2791
+in_sample: trades=551 win_rate=0.4991 profit_factor=1.0671 expectancy=0.0077 max_drawdown=0.0428 final_equity=104.2469
+out_of_sample: trades=138 win_rate=0.5290 profit_factor=1.1456 expectancy=0.0160 max_drawdown=0.0194 final_equity=102.2056

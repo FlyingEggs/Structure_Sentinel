@@ -28,6 +28,7 @@ from structure_sentinel.backtest.runner import (
     _holding_days,
     _mark_best,
     _Open,
+    _partial_touched,
     _past_deadline,
     _Run,
     _trail,
@@ -435,6 +436,7 @@ def test_enter_needs_a_next_bar_and_keeps_full_plan(
         size_pct=0.04,
         deadline="2026-01-03T00:00:00+00:00",
         best_price=100.5,
+        initial_stop=102.0,
     )
     assert _enter(run, 1) is None
 
@@ -868,7 +870,272 @@ def test_trailing_changes_exit_but_default_stays_golden() -> None:
 
     assert off.outcomes[0].exit_reason == END_OF_DATA
     assert on.outcomes[0].exit_reason == STOP
+
     assert original == pytest.approx(101.0 * (1.0 - 0.02))
     assert moved is not None
     assert original is not None
     assert moved > original
+
+
+# —— 卡 7-10：分批止盈（分段离场）在 runner 里的时序与加权 ——
+# 触发线 1R、第一批 50%：夹具默认多头 entry=100 / stop=98（R=2）→ 分批价 102
+PARTIAL_THRESHOLDS = replace(
+    DEFAULT_THRESHOLDS, partial_take_profit_r=1.0, partial_fraction=0.5
+)
+# 零成本下的加权毛收益（0.5×0.02 + 0.5×0.10）：用来验证「分批腿也吃价差」时它必须更小
+ZERO_COST_GROSS = 0.5 * 0.02 + 0.5 * 0.10
+
+
+def test_partial_off_by_default_never_splits() -> None:
+    """`partial_take_profit_r = 0`（默认）：即使本根大涨也不分批（关闭即恒等）。"""
+    opened = _trailing_open()
+    bar = _bar(1, (100.0, 110.0, 99.0, 108.0))
+
+    advanced, closed = _advance(opened, bar, CostModel(), DEFAULT_THRESHOLDS)
+
+    assert closed is None
+    assert advanced is not None
+    assert advanced.partial_price is None
+    assert advanced.partial_size == 0.0
+
+
+def test_partial_fills_at_level_and_only_once() -> None:
+    """本根 high 触及 102（1R）→ `partial_price=102` / `partial_size=0.5`；再来一根更高也不重复分批。"""
+    opened = _trailing_open()
+    first = _bar(1, (100.0, 103.0, 99.0, 102.5))
+
+    advanced, closed = _advance(opened, first, CostModel(), PARTIAL_THRESHOLDS)
+
+    assert closed is None
+    assert advanced is not None
+    assert advanced.partial_price == pytest.approx(102.0)
+    assert advanced.partial_size == pytest.approx(0.5)
+
+    again = _bar(2, (102.5, 108.0, 102.0, 107.0))
+    kept, closed_again = _advance(advanced, again, CostModel(), PARTIAL_THRESHOLDS)
+
+    assert closed_again is None
+    assert kept is not None
+    assert kept.partial_price == pytest.approx(102.0)
+    assert kept.best_price == pytest.approx(108.0)
+
+
+def test_partial_is_skipped_when_same_bar_hits_stop() -> None:
+    """同一根 bar 既打到止损（low 97 ≤ 98）又过 102 → **止损优先**：整笔在止损价离场、不分批。"""
+    opened = _trailing_open()
+    bar = _bar(1, (100.0, 103.0, 97.0, 98.5))
+
+    advanced, closed = _advance(opened, bar, CostModel(), PARTIAL_THRESHOLDS)
+
+    assert advanced is None
+    assert closed is not None
+    assert closed.exit_reason == STOP
+    assert closed.partial_fraction == 0.0
+    assert closed.partial_price is None
+
+
+def test_partial_blends_gross_return_with_remaining_leg() -> None:
+    """分批后剩余腿打到目标：`gross = 0.5×r_partial + 0.5×r_rest`，outcome 记两腿事实。"""
+    opened = _trailing_open(target=110.0)
+    advanced, closed_first = _advance(
+        opened, _bar(1, (100.0, 103.0, 99.0, 102.5)), CostModel(), PARTIAL_THRESHOLDS
+    )
+    assert closed_first is None
+    assert advanced is not None
+
+    _, outcome = _advance(
+        advanced, _bar(2, (102.5, 110.5, 102.0, 110.0)), CostModel(), PARTIAL_THRESHOLDS
+    )
+
+    assert outcome is not None
+    assert outcome.exit_reason == TARGET
+    assert outcome.exit_price == pytest.approx(110.0)
+    assert outcome.partial_fraction == pytest.approx(0.5)
+    assert outcome.partial_price == pytest.approx(102.0)
+    assert outcome.gross_return == pytest.approx(ZERO_COST_GROSS)
+    assert outcome.net_return == pytest.approx(outcome.gross_return)
+
+
+def test_partial_is_symmetric_for_short() -> None:
+    """空头：low 触及 entry − 1R = 98 → 分批；之后打到目标 92 → 加权毛收益 0.5×0.02 + 0.5×0.08。"""
+    opened = _trailing_open(direction="SHORT", stop=102.0, target=92.0)
+    advanced, closed_first = _advance(
+        opened, _bar(1, (100.0, 101.0, 97.5, 98.5)), CostModel(), PARTIAL_THRESHOLDS
+    )
+    assert closed_first is None
+    assert advanced is not None
+    assert advanced.partial_price == pytest.approx(98.0)
+
+    _, outcome = _advance(
+        advanced, _bar(2, (98.5, 99.0, 91.5, 92.0)), CostModel(), PARTIAL_THRESHOLDS
+    )
+
+    assert outcome is not None
+    assert outcome.exit_reason == TARGET
+    assert outcome.gross_return == pytest.approx(0.5 * 0.02 + 0.5 * 0.08)
+
+
+def test_partial_leg_pays_exit_spread() -> None:
+    """价差对两条腿各收一次：分批腿的成交价也过 `fill_price(opening=False)`。"""
+    model = CostModel(spread_bps=100.0, declared=True)
+    opened = _trailing_open(target=110.0)
+    advanced, closed_first = _advance(
+        opened, _bar(1, (100.0, 103.0, 99.0, 102.5)), model, PARTIAL_THRESHOLDS
+    )
+    assert closed_first is None
+    assert advanced is not None
+
+    _, outcome = _advance(
+        advanced, _bar(2, (102.5, 110.5, 102.0, 110.0)), model, PARTIAL_THRESHOLDS
+    )
+
+    assert outcome is not None
+    first_price = fill_price(102.0, "LONG", model, opening=False)
+    rest_price = fill_price(110.0, "LONG", model, opening=False)
+    expected = 0.5 * (first_price - 100.0) / 100.0 + 0.5 * (rest_price - 100.0) / 100.0
+    assert outcome.gross_return == pytest.approx(expected)
+    assert outcome.gross_return < ZERO_COST_GROSS
+
+
+def test_partial_survives_to_end_of_data() -> None:
+    """分批后一直没打到目标/止损 → 最后一根按开盘价平仓（END_OF_DATA），仍记着两腿。"""
+    opened = _trailing_open(target=110.0)
+    advanced, closed_first = _advance(
+        opened, _bar(1, (100.0, 103.0, 99.0, 102.5)), CostModel(), PARTIAL_THRESHOLDS
+    )
+    assert closed_first is None
+    assert advanced is not None
+
+    outcome = _close(
+        advanced, _bar(2, (102.5, 104.0, 101.0, 103.0)), CostModel(), END_OF_DATA
+    )
+
+    assert outcome.partial_fraction == pytest.approx(0.5)
+    assert outcome.partial_price == pytest.approx(102.0)
+    assert outcome.exit_price == pytest.approx(102.5)
+    assert outcome.gross_return == pytest.approx(0.5 * 0.02 + 0.5 * 0.025)
+
+
+def test_partial_off_keeps_default_run_golden() -> None:
+    """端到端：默认阈值下 `partial_fraction / partial_price` 取默认值（关闭即恒等）。"""
+    bars = (
+        *_flat_signal_bars(),
+        _bar(6, (101.0, 101.4, 100.9, 101.2)),
+        _bar(7, (101.2, 106.5, 101.0, 106.0)),
+    )
+
+    outcome = run_backtest(bars, _long_inputs(bars), BTC_PARAMS).outcomes[0]
+
+    assert outcome.exit_reason == TARGET
+    assert outcome.partial_fraction == 0.0
+    assert outcome.partial_price is None
+
+
+@pytest.mark.parametrize(
+    ("direction", "high", "low", "level", "expected"),
+    [
+        # 多头看 high：低点还在 level 上方也算触及（杀掉「改看 low」/「方向写反」的变异）
+        ("LONG", 103.0, 102.5, 102.0, True),
+        # 边界：high 恰等于 level 也算触及（杀掉 `>=` → `>`）
+        ("LONG", 102.0, 101.5, 102.0, True),
+        # 高点上不去，即使 low 在 level 下方也不算触及
+        ("LONG", 101.9, 99.0, 102.0, False),
+        # 空头看 low：高点还在 level 下方也算触及（方向分支被互换就测得出）
+        ("SHORT", 97.5, 97.0, 98.0, True),
+        # 边界：low 恰等于 level 也算触及（杀掉 `<=` → `<`）
+        ("SHORT", 98.5, 98.0, 98.0, True),
+        # 低点没下去，即使 high 在 level 上方也不算触及
+        ("SHORT", 105.0, 98.2, 98.0, False),
+    ],
+    ids=[
+        "long-touched",
+        "long-exact",
+        "long-untouched",
+        "short-touched",
+        "short-exact",
+        "short-untouched",
+    ],
+)
+def test_partial_touched_matrix(
+    direction: Direction, high: float, low: float, level: float, expected: bool
+) -> None:
+    """触达判定：多头只看 high、空头只看 low，且 `>=`/`<=` 是闭区间（边界那根必须算触及）。"""
+    bar = _bar(1, (100.0, high, low, 100.0))
+
+    assert _partial_touched(direction, bar, level) is expected
+
+
+def test_blended_gross_ignores_inconsistent_partial_state() -> None:
+    """`partial_price=None` 但 `partial_size>0`（不可达态）：按「没分批」处理，不去碰 `fill_price(None)`。"""
+    opened = replace(_trailing_open(target=110.0), partial_size=0.5)
+
+    outcome = _close(
+        opened, _bar(1, (100.5, 101.0, 99.0, 100.5)), CostModel(), TIME_STOP
+    )
+
+    assert outcome.gross_return == pytest.approx(0.005)
+    assert outcome.partial_price is None
+
+
+# —— 卡 7-10：R 的基准必须是**初始**止损（发现 7-8 的 trailing 用当前止损算出棘轮，一起修）——
+def test_trail_measures_r_from_initial_stop_not_current() -> None:
+    """R 用初始止损：当前止损 99.5（|entry−stop|=0.5）时，1R 仍是 2.0（初始 98）。
+
+    跟踪位 = 106 − 0.5×2 = **105**；若错用当前止损会得到 106 − 0.25 = 105.75。
+    """
+    opened = replace(_trailing_open(best=106.0), stop_loss=99.5, initial_stop=98.0)
+
+    trailed = _trail(opened, TRAIL_THRESHOLDS)
+
+    assert trailed.stop_loss == pytest.approx(105.0)
+
+
+def test_trail_never_loosens_below_current_stop() -> None:
+    """钳位用**当前**止损：候选 105 比当前 105.5 松 → 保持 105.5（只收紧，不放松）。"""
+    opened = replace(_trailing_open(best=106.0), stop_loss=105.5, initial_stop=98.0)
+
+    trailed = _trail(opened, TRAIL_THRESHOLDS)
+
+    assert trailed.stop_loss == pytest.approx(105.5)
+
+
+def test_trail_short_uses_initial_stop_and_stays_tight() -> None:
+    """空头：初始 102（R=2）、当前 100.5 → 跟踪位 = 95.5 + 0.5×2 = 96.5（`min` 方向不写反）。"""
+    opened = replace(
+        _trailing_open(direction="SHORT", stop=102.0, best=95.5),
+        stop_loss=100.5,
+        initial_stop=102.0,
+    )
+
+    trailed = _trail(opened, TRAIL_THRESHOLDS)
+
+    assert trailed.stop_loss == pytest.approx(96.5)
+
+
+def test_partial_level_measured_from_initial_stop() -> None:
+    """分批价同样用初始止损：R=2（初始 98）、当前 99.5 时 1.5R 仍是 **103**（不是 100.75）。"""
+    opened = replace(_trailing_open(target=120.0), stop_loss=99.5, initial_stop=98.0)
+    thresholds = replace(
+        DEFAULT_THRESHOLDS, partial_take_profit_r=1.5, partial_fraction=0.5
+    )
+
+    advanced, closed = _advance(
+        opened, _bar(1, (100.0, 103.5, 99.6, 103.0)), CostModel(), thresholds
+    )
+
+    assert closed is None
+    assert advanced is not None
+    assert advanced.partial_price == pytest.approx(103.0)
+
+
+def test_take_partial_long_uses_high_not_low() -> None:
+    """多头分批只看 high：low 还在分批价上方也得触发（`_partial_touched(None, …)` 型变异会被抓到）。"""
+    opened = _trailing_open()  # LONG entry=100 / stop=98 → 1R = 102
+
+    advanced, closed = _advance(
+        opened, _bar(1, (100.0, 103.0, 102.5, 102.8)), CostModel(), PARTIAL_THRESHOLDS
+    )
+
+    assert closed is None
+    assert advanced is not None
+    assert advanced.partial_price == pytest.approx(102.0)

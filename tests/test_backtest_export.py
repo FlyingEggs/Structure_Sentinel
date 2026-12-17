@@ -42,6 +42,15 @@ def test_round_trip_is_lossless(tmp_path: Path) -> None:
     assert restored == records
 
 
+def test_round_trip_keeps_partial_leg_fields(tmp_path: Path) -> None:
+    """卡 7-10：分批字段（`partial_fraction` / `partial_price`）必须原样往返（审计要看两腿）。"""
+    record = _outcome(partial_fraction=0.5, partial_price=102.0)
+
+    path = write_trades_jsonl((record,), tmp_path / "trades.jsonl")
+
+    assert read_trades_jsonl(path) == (record,)
+
+
 def test_empty_file_reads_as_empty_tuple(tmp_path: Path) -> None:
     """没有成交时写空文件，读回空元组（不是报错）。"""
     path = write_trades_jsonl((), tmp_path / "trades.jsonl")
@@ -61,8 +70,8 @@ def test_missing_file_is_rejected(tmp_path: Path) -> None:
 
 MISSING_ALL = (
     "direction, entry_price, entry_time, exit_price, exit_reason, exit_time, "
-    "gross_return, holding_days, net_return, size_pct, stop_loss, symbol, "
-    "take_profit"
+    "gross_return, holding_days, net_return, partial_fraction, partial_price, "
+    "size_pct, stop_loss, symbol, take_profit"
 )
 
 

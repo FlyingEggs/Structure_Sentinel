@@ -2,9 +2,9 @@
 # 证据 · card-7-5-real-history-calibration
 
 - card: docs/task-cards/card-7-5-real-history-calibration.md
-- card_sha256: 382fc678fef337328878f4fdb35b03f39da596bf185777c85a08e17ef5b88bdd
+- card_sha256: 157d92a44ed9f8426f05c3ba42348b272be0aab00b83183a8fede66b6e6dc43b
 - tool_version: 1
-- result: pass
+- result: fail
 
 | # | 验收项 | 命令 | 退出码 | 结论 | 输出 sha256 |
 |---|---|---|---|---|---|
@@ -17,7 +17,7 @@
 | 7 | 类型检查通过 | `uv run mypy .` | 0 | pass | e645e16f1f9e831e |
 | 8 | Lint 通过 | `uv run ruff check .` | 0 | pass | f0d0b1081d9d3ebb |
 | 9 | 分层契约不破 | `uv run lint-imports` | 0 | pass | ff9f35f64544cec2 |
-| 10 | 引擎零改动 | `git diff --quiet -- src/structure_sentinel/engine/` | 0 | pass | e3b0c44298fc1c14 |
+| 10 | 引擎零改动 | `git diff --quiet -- src/structure_sentinel/engine/` | 1 | fail | e3b0c44298fc1c14 |
 | 11 | 阈值默认值零改动 | `uv run pytest tests/test_backtest_calibration.py::test_threshold_defaults_are_untouched -q --no-cov` | 0 | pass | 9ee9203ef08eee18 |
 | 12 | 默认网格住在阈值模块、回测子包不含阈值名（架构测试） | `uv run pytest tests/test_architecture.py -q --no-cov` | 0 | pass | 9ee9203ef08eee18 |
 | 13 | 不新增依赖 | `git diff --quiet -- pyproject.toml uv.lock` | 0 | pass | e3b0c44298fc1c14 |
@@ -85,7 +85,7 @@
 - =============
 
 ### 10. 引擎零改动
-- exit: 0
+- exit: 1
 - sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 
 ### 11. 阈值默认值零改动

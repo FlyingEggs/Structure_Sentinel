@@ -338,6 +338,21 @@ BATCHES: dict[str, Batch] = {
             "tests/test_backtest_calibration.py",
         ),
     ),
+    # 卡 7-10：分批止盈（`exit.py` 的分批价 + `runner.py` 的两腿加权）
+    # 测试集带上 exit 口径、runner 时序、导出（字段集）与 metrics（加权净收益直接进指标）。
+    "batch29": Batch(
+        sources=(
+            f"{SRC}/backtest/runner.py",
+            f"{SRC}/engine/layers/exit.py",
+        ),
+        tests=(
+            "tests/test_backtest_runner.py",
+            "tests/test_engine_exit.py",
+            "tests/test_backtest_export.py",
+            "tests/test_backtest_metrics.py",
+            "tests/test_backtest_calibration.py",
+        ),
+    ),
     # 卡 7-8：移动止损（`exit.py` 的纯函数 + 回测 `runner.py` 的逐 bar 时序）
     # 测试集必须同时带上 exit 的口径用例、runner 的时序用例，以及校准/流水线（阈值默认值快照）。
     "batch28": Batch(

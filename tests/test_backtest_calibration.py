@@ -106,6 +106,8 @@ EXPECTED_THRESHOLD_DEFAULTS: dict[str, float] = {
     "min_reward_risk": 1.5,
     "min_sustainable_signals": 2,
     "odds_threshold": 1.5,
+    "partial_fraction": 0.5,
+    "partial_take_profit_r": 0.0,
     "partial_probability": 0.6,
     "priced_probability": 0.9,
     "probability_sum_tolerance": 0.02,
@@ -966,8 +968,8 @@ def test_acceptance_thresholds_are_frozen() -> None:
     assert dict(DEFAULT_GRID) == {
         "min_reward_risk": (2.0,),
         "trail_trigger_r": (1.0,),
-        "odds_threshold": (1.2, 1.5, 2.0),
-        "volume_multiplier": (1.5, 2.5, 4.0),
+        "partial_take_profit_r": (0.0, 1.0, 1.5),
+        "partial_fraction": (0.5, 0.75),
     }
 
 

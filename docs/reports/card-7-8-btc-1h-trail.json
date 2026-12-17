@@ -26,20 +26,20 @@
       ]
     ],
     "in_sample": {
-      "expectancy": 0.004910179963513328,
-      "final_equity": 102.84790437883791,
-      "max_drawdown": 0.037700628079535725,
-      "profit_factor": 1.0410342393354561,
-      "trades": 580,
-      "win_rate": 0.4879310344827586
+      "expectancy": 0.008149884606531708,
+      "final_equity": 104.18904068775714,
+      "max_drawdown": 0.03459414386451057,
+      "profit_factor": 1.0705949547371525,
+      "trades": 514,
+      "win_rate": 0.4961089494163424
     },
     "out_of_sample": {
-      "expectancy": 0.026751770027109795,
-      "final_equity": 103.87900665393093,
-      "max_drawdown": 0.02997151914146145,
-      "profit_factor": 1.2581771646094027,
-      "trades": 145,
-      "win_rate": 0.5379310344827586
+      "expectancy": 0.018089108602180153,
+      "final_equity": 102.3877623354877,
+      "max_drawdown": 0.037397482356574245,
+      "profit_factor": 1.1753404848256757,
+      "trades": 132,
+      "win_rate": 0.5454545454545454
     },
     "reasons": [
       "PROFIT_FACTOR_BELOW_1_5"
@@ -67,12 +67,12 @@
       },
       {
         "in_sample": {
-          "expectancy": -0.0057508757614724345,
-          "final_equity": 96.37694827027245,
-          "max_drawdown": 0.09151943251129593,
-          "profit_factor": 0.9513669296005226,
-          "trades": 630,
-          "win_rate": 0.4857142857142857
+          "expectancy": -0.006266617735829322,
+          "final_equity": 96.146030092465,
+          "max_drawdown": 0.07665369566627357,
+          "profit_factor": 0.9454199582087692,
+          "trades": 615,
+          "win_rate": 0.4894308943089431
         },
         "overrides": [
           [
@@ -127,12 +127,12 @@
       },
       {
         "in_sample": {
-          "expectancy": 0.004588448779121771,
-          "final_equity": 102.78977685770589,
-          "max_drawdown": 0.04916033317228451,
-          "profit_factor": 1.03825066651602,
-          "trades": 608,
-          "win_rate": 0.4868421052631579
+          "expectancy": 0.007707536164790405,
+          "final_equity": 104.24685242679962,
+          "max_drawdown": 0.04277625258112906,
+          "profit_factor": 1.0670820611727914,
+          "trades": 551,
+          "win_rate": 0.49909255898366606
         },
         "overrides": [
           [
@@ -187,12 +187,12 @@
       },
       {
         "in_sample": {
-          "expectancy": 0.004910179963513328,
-          "final_equity": 102.84790437883791,
-          "max_drawdown": 0.037700628079535725,
-          "profit_factor": 1.0410342393354561,
-          "trades": 580,
-          "win_rate": 0.4879310344827586
+          "expectancy": 0.008149884606531708,
+          "final_equity": 104.18904068775714,
+          "max_drawdown": 0.03459414386451057,
+          "profit_factor": 1.0705949547371525,
+          "trades": 514,
+          "win_rate": 0.4961089494163424
         },
         "overrides": [
           [
@@ -207,10 +207,10 @@
       },
       {
         "in_sample": {
-          "expectancy": -0.005237813223454059,
-          "final_equity": 97.64298404944566,
-          "max_drawdown": 0.05407757306744042,
-          "profit_factor": 0.9628363419978432,
+          "expectancy": -0.005206563214850645,
+          "final_equity": 97.65704655331726,
+          "max_drawdown": 0.05398640743443685,
+          "profit_factor": 0.963060347558771,
           "trades": 450,
           "win_rate": 0.3844444444444444
         },
@@ -227,7 +227,7 @@
       }
     ],
     "span_days": 1476.0,
-    "thresholds_hash": "9783f63679b6eeb8a2f0f6b103d71e5069eb3534e85fb51b9a2afcd29c98c20f",
+    "thresholds_hash": "8ce188531fa3156288477856e5d278d8f95a4e629a5aedd67b567605c30e33e2",
     "verdict": "FAIL"
   }
 }

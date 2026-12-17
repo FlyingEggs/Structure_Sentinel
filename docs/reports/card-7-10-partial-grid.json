@@ -1,0 +1,6 @@
+{
+  "min_reward_risk": [2.0],
+  "trail_trigger_r": [1.0],
+  "partial_take_profit_r": [0.0, 1.0, 1.5],
+  "partial_fraction": [0.5, 0.75]
+}

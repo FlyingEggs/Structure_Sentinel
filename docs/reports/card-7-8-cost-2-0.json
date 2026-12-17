@@ -14,7 +14,7 @@
     "stop_method": "ATR"
   },
   "report": {
-    "audit_verdict": "CONDITIONAL PASS",
+    "audit_verdict": "PASS",
     "chosen": [
       [
         "min_reward_risk",
@@ -26,20 +26,20 @@
       ]
     ],
     "in_sample": {
-      "expectancy": 0.013014196671298304,
-      "final_equity": 107.91263157614935,
-      "max_drawdown": 0.04274632892234694,
-      "profit_factor": 1.1096042311930137,
-      "trades": 608,
-      "win_rate": 0.4934210526315789
+      "expectancy": 0.016232853309852004,
+      "final_equity": 108.94430217372847,
+      "max_drawdown": 0.040165799603526675,
+      "profit_factor": 1.1430322701369977,
+      "trades": 551,
+      "win_rate": 0.5263157894736842
     },
     "out_of_sample": {
-      "expectancy": 0.009943039764727043,
-      "final_equity": 101.48151292494427,
-      "max_drawdown": 0.020552202518967798,
-      "profit_factor": 1.0903154730748323,
-      "trades": 149,
-      "win_rate": 0.5100671140939598
+      "expectancy": 0.024202993294564747,
+      "final_equity": 103.34001307464996,
+      "max_drawdown": 0.018452906269181977,
+      "profit_factor": 1.2270683466814687,
+      "trades": 138,
+      "win_rate": 0.5434782608695652
     },
     "reasons": [
       "PROFIT_FACTOR_BELOW_1_5"
@@ -47,12 +47,12 @@
     "rows": [
       {
         "in_sample": {
-          "expectancy": 0.013014196671298304,
-          "final_equity": 107.91263157614935,
-          "max_drawdown": 0.04274632892234694,
-          "profit_factor": 1.1096042311930137,
-          "trades": 608,
-          "win_rate": 0.4934210526315789
+          "expectancy": 0.016232853309852004,
+          "final_equity": 108.94430217372847,
+          "max_drawdown": 0.040165799603526675,
+          "profit_factor": 1.1430322701369977,
+          "trades": 551,
+          "win_rate": 0.5263157894736842
         },
         "overrides": [
           [
@@ -67,7 +67,7 @@
       }
     ],
     "span_days": 1476.0,
-    "thresholds_hash": "8182437c17f83279292daaf7c46c16d66c41860acf4367df37ded1bb203b4da7",
+    "thresholds_hash": "5b645a907c79cd548a834858a90e7574ee86060b601c7d2546f66561bdcc56d2",
     "verdict": "FAIL"
   }
 }

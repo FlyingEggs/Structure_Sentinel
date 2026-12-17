@@ -54,7 +54,7 @@
 | L5 | 概率赔率 | 🟡 半自动 | 赔率计算 + 门槛判断 | 概率先验/人工覆盖 | 现有 `services/odds.py` + `services/scenarios.py` |
 | L6 | 确认信号 | 🟢 全自动 | 放量收回、回踩不破、量价配合 | 第一根针 vs 第二波边界 | 新增 `engine/layers/confirmation.py` |
 | L7 | 仓位管理 | 🟢 全自动 | 仓位=允许亏损÷止损距离、杠杆取 min | — | 新增 `engine/layers/position.py` |
-| L8 | 退出机制 | 🟢 全自动 | 止损（`stop_method`：固定距离 / ATR×倍数）/止盈（**满足 R:R 门槛的**下一燃料区，无则合成 `max(2R, min_reward_risk)`）/时间止损；**移动止损**由持有者按 `trail_trigger_r`/`trail_distance_r` 逐 bar 施加（默认关闭，卡 7-8） | — | 新增 `engine/layers/exit.py`（卡 7-7 接口径；卡 7-8 加 `next_trailing_stop` 纯函数） |
+| L8 | 退出机制 | 🟢 全自动 | 止损（`stop_method`：固定距离 / ATR×倍数）/止盈（**满足 R:R 门槛的**下一燃料区，无则合成 `max(2R, min_reward_risk)`）/时间止损；**移动止损**由持有者按 `trail_trigger_r`/`trail_distance_r` 逐 bar 施加（默认关闭，卡 7-8）；**分批止盈**按 `partial_take_profit_r`/`partial_fraction` 先落袋一批（默认关闭，卡 7-10；止损优先，tie 时不分批） | — | 新增 `engine/layers/exit.py`（卡 7-7 接口径；卡 7-8 加 `next_trailing_stop`、卡 7-10 加 `partial_take_profit_level` 纯函数） |
 | L9 | 交易心理 | 🔴 不可自动（可强制） | 冷却期、日内次数上限、连亏降档 | 核心纪律 | 新增 `engine/layers/discipline.py` + `execution/trade_log.py` |
 | L10 | 黑天鹅 | 🟡 半自动 | 黑名单窗口、仓位乘数、杠杆硬顶 | 黑天鹅判断与应急决策 | 新增 `engine/layers/tail_risk.py` + `services/sources/calendar.py` |
 
@@ -499,7 +499,8 @@ def run_pipeline(inp: EngineInput, params: InstrumentParams, th: Thresholds) -> 
   卡 4-4：`blackout_position_multiplier=0.5`、`state_staleness_s=60`；
   卡 4-8 / v2.2 补充：`base_rate_up=0.45`、`base_rate_down=0.45`、`base_rate_range=0.10`、`min_sustainable_signals=2`、`cvd_bearish_below=-1e8`、`funding_rate_bearish_below=-0.01`、`funding_rate_bullish_above=0.01`、`etf_flow_consecutive_days=3`、`max_staleness_s=60`、`min_completeness=0.80`；
   卡 7-3（L3.6）：`fragility_compression_below=15.0`、`fragility_crowding_above=90.0`、`fragility_deviation_above=95.0`、`fragility_decay_multiplier=1.0`（1.0 = 只留标签不惩罚）、`min_position_multiplier=0.25`（L10×L3.6 合成乘数的 floor）；
-  卡 7-8（移动止损）：`trail_trigger_r=0.0`（**0 = 关闭**，默认；浮盈达 `×R` 才启动跟踪）、`trail_distance_r=1.0`（启动后止损跟到「最有利价 ∓ `×R`」）——路径规则，由持有者（回测 `runner`）逐 bar 施加，**不进 `ExitPlan`/`TradePlan`**。
+  卡 7-8（移动止损）：`trail_trigger_r=0.0`（**0 = 关闭**，默认；浮盈达 `×R` 才启动跟踪）、`trail_distance_r=1.0`（启动后止损跟到「最有利价 ∓ `×R`」）——路径规则，由持有者（回测 `runner`）逐 bar 施加，**不进 `ExitPlan`/`TradePlan`**；
+  卡 7-10（分批止盈）：`partial_take_profit_r=0.0`（**0 = 关闭**，默认；浮盈达 `×R` 先落袋）、`partial_fraction=0.5`（第一批比例，须在 `(0,1)` 开区间）——同样是路径规则，由 `runner` 施加；第一批的价与比例记在 `TradeOutcome.partial_price` / `partial_fraction`，`exit_price`/`exit_reason` 永远描述**剩余腿**。
 - `InstrumentParams` 只放**品种风控/数据口径数字**（§7.1 全表）：杠杆、风险、仓位、止损方式、燃料阈值、周线口径、黑名单分钟数、币种、报备状态。
 - **口径冲突的裁决**：`odds_threshold` 属引擎口径（跨品种可比），不进品种配置；
   `funding_neutral_band`（还债判定）与新增 `funding_rate_bearish_below/bullish_above`（L4 打分）并存、互不替代，避免改动已清零的 L4 判定。

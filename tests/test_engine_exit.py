@@ -19,6 +19,7 @@ from structure_sentinel.engine.layers.exit import (
     build_exit_plan,
     choose_stop,
     next_trailing_stop,
+    partial_take_profit_level,
 )
 from structure_sentinel.models.analysis import FuelStructure
 from structure_sentinel.models.contracts import Direction, PriceBar
@@ -375,3 +376,90 @@ def test_next_trailing_stop_matrix(  # noqa: PLR0913, PLR0917  # reason: 参数�
         assert result is None
     else:
         assert result == pytest.approx(expected)
+
+
+# —— 卡 7-10：分批止盈价（`partial_take_profit_level`）——
+PARTIAL_ON = replace(
+    DEFAULT_THRESHOLDS, partial_take_profit_r=1.0, partial_fraction=0.5
+)
+PARTIAL_2R = replace(
+    DEFAULT_THRESHOLDS, partial_take_profit_r=2.0, partial_fraction=0.5
+)
+
+
+@pytest.mark.parametrize(
+    ("direction", "entry", "stop", "thresholds", "expected"),
+    [
+        # 关闭（默认）：partial_take_profit_r = 0 → 不分批
+        ("LONG", 100.0, 98.0, DEFAULT_THRESHOLDS, None),
+        # 没有初始止损 → 算不出 R
+        ("LONG", 100.0, None, PARTIAL_ON, None),
+        # R = 0（止损恰在入场价）→ 算不出 R
+        ("LONG", 100.0, 100.0, PARTIAL_ON, None),
+        # 边界：R 恰为 1.0 必须照常给分批价（`risk <= 0.0` 被改成 `<= 1.0` 会把 R=1 全判成算不出）
+        ("LONG", 100.0, 99.0, PARTIAL_ON, 101.0),
+        ("SHORT", 100.0, 101.0, PARTIAL_ON, 99.0),
+        # 分批比例必须是 (0,1) 开区间：0 和 1 都等于「不分批」（边界不能漏）
+        (
+            "LONG",
+            100.0,
+            98.0,
+            replace(PARTIAL_ON, partial_fraction=0.0),
+            None,
+        ),
+        (
+            "LONG",
+            100.0,
+            98.0,
+            replace(PARTIAL_ON, partial_fraction=1.0),
+            None,
+        ),
+        # 多头：entry + 1R（R = 2）→ 102；2R → 104（用 2.0 而不是 1.0，防止 `*`→`/` 型等价）
+        ("LONG", 100.0, 98.0, PARTIAL_ON, 102.0),
+        ("LONG", 100.0, 98.0, PARTIAL_2R, 104.0),
+        # 空头：entry − X×R
+        ("SHORT", 100.0, 102.0, PARTIAL_ON, 98.0),
+        ("SHORT", 100.0, 102.0, PARTIAL_2R, 96.0),
+        # 0.5R（R = 2 → +1）
+        (
+            "LONG",
+            100.0,
+            98.0,
+            replace(PARTIAL_ON, partial_take_profit_r=0.5),
+            101.0,
+        ),
+    ],
+    ids=[
+        "off-by-default",
+        "no-stop",
+        "zero-risk",
+        "risk-one-long",
+        "risk-one-short",
+        "fraction-zero",
+        "fraction-one",
+        "long-1r",
+        "long-2r",
+        "short-1r",
+        "short-2r",
+        "long-half-r",
+    ],
+)
+def test_partial_take_profit_level_matrix(
+    direction: Direction,
+    entry: float,
+    stop: float | None,
+    thresholds: Thresholds,
+    expected: float | None,
+) -> None:
+    """分批价矩阵：关闭/无止损/R≤0/比例越界 → None；否则 `entry ± X×R`（多空反向）。"""
+    level = partial_take_profit_level(
+        direction=direction,
+        entry=entry,
+        stop_loss=stop,
+        thresholds=thresholds,
+    )
+
+    if expected is None:
+        assert level is None
+    else:
+        assert level == pytest.approx(expected)
