@@ -23,11 +23,49 @@ from structure_sentinel.services.adapters import get_params
 from structure_sentinel.services.adapters.params_io import load_instrument_params
 
 PARAMS_DIR = Path(__file__).resolve().parents[1] / "data" / "instruments"
-EXPECTED_INSTRUMENTS = 6
+# 卡 8-1：6 → 14（btc/eth/gold/nvda/rebar/soybean_meal + 8 个 Binance 现货代币标的）
+EXPECTED_INSTRUMENTS = 14
 
 
 # 金标：键 = JSON 里出现过的键，值 = 期望生效值。
 # 「discipline」写成 (每日次数, 冷静期分钟, 连亏阈值)，便于一眼看出三个数。
+
+# 卡 8-1：8 个 Binance 现货代币标的共用一份金标，只有 instrument/symbol 不同
+# （`fuel_source="volume_profile"`：Coinglass 没有它们的清算热图，L3 用成交密集区代理）。
+SPOT_SYMBOLS: tuple[tuple[str, str], ...] = (
+    ("paxg", "PAXGUSDT"),
+    ("xaut", "XAUTUSDT"),
+    ("nvda_b", "NVDABUSDT"),
+    ("tsla_b", "TSLABUSDT"),
+    ("aapl_b", "AAPLBUSDT"),
+    ("msft_b", "MSFTBUSDT"),
+    ("mstr_b", "MSTRBUSDT"),
+    ("coin_b", "COINBUSDT"),
+)
+
+
+def _spot_golden(instrument: str, symbol: str) -> dict[str, Any]:
+    """Binance 现货代币标的的金标（参数起点 = btc 加密默认，见卡 8-1 D2）。"""
+    return {
+        "instrument": instrument,
+        "asset_class": "CRYPTO",
+        "symbol": symbol,
+        "exchange": "Binance",
+        "timeframe": "SWING",
+        "max_leverage": 3.0,
+        "max_risk_per_trade_pct": 0.02,
+        "max_position_pct": 0.1,
+        "stop_distance_pct": 0.02,
+        "time_stop_days": 5,
+        "anchor_symbols": ("DXY", "NDX", "US10Y"),
+        "blackout_events": ("FOMC", "CPI", "NFP"),
+        "fuel_source": "volume_profile",
+        "fuel_bins": 24,
+        "fuel_lookback_bars": 168,
+        "discipline": (3, 60, 3),
+    }
+
+
 GOLDEN: dict[str, dict[str, Any]] = {
     "btc": {
         "instrument": "btc",
@@ -135,6 +173,8 @@ GOLDEN: dict[str, dict[str, Any]] = {
         "programmatic_report_filed": False,
         "discipline": (2, 120, 2),
     },
+    # 卡 8-1：Binance 现货代币标的（金属代币 + 股票代币）
+    **{name: _spot_golden(name, symbol) for name, symbol in SPOT_SYMBOLS},
 }
 
 

@@ -163,7 +163,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--instrument",
         choices=available_instruments(),
         default="btc",
-        help="品种标识（对应 data/instruments/<instrument>.json）；当前已注册 10 个",
+        help="品种标识（对应 data/instruments/<instrument>.json）；当前已注册 18 个",
     )
     parser.add_argument(
         "--threshold",

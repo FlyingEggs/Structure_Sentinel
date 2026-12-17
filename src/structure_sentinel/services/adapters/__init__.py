@@ -23,7 +23,12 @@ from structure_sentinel.models.contracts import (
 )
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.models.ports import InstrumentAdapter
-from structure_sentinel.services.adapters.btc import BTC_PARAMS, BtcAdapter
+from structure_sentinel.services.adapters.binance_spot import SPOT_INSTRUMENTS
+from structure_sentinel.services.adapters.btc import (
+    BTC_PARAMS,
+    BtcAdapter,
+    CryptoAdapter,
+)
 from structure_sentinel.services.adapters.commodity import (
     COMMODITY_INSTRUMENTS,
     CommodityAdapter,
@@ -62,6 +67,11 @@ class _Registration:
 _REGISTRY: dict[str, _Registration] = {
     "btc": _Registration(params=BTC_PARAMS, factory=BtcAdapter),
     "eth": _Registration(params=ETH_PARAMS, factory=EthAdapter),
+    # 卡 8-1：Binance 现货口径的代币化标的（金属代币 + 股票代币），复用 CryptoAdapter
+    **{
+        name: _Registration(params=params, factory=CryptoAdapter)
+        for name, params in SPOT_INSTRUMENTS.items()
+    },
     **{
         name: _Registration(params=params, factory=UsStockAdapter)
         for name, params in US_INSTRUMENTS.items()

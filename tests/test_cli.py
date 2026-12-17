@@ -333,7 +333,7 @@ def test_parser_contract_is_exact() -> None:
             "default": "btc",
             "choices": tuple(available_instruments()),
             "metavar": None,
-            "help": "品种标识（对应 data/instruments/<instrument>.json）；当前已注册 10 个",
+            "help": "品种标识（对应 data/instruments/<instrument>.json）；当前已注册 18 个",
         },
         {
             "flag": "--threshold",

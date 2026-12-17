@@ -83,6 +83,7 @@
 | `services/adapters/us_stock.py` | NVDA/MSFT/GOOGL/TSLA | GEX/期权链 | ETF + Put/Call + IV | 盘前盘中盘后、FREE（券商审查） | 4-5 |
 | `services/adapters/metal.py` | XAU/XAG | CFTC + ETF | 实际利率 + ETF | 伦敦/纽约、FREE | 4-6 |
 | `services/adapters/commodity.py` | RB/M/Y… | 席位 + 期限结构 | 展期 + 席位净多 | 日盘+夜盘、涨跌停、保证金、`REPORT_REQUIRED` | 4-6 |
+| `services/adapters/binance_spot.py` | **Binance 现货代币**：PAXG/XAUT（金属代币）+ NVDAB/TSLAB/AAPLB/MSFTB/MSTRB/COINB（股票代币，`*_b` 后缀） | 复用 `CryptoAdapter`；`fuel_source=volume_profile`（成交密集区代理） | 同 `CryptoAdapter`（Binance 现货 K 线；永续数据本机不可达，**手动映射到永续下单**） | 7×24、T+0、FREE（同加密） | 8-1 |
 | 预留 | 外汇/指数/期权 | — | — | — | P7 |
 
 ### 3.3 翻译规则（统一出口字段）
