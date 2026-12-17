@@ -24,6 +24,13 @@ class Thresholds:
     asymmetry_tolerance: float = 0.05
     # —— 引擎口径（卡 4-2）——
     odds_threshold: float = 1.5
+    # 卡 7-6：赚赔比下限（|止盈距离| ÷ |止损距离|）。卡 7-5 实测 PF 0.20 的根因：
+    # 止盈取「最近燃料区」、止损固定 2%，两者之间原本没有任何 R:R 检查。
+    min_reward_risk: float = 1.5
+    # 卡 7-8：移动止损（trailing stop）。`trail_trigger_r = 0` 即**关闭**（默认 ⇒ 回测结果与卡 7-7 逐字段一致）；
+    # 打开后：浮动盈利达 `trail_trigger_r × R` 时，止损收紧到「最有利价 ∓ trail_distance_r × R」（只收紧不放松）。
+    trail_trigger_r: float = 0.0
+    trail_distance_r: float = 1.0
     adx_trend_threshold: float = 25.0
     atr_pct_min: float = 1.0
     atr_pct_max: float = 5.0
@@ -57,6 +64,25 @@ class Thresholds:
 DEFAULT_THRESHOLDS = Thresholds()
 
 THRESHOLD_NAMES: frozenset[str] = frozenset(item.name for item in fields(Thresholds))
+
+# 卡 7-5：首轮校准网格（键必须是上表的字段名；值是待扫的候选）。
+# 为什么放在这里而不是 `backtest/calibration.py`：架构测试禁止「回测子包里出现判定阈值名」
+# （tests/test_architecture.py），网格属于阈值域数据，归阈值模块管。
+#
+# 卡 7-6：网格换成 `odds_threshold × min_reward_risk` = 9 点（≤ MAX_GRID_POINTS=24）。
+# 去掉 `volume_multiplier` 轴：卡 7-5 实测它只是「成交数旋钮」（1.5→2.0 把 trades 从
+# 1553 压到 810/714，期望仍为负），本轮把网格名额让给新的 R:R 轴。
+# 卡 7-9：网格换成 **入场侧选择性**（9 点，≤ MAX_GRID_POINTS=24）：
+# `odds_threshold(1.2,1.5,2.0) × volume_multiplier(1.5,2.5,4.0)`，而卡 7-8 选出的出场口径
+# （`min_reward_risk=2.0` / `trail_trigger_r=1.0`）写成**单值轴**钉住 —— 9 个点共用同一出场口径，只动 L5/L6。
+# 上一轮（7-8）扫的是出场侧；入场侧的 `odds_threshold` / `volume_multiplier` 自 7-5 起没在
+# 新出场口径下重扫过（7-5 的「只是成交数旋钮」结论属于旧的「最近燃料区 + 固定 2% 止损」口径）。
+CALIBRATION_GRID: dict[str, tuple[float, ...]] = {
+    "min_reward_risk": (2.0,),
+    "trail_trigger_r": (1.0,),
+    "odds_threshold": (1.2, 1.5, 2.0),
+    "volume_multiplier": (1.5, 2.5, 4.0),
+}
 
 
 def resolve_thresholds(overrides: Mapping[str, float] | None) -> Thresholds:

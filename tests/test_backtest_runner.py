@@ -26,9 +26,11 @@ from structure_sentinel.backtest.runner import (
     _hit_stop,
     _hit_target,
     _holding_days,
+    _mark_best,
     _Open,
     _past_deadline,
     _Run,
+    _trail,
     run_backtest,
 )
 from structure_sentinel.execution import risk_gate as risk_gate_module
@@ -37,6 +39,7 @@ from structure_sentinel.models.contracts import (
     BacktestResult,
     Bar,
     CostModel,
+    Direction,
     EngineInput,
     GateContext,
     GateResult,
@@ -371,6 +374,7 @@ def _open_without_levels() -> _Open:
         take_profit=None,
         size_pct=0.1,
         deadline=None,
+        best_price=100.0,
     )
 
 
@@ -430,6 +434,7 @@ def test_enter_needs_a_next_bar_and_keeps_full_plan(
         take_profit=90.0,
         size_pct=0.04,
         deadline="2026-01-03T00:00:00+00:00",
+        best_price=100.5,
     )
     assert _enter(run, 1) is None
 
@@ -638,6 +643,7 @@ def test_exit_levels_are_inclusive(  # noqa: PLR0913, PLR0917  # reason: 参数�
         take_profit=target,
         size_pct=0.1,
         deadline=None,
+        best_price=101.0,
     )
     bar = _bar(1, spec)
 
@@ -662,6 +668,7 @@ def test_close_builds_exact_outcome_with_exit_costs() -> None:
         take_profit=96.0,
         size_pct=0.2,
         deadline="2026-01-02T00:00:00+00:00",
+        best_price=101.0,
     )
     bar = _bar(24, (101.0, 101.5, 100.5, 101.2))
 
@@ -731,3 +738,137 @@ def test_result_manifest_uses_combined_data_hash() -> None:
     result = run_backtest(bars, inputs, BTC_PARAMS)
 
     assert result.manifest.data_hash == combined_data_hash(bars, inputs)
+
+
+# —— 卡 7-8：移动止损在回测 runner 里的时序与集成 ——
+# 触发线 1R、跟踪距离 0.5R；夹具默认多头 entry=100 / stop=98（R=2）→ 触发行情需 best ≥ 102
+TRAIL_THRESHOLDS = replace(
+    DEFAULT_THRESHOLDS, trail_trigger_r=1.0, trail_distance_r=0.5
+)
+
+
+def _trailing_open(
+    *,
+    direction: Direction = "LONG",
+    entry: float = 100.0,
+    stop: float = 98.0,
+    target: float | None = None,
+    best: float = 100.0,
+) -> _Open:
+    """持仓中间态夹具：默认多头、R = 2、``best_price`` 起步 = 入场价（不回溯信号 bar）。"""
+    return _Open(
+        symbol="BTCUSDT",
+        direction=direction,
+        entry_time="2026-01-01T00:00:00+00:00",
+        entry_price=entry,
+        stop_loss=stop,
+        take_profit=target,
+        size_pct=0.1,
+        deadline=None,
+        best_price=best,
+    )
+
+
+def test_trail_ignores_the_current_bar_extreme() -> None:
+    """本根的 high/low **不得**用来抬止损再判本根：先判、后并入（否则是拿未来极值判当下）。"""
+    opened = _trailing_open()
+    bar = _bar(1, (100.0, 105.0, 99.0, 104.0))
+
+    advanced, closed = _advance(opened, bar, CostModel(), TRAIL_THRESHOLDS)
+
+    assert closed is None
+    assert advanced is not None
+    assert advanced.stop_loss == pytest.approx(98.0)
+    assert advanced.best_price == pytest.approx(105.0)
+
+
+def test_trail_tightens_on_next_bar_and_exits_at_moved_stop() -> None:
+    """上一根收盘极值 105 → 止损收紧到 105 − 0.5×2 = 104；本根 low 99 只打到 104，不打到 98。"""
+    opened = _trailing_open(best=105.0)
+    bar = _bar(2, (104.0, 106.0, 99.0, 100.0))
+
+    advanced, closed = _advance(opened, bar, CostModel(), TRAIL_THRESHOLDS)
+
+    assert advanced is None
+    assert closed is not None
+    assert closed.exit_reason == STOP
+    assert closed.exit_price == pytest.approx(104.0)
+    assert closed.stop_loss == pytest.approx(104.0)
+    assert closed.gross_return > 0.0
+
+
+def test_trail_is_symmetric_for_short() -> None:
+    """空头：极值取 low 最小（95）→ 止损收到 95 + 0.5×2 = 96，被 high 96.5 打到。"""
+    opened = _trailing_open(direction="SHORT", stop=102.0, best=95.0)
+    bar = _bar(2, (96.0, 96.5, 94.0, 96.2))
+
+    advanced, closed = _advance(opened, bar, CostModel(), TRAIL_THRESHOLDS)
+
+    assert advanced is None
+    assert closed is not None
+    assert closed.exit_reason == STOP
+    assert closed.stop_loss == pytest.approx(96.0)
+    assert closed.gross_return > 0.0
+
+
+@pytest.mark.parametrize(
+    ("direction", "best", "high", "low", "expected"),
+    [
+        ("LONG", 100.0, 105.0, 99.0, 105.0),
+        ("LONG", 108.0, 105.0, 99.0, 108.0),
+        ("SHORT", 100.0, 101.0, 95.0, 95.0),
+        ("SHORT", 92.0, 101.0, 95.0, 92.0),
+    ],
+    ids=["long-up", "long-keeps-old", "short-down", "short-keeps-old"],
+)
+def test_mark_best_tracks_extreme_per_direction(
+    direction: Direction, best: float, high: float, low: float, expected: float
+) -> None:
+    """`best_price` 只朝有利方向走：多头取 high 最大、空头取 low 最小（写成 min/max 互换即测出）。"""
+    marked = _mark_best(
+        _trailing_open(direction=direction, best=best),
+        _bar(1, (100.0, high, low, 100.0)),
+    )
+
+    assert marked.best_price == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    ("thresholds", "best", "expected"),
+    [
+        (DEFAULT_THRESHOLDS, 110.0, 98.0),
+        (TRAIL_THRESHOLDS, 101.0, 98.0),
+        (TRAIL_THRESHOLDS, 110.0, 109.0),
+    ],
+    ids=["off", "not-triggered", "tightened"],
+)
+def test_trail_only_moves_stop_when_triggered(
+    thresholds: Any, best: float, expected: float
+) -> None:
+    """`_trail` 只在触发时换止损：关闭/未触发保持原值（默认 0 ⇒ 恒等）。"""
+    trailed = _trail(_trailing_open(best=best), thresholds)
+
+    assert trailed.stop_loss == pytest.approx(expected)
+
+
+def test_trailing_changes_exit_but_default_stays_golden() -> None:
+    """端到端：`trail_trigger_r = 0` 与卡 7-7 一致（END_OF_DATA），打开后同行情改为在移动止损上离场。"""
+    bars = (
+        *_flat_signal_bars(),
+        _bar(6, (101.0, 101.4, 100.9, 101.2)),
+        _bar(7, (101.2, 103.6, 101.0, 103.4)),
+        _bar(8, (103.4, 103.5, 100.0, 100.5)),
+    )
+    inputs = _long_inputs(bars)
+
+    off = run_backtest(bars, inputs, BTC_PARAMS)
+    on = run_backtest(bars, inputs, BTC_PARAMS, thresholds=TRAIL_THRESHOLDS)
+    original = off.outcomes[0].stop_loss
+    moved = on.outcomes[0].stop_loss
+
+    assert off.outcomes[0].exit_reason == END_OF_DATA
+    assert on.outcomes[0].exit_reason == STOP
+    assert original == pytest.approx(101.0 * (1.0 - 0.02))
+    assert moved is not None
+    assert original is not None
+    assert moved > original

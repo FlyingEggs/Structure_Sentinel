@@ -9,12 +9,13 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from structure_sentinel.backtest.costs import fill_price, total_cost_fraction
 from structure_sentinel.backtest.manifest import build_manifest, combined_data_hash
 from structure_sentinel.backtest.metrics import summarize
+from structure_sentinel.engine.layers.exit import next_trailing_stop
 from structure_sentinel.engine.pipeline import run_pipeline
 from structure_sentinel.execution.risk_gate import evaluate_gate
 from structure_sentinel.models.contracts import (
@@ -44,7 +45,11 @@ BACKTEST_SESSION = SessionState(is_open=True, label="BACKTEST")
 
 @dataclass(frozen=True, slots=True)
 class _Open:
-    """持仓中间态：入场要素 + 计划里的时间止损截止（不污染对外契约）。"""
+    """持仓中间态：入场要素 + 计划里的时间止损截止（不污染对外契约）。
+
+    卡 7-8：``best_price`` 是「已收盘 bar」里最有利的极值（多头取 high 最大、空头取 low 最小），
+    起点为入场价（**不回溯信号 bar**）；每根 bar 结束后并入自己的极值，供**下一根**的移动止损用。
+    """
 
     symbol: str
     direction: Direction
@@ -54,6 +59,7 @@ class _Open:
     take_profit: float | None
     size_pct: float
     deadline: str | None
+    best_price: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,7 +94,7 @@ def run_backtest(
     opened: _Open | None = None
     for index in range(len(bars)):
         if opened is not None:
-            opened, closed = _advance(opened, bars[index], run.model)
+            opened, closed = _advance(opened, bars[index], run.model, run.thresholds)
             if closed is not None:
                 outcomes.append(closed)
             else:
@@ -141,15 +147,17 @@ def _enter(run: _Run, index: int) -> _Open | None:
         return None
     next_bar = run.bars[index + 1]
     raw = _adverse_entry(next_bar, executable.direction, run.model)
+    entry_price = fill_price(raw, executable.direction, run.model, opening=True)
     return _Open(
         symbol=executable.symbol,
         direction=executable.direction,
         entry_time=next_bar.timestamp,
-        entry_price=fill_price(raw, executable.direction, run.model, opening=True),
+        entry_price=entry_price,
         stop_loss=executable.stop_loss,
         take_profit=executable.take_profit,
         size_pct=executable.position_size_pct,
         deadline=executable.max_holding_deadline,
+        best_price=entry_price,
     )
 
 
@@ -180,16 +188,46 @@ def _adverse_entry(bar: Bar, direction: Direction, model: CostModel) -> float:
 
 
 def _advance(
-    opened: _Open, bar: Bar, model: CostModel
+    opened: _Open,
+    bar: Bar,
+    model: CostModel,
+    thresholds: Thresholds = DEFAULT_THRESHOLDS,
 ) -> tuple[_Open | None, TradeOutcome | None]:
-    """推进一根 bar：返回 (仍在持仓, 已平仓成交)，两者至多一个非 None。"""
+    """推进一根 bar：返回 (仍在持仓, 已平仓成交)，两者至多一个非 None。
+
+    卡 7-8 的时序（**最容易写错的一条**）：先用**上一根已收盘 bar** 的极值更新移动止损，
+    再用更新后的止损判本根是否被打到；本根的极值只在「本根没打掉仓位」之后才并入 ``best_price``
+    —— 同根 bar 的 high/low 不得同时用来抬止损和判止损（那是拿未来极值判当下，回测里最贵的假象）。
+    """
+    opened = _trail(opened, thresholds)
     if _hit_stop(opened, bar):
         return None, _close(opened, bar, model, STOP, price=opened.stop_loss)
     if _hit_target(opened, bar):
         return None, _close(opened, bar, model, TARGET, price=opened.take_profit)
     if _past_deadline(opened, bar):
         return None, _close(opened, bar, model, TIME_STOP)
-    return opened, None
+    return _mark_best(opened, bar), None
+
+
+def _trail(opened: _Open, thresholds: Thresholds) -> _Open:
+    """按「已收盘极值」收紧止损；`trail_trigger_r = 0`（默认）时原样返回（关闭即恒等）。"""
+    stop = next_trailing_stop(
+        direction=opened.direction,
+        entry=opened.entry_price,
+        stop_loss=opened.stop_loss,
+        best_price=opened.best_price,
+        thresholds=thresholds,
+    )
+    if stop is None:
+        return opened
+    return replace(opened, stop_loss=stop)
+
+
+def _mark_best(opened: _Open, bar: Bar) -> _Open:
+    """本根已收盘：把它的极值并入 ``best_price``（供**下一根**的移动止损用）。"""
+    if opened.direction == LONG:
+        return replace(opened, best_price=max(opened.best_price, bar.high))
+    return replace(opened, best_price=min(opened.best_price, bar.low))
 
 
 def _hit_stop(opened: _Open, bar: Bar) -> bool:

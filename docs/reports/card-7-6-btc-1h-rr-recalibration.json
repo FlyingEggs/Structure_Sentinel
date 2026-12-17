@@ -1,0 +1,205 @@
+{
+  "meta": {
+    "data": "data/history/btc_1h.csv",
+    "data_sha256": "2ce44f6d4c2a3a48465dd14b238f8158cb06f3d0d1442cd97697fe3a6d95293f",
+    "first": "2022-12-01T00:00:00+00:00",
+    "instrument": "btc",
+    "last": "2026-12-16T00:00:00+00:00",
+    "rows": "35424",
+    "span_days": "1476.00"
+  },
+  "report": {
+    "audit_verdict": null,
+    "chosen": null,
+    "in_sample": null,
+    "out_of_sample": null,
+    "reasons": [
+      "NO_CANDIDATE"
+    ],
+    "rows": [
+      {
+        "in_sample": {
+          "expectancy": null,
+          "final_equity": 100.0,
+          "max_drawdown": null,
+          "profit_factor": null,
+          "trades": 0,
+          "win_rate": null
+        },
+        "overrides": [
+          [
+            "min_reward_risk",
+            1.0
+          ],
+          [
+            "odds_threshold",
+            1.2
+          ]
+        ]
+      },
+      {
+        "in_sample": {
+          "expectancy": null,
+          "final_equity": 100.0,
+          "max_drawdown": null,
+          "profit_factor": null,
+          "trades": 0,
+          "win_rate": null
+        },
+        "overrides": [
+          [
+            "min_reward_risk",
+            1.0
+          ],
+          [
+            "odds_threshold",
+            1.5
+          ]
+        ]
+      },
+      {
+        "in_sample": {
+          "expectancy": null,
+          "final_equity": 100.0,
+          "max_drawdown": null,
+          "profit_factor": null,
+          "trades": 0,
+          "win_rate": null
+        },
+        "overrides": [
+          [
+            "min_reward_risk",
+            1.0
+          ],
+          [
+            "odds_threshold",
+            2.0
+          ]
+        ]
+      },
+      {
+        "in_sample": {
+          "expectancy": null,
+          "final_equity": 100.0,
+          "max_drawdown": null,
+          "profit_factor": null,
+          "trades": 0,
+          "win_rate": null
+        },
+        "overrides": [
+          [
+            "min_reward_risk",
+            1.5
+          ],
+          [
+            "odds_threshold",
+            1.2
+          ]
+        ]
+      },
+      {
+        "in_sample": {
+          "expectancy": null,
+          "final_equity": 100.0,
+          "max_drawdown": null,
+          "profit_factor": null,
+          "trades": 0,
+          "win_rate": null
+        },
+        "overrides": [
+          [
+            "min_reward_risk",
+            1.5
+          ],
+          [
+            "odds_threshold",
+            1.5
+          ]
+        ]
+      },
+      {
+        "in_sample": {
+          "expectancy": null,
+          "final_equity": 100.0,
+          "max_drawdown": null,
+          "profit_factor": null,
+          "trades": 0,
+          "win_rate": null
+        },
+        "overrides": [
+          [
+            "min_reward_risk",
+            1.5
+          ],
+          [
+            "odds_threshold",
+            2.0
+          ]
+        ]
+      },
+      {
+        "in_sample": {
+          "expectancy": null,
+          "final_equity": 100.0,
+          "max_drawdown": null,
+          "profit_factor": null,
+          "trades": 0,
+          "win_rate": null
+        },
+        "overrides": [
+          [
+            "min_reward_risk",
+            2.0
+          ],
+          [
+            "odds_threshold",
+            1.2
+          ]
+        ]
+      },
+      {
+        "in_sample": {
+          "expectancy": null,
+          "final_equity": 100.0,
+          "max_drawdown": null,
+          "profit_factor": null,
+          "trades": 0,
+          "win_rate": null
+        },
+        "overrides": [
+          [
+            "min_reward_risk",
+            2.0
+          ],
+          [
+            "odds_threshold",
+            1.5
+          ]
+        ]
+      },
+      {
+        "in_sample": {
+          "expectancy": null,
+          "final_equity": 100.0,
+          "max_drawdown": null,
+          "profit_factor": null,
+          "trades": 0,
+          "win_rate": null
+        },
+        "overrides": [
+          [
+            "min_reward_risk",
+            2.0
+          ],
+          [
+            "odds_threshold",
+            2.0
+          ]
+        ]
+      }
+    ],
+    "span_days": 1476.0,
+    "thresholds_hash": "",
+    "verdict": "INSUFFICIENT"
+  }
+}

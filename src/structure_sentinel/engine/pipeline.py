@@ -12,7 +12,11 @@ from datetime import datetime, timedelta
 
 from structure_sentinel.engine.layers.confirmation import evaluate_confirmation
 from structure_sentinel.engine.layers.discipline import check_discipline
-from structure_sentinel.engine.layers.exit import build_exit_plan
+from structure_sentinel.engine.layers.exit import (
+    ExitRequest,
+    build_exit_plan,
+    choose_stop,
+)
 from structure_sentinel.engine.layers.fragility import NO_INPUT, evaluate_fragility
 from structure_sentinel.engine.layers.market_state import (
     ADX_PERIOD,
@@ -30,12 +34,14 @@ from structure_sentinel.models.analysis import (
     FuelStructure,
     OddsInputs,
     OddsView,
+    PricingVerdict,
     ScenarioVerdict,
 )
 from structure_sentinel.models.contracts import (
     Decision,
     Direction,
     EngineInput,
+    ExitPlan,
     FragilityResult,
     InstrumentParams,
     MarketState,
@@ -79,24 +85,17 @@ def run_pipeline(
     symbol = params.symbol
     timestamp = inp.market.as_of
 
-    precheck = _precheck(inp, thresholds)
-    if precheck is not None:
-        return _blocked(precheck, symbol=symbol, timestamp=timestamp)
-
     trend = evaluate_trend(inp.macro, thresholds)
     state = _market_state(inp, thresholds)
-
     event = (
         classify_event_pricing(inp.market.event, thresholds)
         if inp.market.event is not None
         else None
     )
-    if (
-        event is not None
-        and event.kind == "unpriced"
-        and params.reduce_on_high_surprise
-    ):
-        return _blocked("L2_UNPRICED_EVENT", symbol=symbol, timestamp=timestamp)
+
+    precheck = _precheck(inp, params, thresholds, event)
+    if precheck is not None:
+        return _blocked(precheck, symbol=symbol, timestamp=timestamp)
 
     fuel = analyze_fuel(inp.market.zones, inp.market.price, thresholds)
     flow = (
@@ -143,13 +142,24 @@ def run_pipeline(
     )
 
     deadline = _deadline(timestamp, params)
+    stop = choose_stop(params, inp.bars)
     exits = build_exit_plan(
-        direction=direction,
-        price=inp.market.price,
-        fuel=fuel,
-        params=params,
-        deadline=deadline,
+        ExitRequest(
+            direction=direction,
+            price=inp.market.price,
+            fuel=fuel,
+            params=params,
+            deadline=deadline,
+            thresholds=thresholds,
+            stop=stop,
+        )
     )
+    # 卡 7-6：赚赔比下限（L8 止盈 vs 止损）。缺 R:R 检查正是卡 7-5 实测 PF 0.20 的根因：
+    # 止盈取最近燃料区、止损固定 2%，两者之间原本没有任何比较。
+    exit_gate = _exit_gate(inp.market.price, exits, thresholds)
+    if exit_gate is not None:
+        return _blocked(exit_gate, symbol=symbol, timestamp=timestamp)
+
     position = size_position(
         risk_pct=params.max_risk_per_trade_pct,
         entry=inp.market.price,
@@ -187,7 +197,7 @@ def run_pipeline(
             "layer_5_alerts": str(len(odds.alerts)),
             "layer_6_confirmation": ",".join(confirmation.signals),
             "layer_7_position": f"size={position.size_pct:.4f}",
-            "layer_8_exit": f"stop={exits.stop_loss:.2f}",
+            "layer_8_exit": f"stop={exits.stop_loss:.2f}|{stop.source}",
             "layer_9_discipline": discipline_reason or "SKIPPED",
             "layer_10_tail_risk": (
                 f"multiplier={tail_multiplier:.2f}" if tail is not None else "SKIPPED"
@@ -222,6 +232,28 @@ def _resolve_direction(
     return direction, odds_ratio
 
 
+def _reward_risk(price: float, exits: ExitPlan) -> float | None:
+    """赚赔比 = |止盈距离| ÷ |止损距离|；算不出来（无止盈 / 止损距离非正）返回 ``None``。
+
+    ``None`` 表示「这条口径在这里不适用」，调用方必须原样放行——否则会用一个
+    算不出来的比值把交易拒掉（卡 7-6 D2）。
+    """
+    if exits.take_profit is None:
+        return None
+    risk = abs(price - exits.stop_loss)
+    if risk <= 0.0:
+        return None
+    return abs(exits.take_profit - price) / risk
+
+
+def _exit_gate(price: float, exits: ExitPlan, thresholds: Thresholds) -> str | None:
+    """L8 之后、L7 之前的赚赔比闸门；不到 ``min_reward_risk`` 就给出早退原因。"""
+    reward_risk = _reward_risk(price, exits)
+    if reward_risk is None or reward_risk >= thresholds.min_reward_risk:
+        return None
+    return "L8_REWARD_RISK_BELOW_MIN"
+
+
 def _with_portfolio(plan: TradePlan, context: PortfolioContext | None) -> TradePlan:
     """L11 组合层：未注入上下文时原样返回（单品种行为不变）。"""
     if context is None:
@@ -234,10 +266,17 @@ def _with_portfolio(plan: TradePlan, context: PortfolioContext | None) -> TradeP
     )
 
 
-def _precheck(inp: EngineInput, thresholds: Thresholds) -> str | None:
-    """进入逐层判定前的两道闸：数据质量 → L0 方向许可。
+def _precheck(
+    inp: EngineInput,
+    params: InstrumentParams,
+    thresholds: Thresholds,
+    event: PricingVerdict | None,
+) -> str | None:
+    """进入逐层判定前的三道闸：数据质量 → L0 方向许可 → L2 未定价事件。
 
     返回 ``None`` 表示放行；返回字符串即 ``NO_TRADE`` 原因。
+    （卡 7-6 把 L2 并进来以腾出 ``run_pipeline`` 的 return 名额，避免 ``PLR0911``；
+    判定顺序与并入前完全一致。）
     """
     if not quality_gate(
         inp.quality,
@@ -247,6 +286,12 @@ def _precheck(inp: EngineInput, thresholds: Thresholds) -> str | None:
         return "DATA_QUALITY_BELOW_GATE"
     if not evaluate_trend(inp.macro, thresholds).allowed_directions:
         return "L0_TREND_BLOCKS"
+    if (
+        event is not None
+        and event.kind == "unpriced"
+        and params.reduce_on_high_surprise
+    ):
+        return "L2_UNPRICED_EVENT"
     return None
 
 

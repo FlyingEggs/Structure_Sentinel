@@ -10,6 +10,19 @@ from structure_sentinel.services.thresholds import (
     resolve_thresholds,
 )
 
+# 卡 7-6：赚赔比下限的文档默认值（引擎口径，跨品种）
+EXPECTED_MIN_REWARD_RISK = 1.5
+
+
+def test_min_reward_risk_default_and_override() -> None:
+    """R:R 下限默认 1.5，且能被阈值覆盖（口径与 `odds_threshold` 同类）。"""
+    assert DEFAULT_THRESHOLDS.min_reward_risk == EXPECTED_MIN_REWARD_RISK
+
+    resolved = resolve_thresholds({"min_reward_risk": 2.0})
+
+    assert resolved.min_reward_risk == pytest.approx(2.0)
+    assert resolved.odds_threshold == DEFAULT_THRESHOLDS.odds_threshold
+
 
 def test_unknown_keys_report_exact_field_and_detail() -> None:
     """未知阈值键必须按字母序列出全部非法键名，字段路径固定。"""

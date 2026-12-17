@@ -1,0 +1,96 @@
+{
+  "meta": {
+    "atr_multiplier": "2",
+    "data": "data/history/btc_1h.csv",
+    "data_sha256": "2ce44f6d4c2a3a48465dd14b238f8158cb06f3d0d1442cd97697fe3a6d95293f",
+    "first": "2022-12-01T00:00:00+00:00",
+    "instrument": "btc",
+    "last": "2026-12-16T00:00:00+00:00",
+    "rows": "35424",
+    "span_days": "1476.00",
+    "stop_distance_pct": "0.02",
+    "stop_method": "ATR"
+  },
+  "report": {
+    "audit_verdict": "PASS",
+    "chosen": [
+      [
+        "min_reward_risk",
+        2.0
+      ]
+    ],
+    "in_sample": {
+      "expectancy": -0.009557487129291315,
+      "final_equity": 93.84497828873634,
+      "max_drawdown": 0.10108338931144545,
+      "profit_factor": 0.9100754356396359,
+      "trades": 644,
+      "win_rate": 0.3338509316770186
+    },
+    "out_of_sample": {
+      "expectancy": -0.0038482311562284153,
+      "final_equity": 99.38428301500346,
+      "max_drawdown": 0.035307951117707494,
+      "profit_factor": 0.9630694715257935,
+      "trades": 160,
+      "win_rate": 0.375
+    },
+    "reasons": [
+      "WIN_RATE_BELOW_45",
+      "PROFIT_FACTOR_BELOW_1_5"
+    ],
+    "rows": [
+      {
+        "in_sample": {
+          "expectancy": -0.013528735257147526,
+          "final_equity": 87.97295435639593,
+          "max_drawdown": 0.126439204307013,
+          "profit_factor": 0.83472196272334,
+          "trades": 889,
+          "win_rate": 0.45219347581552305
+        },
+        "overrides": [
+          [
+            "min_reward_risk",
+            1.0
+          ]
+        ]
+      },
+      {
+        "in_sample": {
+          "expectancy": -0.014668919146482398,
+          "final_equity": 88.80761469123412,
+          "max_drawdown": 0.12904333814155067,
+          "profit_factor": 0.8507310545644431,
+          "trades": 763,
+          "win_rate": 0.36959370904325034
+        },
+        "overrides": [
+          [
+            "min_reward_risk",
+            1.5
+          ]
+        ]
+      },
+      {
+        "in_sample": {
+          "expectancy": -0.009557487129291315,
+          "final_equity": 93.84497828873634,
+          "max_drawdown": 0.10108338931144545,
+          "profit_factor": 0.9100754356396359,
+          "trades": 644,
+          "win_rate": 0.3338509316770186
+        },
+        "overrides": [
+          [
+            "min_reward_risk",
+            2.0
+          ]
+        ]
+      }
+    ],
+    "span_days": 1476.0,
+    "thresholds_hash": "b24a94fd26ddb23d22df0cfcb924309b026b8ee53e3ed30ef3e3d1e2905c5243",
+    "verdict": "FAIL"
+  }
+}

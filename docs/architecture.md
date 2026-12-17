@@ -54,7 +54,7 @@
 | L5 | 概率赔率 | 🟡 半自动 | 赔率计算 + 门槛判断 | 概率先验/人工覆盖 | 现有 `services/odds.py` + `services/scenarios.py` |
 | L6 | 确认信号 | 🟢 全自动 | 放量收回、回踩不破、量价配合 | 第一根针 vs 第二波边界 | 新增 `engine/layers/confirmation.py` |
 | L7 | 仓位管理 | 🟢 全自动 | 仓位=允许亏损÷止损距离、杠杆取 min | — | 新增 `engine/layers/position.py` |
-| L8 | 退出机制 | 🟢 全自动 | 止损/止盈（下一燃料区）/时间止损 | — | 新增 `engine/layers/exit.py` |
+| L8 | 退出机制 | 🟢 全自动 | 止损（`stop_method`：固定距离 / ATR×倍数）/止盈（**满足 R:R 门槛的**下一燃料区，无则合成 `max(2R, min_reward_risk)`）/时间止损；**移动止损**由持有者按 `trail_trigger_r`/`trail_distance_r` 逐 bar 施加（默认关闭，卡 7-8） | — | 新增 `engine/layers/exit.py`（卡 7-7 接口径；卡 7-8 加 `next_trailing_stop` 纯函数） |
 | L9 | 交易心理 | 🔴 不可自动（可强制） | 冷却期、日内次数上限、连亏降档 | 核心纪律 | 新增 `engine/layers/discipline.py` + `execution/trade_log.py` |
 | L10 | 黑天鹅 | 🟡 半自动 | 黑名单窗口、仓位乘数、杠杆硬顶 | 黑天鹅判断与应急决策 | 新增 `engine/layers/tail_risk.py` + `services/sources/calendar.py` |
 
@@ -414,7 +414,7 @@ def run_pipeline(inp: EngineInput, params: InstrumentParams, th: Thresholds) -> 
 | L5 | L3+L4+L2 | `{odds_ratio, pass}` | 门槛未过 |
 | L6 | 价格行为 + 成交量 | `{confirmed, signals}` | `WAIT_CONFIRMATION` |
 | L7 | L5 + constraints + params | `{size_pct, leverage, risk_amount}` | — |
-| L8 | L5 + L6 + params | `{stop, target, deadline}` | — |
+| L8 | L5 + L6 + params（+ `bars` 算 ATR） | `{stop, target, deadline}` + 来源标签（`FIXED`/`ATR`/`ATR_FALLBACK`） | `L8_REWARD_RISK_BELOW_MIN`（卡 7-6；卡 7-7 起目标规则已保证 R:R ≥ 门槛，该闸门成为防御性不变量） |
 | L9 | `trade_state` + params | `{allowed, reason}` | 冷却/超次/连亏 |
 | L10 | 事件日历 + macro | `{blackout, multiplier}` | 仓位打折 |
 
@@ -444,8 +444,8 @@ def run_pipeline(inp: EngineInput, params: InstrumentParams, th: Thresholds) -> 
 | 数据长度要求 | 100 | 100 | 100 | 100 | `params.bars_required` |
 | 燃料最小体量 | 5e7 | 1e8（GEX） | 2.1e8 | 5000（手） | `params.fuel_min_strength` |
 | 燃料最大距离 | 5% | 5% | 5% | 5% | `params.fuel_max_distance_pct` |
-| 止损方式 | 技术位 | 技术位 | 技术位 | ATR×2.5 | `params.stop_method` / `atr_multiplier` |
-| 止盈方式 | 下一燃料区 | 同 | 同 | 同 | `params.target_method` |
+| 止损方式 | 技术位 | 技术位 | 技术位 | ATR×2.5 | `params.stop_method` / `atr_multiplier`（**卡 7-7 起 L8 真正读它**：`ATR` → `atr_pct÷100×倍数`，样本不足回退固定距离并标 `ATR_FALLBACK`） |
+| 止盈方式 | 下一燃料区 | 同 | 同 | 同 | `params.target_method`（卡 7-7：取「**满足 `min_reward_risk` 的**下一燃料区」，无则合成 `max(2R, min_reward_risk)`） |
 | 高意外事件减仓 | 是 | 是 | 是 | 是 | `params.reduce_on_high_surprise` |
 | 黑名单前置/后置 | 30/15min | 30/15min | 30/15min | 30/30min | `params.blackout_minutes_before/after` |
 | 周线趋势口径 | MA200 | MA200 | MA60 | MA60 | `params.weekly_trend_method` |
@@ -495,10 +495,11 @@ def run_pipeline(inp: EngineInput, params: InstrumentParams, th: Thresholds) -> 
 
 - `Thresholds` 承载**跨品种可比口径**（现有 9 项 + 新增 20 项）：
   现有：`priced_probability`、`partial_probability`、`zone_window_pct`、`top_address_concentration`、`squeeze_short_liquidation_share`、`probability_sum_tolerance`、`baseline_probability`、`funding_neutral_band`、`asymmetry_tolerance`；
-  卡 4-2：`odds_threshold=1.5`、`adx_trend_threshold=25`、`atr_pct_range=(1,5)`、`volume_multiplier=1.5`、`retest_tolerance_pct=0.3`、`bars_confirmation=2`；
+  卡 4-2：`odds_threshold=1.5`、`min_reward_risk=1.5`（卡 7-6）、`adx_trend_threshold=25`、`atr_pct_range=(1,5)`、`volume_multiplier=1.5`、`retest_tolerance_pct=0.3`、`bars_confirmation=2`；
   卡 4-4：`blackout_position_multiplier=0.5`、`state_staleness_s=60`；
   卡 4-8 / v2.2 补充：`base_rate_up=0.45`、`base_rate_down=0.45`、`base_rate_range=0.10`、`min_sustainable_signals=2`、`cvd_bearish_below=-1e8`、`funding_rate_bearish_below=-0.01`、`funding_rate_bullish_above=0.01`、`etf_flow_consecutive_days=3`、`max_staleness_s=60`、`min_completeness=0.80`；
-  卡 7-3（L3.6）：`fragility_compression_below=15.0`、`fragility_crowding_above=90.0`、`fragility_deviation_above=95.0`、`fragility_decay_multiplier=1.0`（1.0 = 只留标签不惩罚）、`min_position_multiplier=0.25`（L10×L3.6 合成乘数的 floor）。
+  卡 7-3（L3.6）：`fragility_compression_below=15.0`、`fragility_crowding_above=90.0`、`fragility_deviation_above=95.0`、`fragility_decay_multiplier=1.0`（1.0 = 只留标签不惩罚）、`min_position_multiplier=0.25`（L10×L3.6 合成乘数的 floor）；
+  卡 7-8（移动止损）：`trail_trigger_r=0.0`（**0 = 关闭**，默认；浮盈达 `×R` 才启动跟踪）、`trail_distance_r=1.0`（启动后止损跟到「最有利价 ∓ `×R`」）——路径规则，由持有者（回测 `runner`）逐 bar 施加，**不进 `ExitPlan`/`TradePlan`**。
 - `InstrumentParams` 只放**品种风控/数据口径数字**（§7.1 全表）：杠杆、风险、仓位、止损方式、燃料阈值、周线口径、黑名单分钟数、币种、报备状态。
 - **口径冲突的裁决**：`odds_threshold` 属引擎口径（跨品种可比），不进品种配置；
   `funding_neutral_band`（还债判定）与新增 `funding_rate_bearish_below/bullish_above`（L4 打分）并存、互不替代，避免改动已清零的 L4 判定。
@@ -544,6 +545,11 @@ def quality_gate(
 **客户端统一基类（v2.2 补充，卡 4-5 首次落地）**：`retry(max_attempts=3, backoff=2.0)` + `RateLimiter(rate_limit)` + `TTLCache(maxsize=1000, ttl=cache_ttl)`，三者参数从品种配置读取，不允许各客户端自定义。
 **接口形态**：首版只用 **REST + 快照回放**；WebSocket 实时订阅留到有了纸交易需求再开（避免为未使用的并发模型付出复杂度）。
 **凭证**：只从环境变量读取（现有 `COINGLASS_API_KEY`），配置文件里只允许 `${VAR}` 引用，**禁止明文入库**。
+
+**历史 K 线（卡 7-5 ✅）**：`services/history.py`（分页 `startTime` 递进 → 严格递增 CSV）+ `scripts/fetch_history.py`
+负责把多年序列落成 `data/history/*.csv`（**CSV 不入库**，`data/history/README.md` 记命令与指纹约定）。
+回测侧供电在 `services/backtest_inputs.py`：**定长尾随窗口 + 逐 bar 现算清算区**（禁止前视），
+`scripts/run_backtest.py --zones-from-bars` 走它。
 
 ---
 
@@ -647,6 +653,11 @@ def test_adapter_fills_required_contract_fields() -> None:
 | 品种泛化 | 同引擎跑 BTC/NVDA/RB | 三品种都出信号，**`engine/` git diff 为空** |
 | 样本外 | 留出最后 20% | 不显著劣于样本内 |
 | 纸交易 | ≥50 笔 | 滑点 <0.1%、信号延迟 <5s |
+
+**判定由代码产出（卡 7-5 ✅）**：`backtest/calibration.py` 把上表第 1、3 行做成三态判定
+（`PASS / FAIL / INSUFFICIENT` + 原因码），`scripts/calibrate.py` 跑网格并落报表；
+首轮真实数据结论见 `docs/reports/card-7-5-btc-1h-calibration.md`。
+**选中阈值只进报表，不改 `Thresholds` 默认值**（一次数据拟合不直接改系统行为）。
 
 ### 10.4 变异纪律（本仓最硬约束）
 

@@ -1,0 +1,6 @@
+{
+  "min_reward_risk": [2.0],
+  "trail_trigger_r": [1.0],
+  "odds_threshold": [1.2, 1.5, 2.0],
+  "volume_multiplier": [1.5, 2.5, 4.0]
+}

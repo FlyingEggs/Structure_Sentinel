@@ -37,3 +37,9 @@ Thumbs.db
 # 说明：uv.lock 属于应用项目，必须纳入版本管理，因此不在此忽略。
 coverage.json
 .mutmut-scope.pyproject.bak
+
+# ---- 历史行情（卡 7-5 D1）----
+# 数据不入库：可复算靠「下载命令 + 数据指纹（sha256/根数/首尾/跨度）+ 报表」
+# 重跑：uv run python scripts/fetch_history.py --symbol BTCUSDT --interval 1h \
+#         --start 2022-12-01 --end 2026-12-16 --out data/history/btc_1h.csv
+data/history/*.csv
