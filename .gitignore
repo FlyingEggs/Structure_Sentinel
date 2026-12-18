@@ -44,6 +44,8 @@ coverage.json
 #         --start 2022-12-01 --end 2026-12-16 --out data/history/btc_1h.csv
 data/history/*.csv
 
-# ---- 扫描轮询状态（卡 8-3）----
+# ---- 扫描轮询状态（卡 8-3 / 卡 8-4）----
 # `scripts/scan_spot_market.py --state data/scan_watch.json` 的落盘文件：运行时状态，不入库
 data/scan_watch.json
+# `scripts/scan_us_market.py --state data/scan_watch_us.json` 的落盘文件
+data/scan_watch_us.json

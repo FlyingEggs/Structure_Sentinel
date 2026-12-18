@@ -367,6 +367,18 @@ BATCHES: dict[str, Batch] = {
             "tests/test_engine_pipeline.py",
         ),
     ),
+    # 卡 8-4：美股数据源（东财排名/日线 + 腾讯日线备选；扫描脚本不在变异范围）
+    "batch30": Batch(
+        sources=(
+            f"{SRC}/services/sources/eastmoney_us.py",
+            f"{SRC}/services/sources/tencent_us.py",
+        ),
+        tests=(
+            "tests/test_sources_eastmoney_us.py",
+            "tests/test_sources_tencent_us.py",
+            "tests/test_scan_us_market.py",
+        ),
+    ),
     # 卡 7-6：L8 之后的赚赔比（R:R）闸门
     # 测试集必须覆盖 pipeline 调用的每一层（漏掉谁，谁的断言就不在选中范围里 → 假幸存）：
     # 首次跑时只因少了 fragility/fuel/trend/market_state 四个文件，_fragility_label 的 9 个

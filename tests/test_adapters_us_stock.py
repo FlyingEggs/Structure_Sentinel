@@ -16,7 +16,7 @@ from structure_sentinel.services.adapters.us_stock import (
     _eastern_offset,
     _nth_sunday,
     _quality_of,
-    _us_params,
+    us_params,
 )
 from structure_sentinel.services.fuel_structure import analyze_fuel
 from structure_sentinel.services.sources import DataSourceError
@@ -254,7 +254,7 @@ def test_us_param_template_is_exact() -> None:
 
 def test_param_template_builder_is_exact() -> None:
     """直接调用模板构造器（导入期执行，需要显式覆盖）。"""
-    params = _us_params("probe", "PROBE")
+    params = us_params("probe", "PROBE")
 
     assert params.instrument == "probe"
     assert params.asset_class == "US_STOCK"

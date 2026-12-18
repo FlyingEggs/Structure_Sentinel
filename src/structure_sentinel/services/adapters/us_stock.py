@@ -77,8 +77,12 @@ US_CONSTRAINTS = TradingConstraints(
 )
 
 
-def _us_params(instrument: str, symbol: str) -> InstrumentParams:
-    """美股参数模板（可被 ``data/instruments/<instrument>.json`` 覆盖）。"""
+def us_params(instrument: str, symbol: str) -> InstrumentParams:
+    """美股参数模板（可被 ``data/instruments/<instrument>.json`` 覆盖）。
+
+    卡 8-4：扫描脚本（`scripts/scan_us_market.py`）对「未登记的临时 symbol」复用同一份参数，
+    保持与卡 4-5 的 4 个已登记品种完全一致的口径（与 8-2 公开 `spot_params` 同处理）。
+    """
     return InstrumentParams(
         instrument=instrument,
         asset_class="US_STOCK",
@@ -97,10 +101,10 @@ def _us_params(instrument: str, symbol: str) -> InstrumentParams:
 
 
 US_INSTRUMENTS: dict[str, InstrumentParams] = {
-    "nvda": _us_params("nvda", "NVDA"),
-    "msft": _us_params("msft", "MSFT"),
-    "googl": _us_params("googl", "GOOGL"),
-    "tsla": _us_params("tsla", "TSLA"),
+    "nvda": us_params("nvda", "NVDA"),
+    "msft": us_params("msft", "MSFT"),
+    "googl": us_params("googl", "GOOGL"),
+    "tsla": us_params("tsla", "TSLA"),
 }
 
 
