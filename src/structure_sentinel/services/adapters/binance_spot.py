@@ -26,8 +26,12 @@ FUEL_BINS = 24
 FUEL_LOOKBACK_BARS = 168
 
 
-def _spot_params(instrument: str, symbol: str) -> InstrumentParams:
-    """现货代币品种的参数模板（可被 ``data/instruments/<instrument>.json`` 覆盖）。"""
+def spot_params(instrument: str, symbol: str) -> InstrumentParams:
+    """Binance 现货品种的参数模板（可被 ``data/instruments/<instrument>.json`` 覆盖）。
+
+    卡 8-2：扫描脚本（`scripts/scan_spot_market.py`）对「未登记的临时 symbol」复用同一份参数，
+    保持与 8-1 的 8 个已登记品种完全一致的口径（`fuel_source=volume_profile` 等）。
+    """
     return InstrumentParams(
         instrument=instrument,
         asset_class="CRYPTO",
@@ -49,12 +53,12 @@ def _spot_params(instrument: str, symbol: str) -> InstrumentParams:
 
 # 股票代币加 ``_b`` 后缀：避免与「美股 GEX 口径」的 nvda/msft 撞名（卡 8-1 D3）。
 SPOT_INSTRUMENTS: dict[str, InstrumentParams] = {
-    "paxg": _spot_params("paxg", "PAXGUSDT"),
-    "xaut": _spot_params("xaut", "XAUTUSDT"),
-    "nvda_b": _spot_params("nvda_b", "NVDABUSDT"),
-    "tsla_b": _spot_params("tsla_b", "TSLABUSDT"),
-    "aapl_b": _spot_params("aapl_b", "AAPLBUSDT"),
-    "msft_b": _spot_params("msft_b", "MSFTBUSDT"),
-    "mstr_b": _spot_params("mstr_b", "MSTRBUSDT"),
-    "coin_b": _spot_params("coin_b", "COINBUSDT"),
+    "paxg": spot_params("paxg", "PAXGUSDT"),
+    "xaut": spot_params("xaut", "XAUTUSDT"),
+    "nvda_b": spot_params("nvda_b", "NVDABUSDT"),
+    "tsla_b": spot_params("tsla_b", "TSLABUSDT"),
+    "aapl_b": spot_params("aapl_b", "AAPLBUSDT"),
+    "msft_b": spot_params("msft_b", "MSFTBUSDT"),
+    "mstr_b": spot_params("mstr_b", "MSTRBUSDT"),
+    "coin_b": spot_params("coin_b", "COINBUSDT"),
 }
