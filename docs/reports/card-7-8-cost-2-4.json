@@ -1,0 +1,73 @@
+{
+  "meta": {
+    "atr_multiplier": "3",
+    "commission_bps": "4",
+    "data": "data/history/btc_1h.csv",
+    "data_sha256": "2ce44f6d4c2a3a48465dd14b238f8158cb06f3d0d1442cd97697fe3a6d95293f",
+    "first": "2022-12-01T00:00:00+00:00",
+    "instrument": "btc",
+    "last": "2026-12-16T00:00:00+00:00",
+    "rows": "35424",
+    "span_days": "1476.00",
+    "spread_bps": "2",
+    "stop_distance_pct": "0.02",
+    "stop_method": "ATR"
+  },
+  "report": {
+    "audit_verdict": "PASS",
+    "chosen": [
+      [
+        "min_reward_risk",
+        1.5
+      ],
+      [
+        "trail_trigger_r",
+        1.0
+      ]
+    ],
+    "in_sample": {
+      "expectancy": 0.007707536164790405,
+      "final_equity": 104.24685242679962,
+      "max_drawdown": 0.04277625258112906,
+      "profit_factor": 1.0670820611727914,
+      "trades": 551,
+      "win_rate": 0.49909255898366606
+    },
+    "out_of_sample": {
+      "expectancy": 0.015982848079810166,
+      "final_equity": 102.20563303501383,
+      "max_drawdown": 0.01939624082890169,
+      "profit_factor": 1.1456097990919583,
+      "trades": 138,
+      "win_rate": 0.5289855072463768
+    },
+    "reasons": [
+      "PROFIT_FACTOR_BELOW_1_5"
+    ],
+    "rows": [
+      {
+        "in_sample": {
+          "expectancy": 0.007707536164790405,
+          "final_equity": 104.24685242679962,
+          "max_drawdown": 0.04277625258112906,
+          "profit_factor": 1.0670820611727914,
+          "trades": 551,
+          "win_rate": 0.49909255898366606
+        },
+        "overrides": [
+          [
+            "min_reward_risk",
+            1.5
+          ],
+          [
+            "trail_trigger_r",
+            1.0
+          ]
+        ]
+      }
+    ],
+    "span_days": 1476.0,
+    "thresholds_hash": "5b645a907c79cd548a834858a90e7574ee86060b601c7d2546f66561bdcc56d2",
+    "verdict": "FAIL"
+  }
+}

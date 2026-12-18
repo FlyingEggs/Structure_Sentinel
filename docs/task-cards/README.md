@@ -34,6 +34,13 @@
 | 9-1 | [card-9-1-position-risk-caliber.md](card-9-1-position-risk-caliber.md) | 闸门「单笔风险」口径修正（`size×leverage×止损距离` + 接上 `max_position_pct`） | 4-3、4-7、4-11 | 0.5d | ✅ 已完成（2026-12-15；行为变化见卡 §7.2，遗留 4 项见 §7.4） |
 | 7-3 | [card-7-3-fragility-state.md](card-7-3-fragility-state.md) | L3.6 脆弱性状态（只出敞口乘数，不做方向否决） | 7-1、7-2、9-1 | 1–2d（阶段 A） | ✅ 已完成（2026-12-15；只交引擎层 + 契约，适配器填充留阶段 B；变异见卡 §9.3） |
 | 7-4 | [card-7-4-fragility-inputs.md](card-7-4-fragility-inputs.md) | L3.6 阶段 B：适配器填分位（BBW + 多空比历史）+ `data_gaps` 增 fragility | 7-3、7-2 | 0.5–1d | ✅ 已完成（2026-12-15；阈值仍未校准，deviation/decay 缺口见卡 §8.4） |
+| 7-5 | [card-7-5-real-history-calibration.md](card-7-5-real-history-calibration.md) | 真实历史数据 + 回测供电加固 + 首轮阈值校准（§10.3 判定落地） | 4-7、4-12、7-1、7-2 | 2–3d | ✅ 已完成（2026-12-16；首轮真实数据判定 **FAIL**，见卡 §7.4；batch25 变异 690 → 15 个缺口补测后逐个复验 15/15 变红 + 4 个等价，见卡 §7.3） |
+| 7-6 | [card-7-6-reward-risk-floor.md](card-7-6-reward-risk-floor.md) | 出场/赔率口径：给「止盈 vs 止损」加 R:R 下限（关闭卡 7-5 §7.4 的根因） | 4-2、4-12、7-5 | 0.5–1d | ✅ 已完成（2026-12-17；1h 复测 **9 点全 0 成交 → INSUFFICIENT/NO_CANDIDATE**：R:R 闸门把「结构性赢小亏大」暴露成零成交；`batch26` 变异 198/452 → 19 killed + 2 等价） |
+| 7-7 | [card-7-7-exit-target-stop-caliber.md](card-7-7-exit-target-stop-caliber.md) | 出场口径：目标顺延到「满足 R:R 的燃料区」+ 止损接上 `stop_method`/ATR（关闭卡 7-6 §7.2 的结论） | 4-2、7-5、7-6 | 1d | ✅ 已完成（2026-12-17；三组 1h 复测 **PF 0.20→0.91–0.95、OOS 首次转正**（ATR×3：+1.54%/笔）仍 FAIL；`batch27` 变异 114:1 等价） |
+| 7-8 | [card-7-8-trailing-stop.md](card-7-8-trailing-stop.md) | 出场时点：移动止损（trailing stop，阈值默认关闭）+ 成本敏感性 4 组 | 4-7、7-5、7-6、7-7 | 1d | ✅ 已完成（2026-12-17；trail 网格 9 点：`trail_trigger_r=1` 把样本内期望翻正，（R 基准缺陷修正后重跑）选中点 OOS PF **1.1753** / MDD 3.74% 仍 **FAIL**；成本 2/4 后 PF 1.0671；`batch28` 503:500 killed + 2 等价 + 1 补测后复验变红） |
+| 7-9 | [card-7-9-entry-selectivity.md](card-7-9-entry-selectivity.md) | 入场侧选择性：在 7-8 出场口径下重扫 L5 `odds_threshold` × L6 `volume_multiplier`（9 点，零业务代码改动） | 7-5、7-6、7-7、7-8 | 0.5d | ✅ 已完成（2026-12-17；9 点全 FAIL（**修正 R 基准后重跑**）：`volume_multiplier` 收紧反而降 PF（4.0 档 0.87–0.91）、`odds_threshold=2.0` 样本内最好（PF 1.0972）但 OOS 1.0868 < 7-8 的 1.1753 → 不采纳） |
+| 7-10 | [card-7-10-partial-take-profit.md](card-7-10-partial-take-profit.md) | 分段离场（分批止盈）：到 `X`R 先平 `f` 比例，剩余腿继续走原规则（**动契约：`TradeOutcome` 加 2 个带默认值字段**） | 4-7、7-5、7-6、7-7、7-8、7-9 | 1–1.5d | ✅ 已完成（2026-12-17；6 点全 FAIL、选优落在**关闭** `partial=0`：PF 1.0706 → 分批后 1.0301/1.0468/1.0097/1.0350；**实现期发现并修掉 R 基准缺陷**（7-8 trailing + 7-10 分批复用当前止损 ⇒ 棘轮），7-8/7-9 读数已按修正后重跑；`batch29` 618:6 survived → 2 真缺口补测+手工复验 + 4 等价） |
+| 8-1 | [card-8-1-binance-spot-token-instruments.md](card-8-1-binance-spot-token-instruments.md) | Binance 现货口径接入：金银代币（PAXG/XAUT）+ 代币化股票（`*B` 系列）共 8 个新品种 + 零 API key 的「看当前一根」脚本 | 4-1b、7-5 | 1–1.5d | ✅ 已完成（2026-12-17；注册 8 个（共 18）走 CryptoAdapter + volume_profile；读数见 `docs/reports/card-8-1-spot-calibration.md`：只有 paxg 够 3 年历史，其余为 2026 年上线；默认阈值下 5/8 PF<1） |
 | 9-2 | [card-9-2-decision-adjust-plan.md](card-9-2-decision-adjust-plan.md) | 决策入口采用 `gate.adjusted_plan`（关闭卡 9-1 §7.4-②） | 4-3、6c、9-1 | 0.5d | ✅ 已完成（2026-12-15；batch12 变异 393:1 等价已记录） |
 | 9-3 | [card-9-3-position-cap.md](card-9-3-position-cap.md) | L7 仓位上限 + 杠杆进分母（关闭卡 9-1 §7.4-①） | 4-2、9-1、9-2 | 0.5d | ✅ 已完成（2026-12-15；BTC 引擎 size 1.0→0.10） |
 | 9-4 | [card-9-4-backtest-gate.md](card-9-4-backtest-gate.md) | 回测 runner 走 `evaluate_gate`（关闭卡 9-1 §7.4-③） | 4-7、4-3、9-1、9-3 | 0.5d | ✅ 已完成（2026-12-15；REJECT 不建仓 / NEED_CONFIRM 视作已确认） |
@@ -54,7 +61,7 @@
 ```
 
 **关键路径**：`4-1 → 4-1b → 4-2 → 4-3 → 4-8 → 4-7 → 4-12 → 4-6 → 4-11 → 4-10`
-**当前建议顺序**：4-7（v2）→ 4-12 → 4-6 → 4-11（先把"策略是否可信"变成可核对的报表，再加品种放大风险）
+**当前建议顺序**：7-8/7-9/7-10 已完成（阈值旋钮 + 分批止盈全试过，样本外最好 PF **1.1753**，仍 FAIL）→ 下一步只剩**结构/数据侧**：多时间框架口径（另卡，需契约+数据）、或重审入场信号本身（L2/L3 代理质量：回测用的是 volume_profile 代理而非真清算热图）→ 卡 4-10（需二次批准）
 **最短可用增量**：`4-1 → 4-1b → 4-2`（此时十层中缺失 L0/L0.5/L9/L10，但可产出 `TradePlan`）
 **文档交付物**：`docs/config_reference.md`（卡 4-1b）、`docs/adapter_guide.md`（卡 4-5）
 

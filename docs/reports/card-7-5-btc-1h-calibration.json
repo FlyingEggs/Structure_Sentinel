@@ -1,0 +1,170 @@
+{
+  "meta": {
+    "data": "data/history/btc_1h.csv",
+    "data_sha256": "2ce44f6d4c2a3a48465dd14b238f8158cb06f3d0d1442cd97697fe3a6d95293f",
+    "first": "2022-12-01T00:00:00+00:00",
+    "instrument": "btc",
+    "last": "2026-12-16T00:00:00+00:00",
+    "rows": "35424",
+    "span_days": "1476.00"
+  },
+  "report": {
+    "audit_verdict": "PASS",
+    "chosen": [
+      [
+        "odds_threshold",
+        1.2
+      ],
+      [
+        "volume_multiplier",
+        1.5
+      ]
+    ],
+    "in_sample": {
+      "expectancy": -0.012336615081188695,
+      "final_equity": 80.84123677891391,
+      "max_drawdown": 0.19160778143716228,
+      "profit_factor": 0.20068124425647038,
+      "trades": 1553,
+      "win_rate": 0.3696072118480361
+    },
+    "out_of_sample": {
+      "expectancy": -0.0141065900567726,
+      "final_equity": 94.52664305797212,
+      "max_drawdown": 0.056205422484822104,
+      "profit_factor": 0.15994299901869205,
+      "trades": 388,
+      "win_rate": 0.28865979381443296
+    },
+    "reasons": [
+      "WIN_RATE_BELOW_45",
+      "PROFIT_FACTOR_BELOW_1_5",
+      "OOS_DEGRADED"
+    ],
+    "rows": [
+      {
+        "in_sample": {
+          "expectancy": -0.012336615081188695,
+          "final_equity": 80.84123677891391,
+          "max_drawdown": 0.19160778143716228,
+          "profit_factor": 0.20068124425647038,
+          "trades": 1553,
+          "win_rate": 0.3696072118480361
+        },
+        "overrides": [
+          [
+            "odds_threshold",
+            1.2
+          ],
+          [
+            "volume_multiplier",
+            1.5
+          ]
+        ]
+      },
+      {
+        "in_sample": {
+          "expectancy": -0.013510006757004294,
+          "final_equity": 89.05689452682645,
+          "max_drawdown": 0.10945325166479847,
+          "profit_factor": 0.21916578892671534,
+          "trades": 810,
+          "win_rate": 0.39753086419753086
+        },
+        "overrides": [
+          [
+            "odds_threshold",
+            1.2
+          ],
+          [
+            "volume_multiplier",
+            2.0
+          ]
+        ]
+      },
+      {
+        "in_sample": {
+          "expectancy": -0.012396238001661244,
+          "final_equity": 81.62877528153818,
+          "max_drawdown": 0.18373259270048833,
+          "profit_factor": 0.19932868783300153,
+          "trades": 1482,
+          "win_rate": 0.3697705802968961
+        },
+        "overrides": [
+          [
+            "odds_threshold",
+            1.5
+          ],
+          [
+            "volume_multiplier",
+            1.5
+          ]
+        ]
+      },
+      {
+        "in_sample": {
+          "expectancy": -0.013841377471153538,
+          "final_equity": 89.34213934721159,
+          "max_drawdown": 0.10662877491804484,
+          "profit_factor": 0.2114925099685684,
+          "trades": 770,
+          "win_rate": 0.3974025974025974
+        },
+        "overrides": [
+          [
+            "odds_threshold",
+            1.5
+          ],
+          [
+            "volume_multiplier",
+            2.0
+          ]
+        ]
+      },
+      {
+        "in_sample": {
+          "expectancy": -0.012739327597410862,
+          "final_equity": 82.43246724317015,
+          "max_drawdown": 0.1756958733998968,
+          "profit_factor": 0.19703017480736806,
+          "trades": 1379,
+          "win_rate": 0.369108049311095
+        },
+        "overrides": [
+          [
+            "odds_threshold",
+            2.0
+          ],
+          [
+            "volume_multiplier",
+            1.5
+          ]
+        ]
+      },
+      {
+        "in_sample": {
+          "expectancy": -0.014803321391574621,
+          "final_equity": 89.43042852641561,
+          "max_drawdown": 0.10579136901792649,
+          "profit_factor": 0.20007798612990585,
+          "trades": 714,
+          "win_rate": 0.3907563025210084
+        },
+        "overrides": [
+          [
+            "odds_threshold",
+            2.0
+          ],
+          [
+            "volume_multiplier",
+            2.0
+          ]
+        ]
+      }
+    ],
+    "span_days": 1476.0,
+    "thresholds_hash": "d7031369a1ad1c2e8c721f7b9b95c1395bf2aa0264bad09f115b667799d2c301",
+    "verdict": "FAIL"
+  }
+}

@@ -9,13 +9,20 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from structure_sentinel.engine.layers.market_state import ADX_PERIOD
-from structure_sentinel.engine.pipeline import run_pipeline
+from structure_sentinel.engine.pipeline import (
+    _exit_gate,
+    _resolve_direction,
+    _reward_risk,
+    run_pipeline,
+)
+from structure_sentinel.models.analysis import FuelStructure, OddsView
 from structure_sentinel.models.contracts import (
     DEFAULT_CONSTRAINTS,
     DEFAULT_QUALITY,
     DataQuality,
     EngineInput,
     EventWindow,
+    ExitPlan,
     InstrumentParams,
     MacroState,
     PortfolioContext,
@@ -26,6 +33,7 @@ from structure_sentinel.models.contracts import (
 )
 from structure_sentinel.models.market import (
     EventPricing,
+    FragilityInput,
     FundingFlowSnapshot,
     LiquidationZone,
     MarketSnapshot,
@@ -47,6 +55,17 @@ BARS = (
 LONG_BIAS_ZONES = (
     LiquidationZone(price=110.0, notional_usd=400_000_000.0, side="short"),
     LiquidationZone(price=90.0, notional_usd=100_000_000.0, side="long"),
+)
+# —— 卡 7-6：赚赔比（R:R）下限 ——
+# PRICE=100、BTC stop_distance_pct=2% → risk 恒为 2；做空时 target = 下方最近燃料区，
+# 因此「下方燃料区离多近」直接决定 R:R；下方体量足够大以保证方向仍是 SHORT。
+RR_SHORT_ZONES = (
+    LiquidationZone(price=110.0, notional_usd=100_000_000.0, side="short"),
+    LiquidationZone(price=99.5, notional_usd=400_000_000.0, side="long"),
+)
+RR_BOUNDARY_ZONES = (
+    LiquidationZone(price=110.0, notional_usd=100_000_000.0, side="short"),
+    LiquidationZone(price=97.0, notional_usd=400_000_000.0, side="long"),
 )
 DXY_RISE_MACRO = MacroState(dxy=98.9, dxy_change_pct=0.7, us10y_yield=4.9)
 # 单调上行序列的 +DM 恒为正、-DM 恒为 0 → 每根 DX = 100 → ADX = 100
@@ -582,3 +601,187 @@ def test_outside_blackout_keeps_full_size() -> None:
 
     assert plan.position_size_pct == pytest.approx(0.10)
     assert plan.reasoning["layer_10_tail_risk"] == "multiplier=1.00"
+
+
+def test_near_zone_is_skipped_and_two_r_target_is_synthesized() -> None:
+    """卡 7-7 起：最近区太近（0.5%）不再被 R:R 闸门拒，而是跳过它合成 2R 目标（R:R=2.0）。"""
+    plan = run_pipeline(_input(zones=RR_SHORT_ZONES), BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.decision == "TRADE"
+    assert plan.take_profit == pytest.approx(96.0)
+    assert plan.reasoning["layer_8_exit"] == "stop=102.00|FIXED"
+
+
+def test_reward_risk_boundary_passes() -> None:
+    """R:R 恰好等于门槛（3/2 = 1.5）时放行 —— 门槛是「不低于」。"""
+    plan = run_pipeline(_input(zones=RR_BOUNDARY_ZONES), BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.decision == "TRADE"
+    assert plan.take_profit == pytest.approx(97.0)
+
+
+def test_exit_gate_rejects_low_reward_risk() -> None:
+    """闸门本身：R:R = 0.5/2 = 0.25 < 1.5 → `L8_REWARD_RISK_BELOW_MIN`（目标规则已保证 R:R，这是防御性不变量）。"""
+    exits = ExitPlan(stop_loss=102.0, take_profit=100.5, deadline=None)
+
+    assert _exit_gate(PRICE, exits, DEFAULT_THRESHOLDS) == "L8_REWARD_RISK_BELOW_MIN"
+
+
+def test_exit_gate_uses_the_configured_threshold() -> None:
+    """阈值真的生效：R:R=1.5 在默认（1.5）放行，抬到 1.6 必须被拒。"""
+    exits = ExitPlan(stop_loss=102.0, take_profit=97.0, deadline=None)
+    stricter = replace(DEFAULT_THRESHOLDS, min_reward_risk=1.6)
+
+    assert _exit_gate(PRICE, exits, DEFAULT_THRESHOLDS) is None
+    assert _exit_gate(PRICE, exits, stricter) == "L8_REWARD_RISK_BELOW_MIN"
+
+
+@pytest.mark.parametrize(
+    ("exits", "expected"),
+    [
+        (ExitPlan(stop_loss=102.0, take_profit=97.0, deadline=None), 1.5),
+        # 止损距离 0.5% < 1%：任何「把 0 判成 1」的改动都会把它误当成「算不出来」
+        (ExitPlan(stop_loss=99.5, take_profit=110.0, deadline=None), 20.0),
+        (ExitPlan(stop_loss=102.0, take_profit=None, deadline=None), None),
+        (ExitPlan(stop_loss=100.0, take_profit=97.0, deadline=None), None),
+    ],
+)
+def test_reward_risk_helper_edges(exits: ExitPlan, expected: float | None) -> None:
+    """算不出来（无止盈 / 止损距离为 0）返回 ``None``，闸门必须原样放行而不是拒绝。"""
+    actual = _reward_risk(PRICE, exits)
+
+    if expected is None:
+        assert actual is None
+        assert _exit_gate(PRICE, exits, DEFAULT_THRESHOLDS) is None
+    else:
+        assert actual == pytest.approx(expected)
+        assert _exit_gate(PRICE, exits, DEFAULT_THRESHOLDS) is None
+
+
+# —— 卡 7-6 附带补强：batch26 里选中的测试没覆盖到的断言（变异回填）——
+EMPTY_FUEL = FuelStructure(
+    nearest_above=None,
+    nearest_below=None,
+    zones=(),
+    unconsumed_above_usd=0.0,
+    unconsumed_below_usd=0.0,
+    asymmetry_ratio=None,
+    notes=(),
+)
+UP_HEAVY_ODDS = OddsView(
+    asymmetry="up_side_heavy",
+    up_side_distance_pct=1.0,
+    down_side_distance_pct=1.0,
+    alerts=(),
+    notes=(),
+)
+CONCENTRATED_ZONES = (
+    LiquidationZone(
+        price=110.0, notional_usd=100_000_000.0, side="short", top_address_share=0.6
+    ),
+    LiquidationZone(
+        price=90.0, notional_usd=400_000_000.0, side="long", top_address_share=0.6
+    ),
+)
+
+
+@pytest.mark.parametrize("ratio", [None, 0.0, -1.0])
+def test_odds_unavailable_blocks_with_l5_reason(ratio: float | None) -> None:
+    """燃料比值缺失/非正 → `L5_ODDS_UNAVAILABLE`（不能拿它去算赔率，也不许除零）。"""
+    fuel = replace(EMPTY_FUEL, asymmetry_ratio=ratio)
+
+    assert _resolve_direction(fuel, UP_HEAVY_ODDS, DEFAULT_THRESHOLDS, ("LONG",)) == (
+        "L5_ODDS_UNAVAILABLE"
+    )
+
+
+def test_l0_uses_passed_thresholds() -> None:
+    """L0 必须吃传入的 thresholds：`us10y_above` 抬高后，同一份强美元+高利率不再禁多。"""
+    macro = MacroState(dxy=99.0, dxy_change_pct=0.7, us10y_yield=4.6)
+
+    blocked = run_pipeline(
+        _input(zones=LONG_BIAS_ZONES, macro=macro), BTC_PARAMS, DEFAULT_THRESHOLDS
+    )
+    allowed = run_pipeline(
+        _input(zones=LONG_BIAS_ZONES, macro=macro),
+        BTC_PARAMS,
+        replace(DEFAULT_THRESHOLDS, us10y_above=5.0),
+    )
+
+    assert blocked.no_trade_reason == "L0_DIRECTION_NOT_ALLOWED"
+    assert allowed.decision == "TRADE"
+    assert allowed.direction == "LONG"
+
+
+def test_l3_reads_zones_with_top_address_share() -> None:
+    """燃料区带 `top_address_share` 时 L3 必须正常出结论（集中度阈值没传会在这里炸）。"""
+    plan = run_pipeline(
+        _input(zones=CONCENTRATED_ZONES), BTC_PARAMS, DEFAULT_THRESHOLDS
+    )
+
+    assert plan.decision == "TRADE"
+    assert plan.direction == "SHORT"
+
+
+def test_l3_6_uses_passed_thresholds() -> None:
+    """L3.6 必须吃传入的 thresholds：压缩门槛降到 5 后，同一份分位不再判 HIGH_FRAGILE。"""
+    fragile = FragilityInput(compression_percentile=10.0, crowding_percentile=95.0)
+    with_fragility = replace(_input(), fragility=fragile)
+
+    strict = run_pipeline(with_fragility, BTC_PARAMS, DEFAULT_THRESHOLDS)
+    loose = run_pipeline(
+        with_fragility,
+        BTC_PARAMS,
+        replace(DEFAULT_THRESHOLDS, fragility_compression_below=5.0),
+    )
+
+    assert strict.reasoning["layer_3_6_fragility"] == "HIGH_FRAGILE x0.50|PARTIAL"
+    assert (
+        loose.reasoning["layer_3_6_fragility"]
+        != strict.reasoning["layer_3_6_fragility"]
+    )
+
+
+# —— 卡 7-7：L8 口径（止损来源 + 目标顺延）在流水线上的可审计性 ——
+# 15 根恒定振幅 2 的 K 线（末根放量满足 L6）→ ATR% = 2.0；ATR×2.0 ⇒ 止损距离 4%
+ATR_BAR_COUNT = 15
+ATR_LAST_INDEX = ATR_BAR_COUNT - 1
+ATR_PIPELINE_BARS = tuple(
+    PriceBar(
+        close=PRICE,
+        volume=300.0 if index == ATR_LAST_INDEX else 100.0,
+        high=101.0,
+        low=99.0,
+    )
+    for index in range(ATR_BAR_COUNT)
+)
+ATR_ENGINE_PARAMS = replace(BTC_PARAMS, stop_method="ATR", atr_multiplier=2.0)
+
+
+def test_layer_8_exit_label_names_the_stop_source() -> None:
+    """`layer_8_exit` 必须标出止损口径（默认品种参数 = FIXED）。"""
+    plan = run_pipeline(_input(), BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.decision == "TRADE"
+    assert plan.reasoning["layer_8_exit"] == "stop=102.00|FIXED"
+
+
+def test_atr_stop_flows_through_the_rr_gate() -> None:
+    """`stop_method="ATR"`：止损 4%（>2%）、目标仍是 90 → R:R 2.5 ≥ 1.5，闸门必须放行。"""
+    plan = run_pipeline(
+        _input(bars=ATR_PIPELINE_BARS), ATR_ENGINE_PARAMS, DEFAULT_THRESHOLDS
+    )
+
+    assert plan.decision == "TRADE"
+    assert plan.stop_loss == pytest.approx(104.0)
+    assert plan.take_profit == pytest.approx(90.0)
+    assert plan.reasoning["layer_8_exit"] == "stop=104.00|ATR"
+
+
+def test_atr_stop_falls_back_on_short_bars_and_says_so() -> None:
+    """K 线不够算 ATR（这里只有 3 根）→ 回退固定 2%，且标签写明 ATR_FALLBACK。"""
+    plan = run_pipeline(_input(), ATR_ENGINE_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.decision == "TRADE"
+    assert plan.stop_loss == pytest.approx(102.0)
+    assert plan.reasoning["layer_8_exit"] == "stop=102.00|ATR_FALLBACK"

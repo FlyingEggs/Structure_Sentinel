@@ -9,12 +9,16 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from structure_sentinel.backtest.costs import fill_price, total_cost_fraction
 from structure_sentinel.backtest.manifest import build_manifest, combined_data_hash
 from structure_sentinel.backtest.metrics import summarize
+from structure_sentinel.engine.layers.exit import (
+    next_trailing_stop,
+    partial_take_profit_level,
+)
 from structure_sentinel.engine.pipeline import run_pipeline
 from structure_sentinel.execution.risk_gate import evaluate_gate
 from structure_sentinel.models.contracts import (
@@ -44,7 +48,14 @@ BACKTEST_SESSION = SessionState(is_open=True, label="BACKTEST")
 
 @dataclass(frozen=True, slots=True)
 class _Open:
-    """持仓中间态：入场要素 + 计划里的时间止损截止（不污染对外契约）。"""
+    """持仓中间态：入场要素 + 计划里的时间止损截止（不污染对外契约）。
+
+    卡 7-8：``best_price`` 是「已收盘 bar」里最有利的极值（多头取 high 最大、空头取 low 最小），
+    起点为入场价（**不回溯信号 bar**）；每根 bar 结束后并入自己的极值，供**下一根**的移动止损用。
+
+    卡 7-10：``partial_price`` / ``partial_size`` 记录**已经落袋的第一批**（价 + 比例）；
+    ``partial_price is None`` 即「还没分批」（也等价于分批被关闭）。
+    """
 
     symbol: str
     direction: Direction
@@ -54,6 +65,10 @@ class _Open:
     take_profit: float | None
     size_pct: float
     deadline: str | None
+    best_price: float
+    partial_price: float | None = None
+    partial_size: float = 0.0
+    initial_stop: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,7 +103,7 @@ def run_backtest(
     opened: _Open | None = None
     for index in range(len(bars)):
         if opened is not None:
-            opened, closed = _advance(opened, bars[index], run.model)
+            opened, closed = _advance(opened, bars[index], run.model, run.thresholds)
             if closed is not None:
                 outcomes.append(closed)
             else:
@@ -141,15 +156,18 @@ def _enter(run: _Run, index: int) -> _Open | None:
         return None
     next_bar = run.bars[index + 1]
     raw = _adverse_entry(next_bar, executable.direction, run.model)
+    entry_price = fill_price(raw, executable.direction, run.model, opening=True)
     return _Open(
         symbol=executable.symbol,
         direction=executable.direction,
         entry_time=next_bar.timestamp,
-        entry_price=fill_price(raw, executable.direction, run.model, opening=True),
+        entry_price=entry_price,
         stop_loss=executable.stop_loss,
         take_profit=executable.take_profit,
         size_pct=executable.position_size_pct,
         deadline=executable.max_holding_deadline,
+        best_price=entry_price,
+        initial_stop=executable.stop_loss,
     )
 
 
@@ -180,16 +198,89 @@ def _adverse_entry(bar: Bar, direction: Direction, model: CostModel) -> float:
 
 
 def _advance(
-    opened: _Open, bar: Bar, model: CostModel
+    opened: _Open,
+    bar: Bar,
+    model: CostModel,
+    thresholds: Thresholds = DEFAULT_THRESHOLDS,
 ) -> tuple[_Open | None, TradeOutcome | None]:
-    """推进一根 bar：返回 (仍在持仓, 已平仓成交)，两者至多一个非 None。"""
+    """推进一根 bar：返回 (仍在持仓, 已平仓成交)，两者至多一个非 None。
+
+    卡 7-8 的时序（**最容易写错的一条**）：先用**上一根已收盘 bar** 的极值更新移动止损，
+    再用更新后的止损判本根是否被打到；本根的极值只在「本根没打掉仓位」之后才并入 ``best_price``
+    —— 同根 bar 的 high/low 不得同时用来抬止损和判止损（那是拿未来极值判当下，回测里最贵的假象）。
+
+    卡 7-10：分批止盈排在**止损之后**、目标之前——同一根 bar 既打到止损又触及分批价时按止损整笔离场
+    （悲观 tie-break，与模块头部的「止损优先」一致）；分批是事先挂好的限价单，**允许**由本根极值触发。
+    """
+    opened = _trail(opened, thresholds)
     if _hit_stop(opened, bar):
         return None, _close(opened, bar, model, STOP, price=opened.stop_loss)
+    opened = _take_partial(opened, bar, thresholds)
     if _hit_target(opened, bar):
         return None, _close(opened, bar, model, TARGET, price=opened.take_profit)
     if _past_deadline(opened, bar):
         return None, _close(opened, bar, model, TIME_STOP)
-    return opened, None
+    return _mark_best(opened, bar), None
+
+
+def _take_partial(opened: _Open, bar: Bar, thresholds: Thresholds) -> _Open:
+    """本根极值触及分批价就落袋第一批（只做一次；``partial_take_profit_r=0`` 时原样返回）。"""
+    if opened.partial_price is not None:
+        return opened
+    level = partial_take_profit_level(
+        direction=opened.direction,
+        entry=opened.entry_price,
+        stop_loss=_risk_stop(opened),
+        thresholds=thresholds,
+    )
+    if level is None or not _partial_touched(opened.direction, bar, level):
+        return opened
+    return replace(
+        opened, partial_price=level, partial_size=thresholds.partial_fraction
+    )
+
+
+def _partial_touched(direction: Direction, bar: Bar, level: float) -> bool:
+    """分批价是否被本根 bar 的有利极值触及（多头看 high、空头看 low）。"""
+    if direction == LONG:
+        return bar.high >= level
+    return bar.low <= level
+
+
+def _risk_stop(opened: _Open) -> float | None:
+    """R 的基准 = **初始**止损（卡 7-8 / 7-10 的 D2）。
+
+    当前 ``stop_loss`` 会被 trailing 收紧，拿它去算 R 会让跟踪距离/分批距离越算越小（棘轮）——
+    所以必须用开仓时的止损；``initial_stop`` 缺省时退回 ``stop_loss``（老夹具/单测用）。
+    """
+    return opened.stop_loss if opened.initial_stop is None else opened.initial_stop
+
+
+def _trail(opened: _Open, thresholds: Thresholds) -> _Open:
+    """按「已收盘极值」收紧止损；`trail_trigger_r = 0`（默认）时原样返回（关闭即恒等）。
+
+    R 用初始止损（`_risk_stop`）；结果再与**当前**止损取较紧者（只收紧、绝不放松）。
+    """
+    stop = next_trailing_stop(
+        direction=opened.direction,
+        entry=opened.entry_price,
+        stop_loss=_risk_stop(opened),
+        best_price=opened.best_price,
+        thresholds=thresholds,
+    )
+    if stop is None:
+        return opened
+    current = opened.stop_loss
+    if current is not None:
+        stop = max(stop, current) if opened.direction == LONG else min(stop, current)
+    return replace(opened, stop_loss=stop)
+
+
+def _mark_best(opened: _Open, bar: Bar) -> _Open:
+    """本根已收盘：把它的极值并入 ``best_price``（供**下一根**的移动止损用）。"""
+    if opened.direction == LONG:
+        return replace(opened, best_price=max(opened.best_price, bar.high))
+    return replace(opened, best_price=min(opened.best_price, bar.low))
 
 
 def _hit_stop(opened: _Open, bar: Bar) -> bool:
@@ -223,10 +314,14 @@ def _close(
     *,
     price: float | None = None,
 ) -> TradeOutcome:
-    """按给定价格（缺省用开盘价）平仓，并扣掉手续费与资金费。"""
+    """按给定价格（缺省用开盘价）平仓，并扣掉手续费与资金费。
+
+    卡 7-10：若已分批，``gross_return`` 取两腿加权（见 :func:`_blended_gross`）；成本仍按**全额 × 最终持仓天数**扣一次
+    （价差/手续费按名义额线性 ⇒ 两腿合计等价于一次往返；资金费按全额而非两腿折算，**偏悲观**）。
+    """
     raw = bar.open if price is None else price
     exit_price = fill_price(raw, opened.direction, model, opening=False)
-    gross = _gross_return(opened.direction, opened.entry_price, exit_price)
+    gross = _blended_gross(opened, exit_price, model)
     days = _holding_days(opened.entry_time, bar.timestamp)
     return TradeOutcome(
         symbol=opened.symbol,
@@ -242,7 +337,25 @@ def _close(
         net_return=gross - total_cost_fraction(model, days),
         exit_reason=reason,
         holding_days=days,
+        partial_fraction=opened.partial_size,
+        partial_price=opened.partial_price,
     )
+
+
+def _blended_gross(opened: _Open, exit_price: float, model: CostModel) -> float:
+    """两腿加权毛收益：`f × r_partial + (1 − f) × r_rest`；没分批就是整笔毛收益。
+
+    分批腿的成交价同样过 :func:`fill_price`（``opening=False``）—— 价差/滑点对两腿按比例各收一次。
+    """
+    rest = _gross_return(opened.direction, opened.entry_price, exit_price)
+    if opened.partial_price is None or opened.partial_size <= 0.0:
+        return rest
+    first_price = fill_price(
+        opened.partial_price, opened.direction, model, opening=False
+    )
+    first = _gross_return(opened.direction, opened.entry_price, first_price)
+    fraction = opened.partial_size
+    return fraction * first + (1.0 - fraction) * rest
 
 
 def _gross_return(direction: Direction, entry: float, exit_price: float) -> float:

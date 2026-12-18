@@ -1,0 +1,4 @@
+{
+  "odds_threshold": [1.2, 1.5, 2.0],
+  "volume_multiplier": [1.5, 2.0]
+}

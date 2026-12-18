@@ -309,6 +309,79 @@ BATCHES: dict[str, Batch] = {
             "tests/test_decision.py",
         ),
     ),
+    # 卡 7-5：历史数据管道 + 回测供电 + 策略验收脚手架
+    "batch25": Batch(
+        sources=(
+            f"{SRC}/services/history.py",
+            f"{SRC}/services/backtest_inputs.py",
+            f"{SRC}/backtest/calibration.py",
+        ),
+        tests=(
+            "tests/test_history.py",
+            "tests/test_backtest_inputs.py",
+            "tests/test_backtest_calibration.py",
+            "tests/test_run_backtest_cli.py",
+        ),
+    ),
+    # 卡 7-7：L8 出场口径（止损 FIXED/ATR 与来源、目标取「满足 R:R 的燃料区」）
+    # 说明：`engine/pipeline.py` 本体已归 batch26；这里只放 `exit.py`，
+    # 但测试集必须带上 pipeline/fragility/fuel/trend/market_state —— exit 的口径最终由流水线用例覆盖。
+    "batch27": Batch(
+        sources=(f"{SRC}/engine/layers/exit.py",),
+        tests=(
+            "tests/test_engine_exit.py",
+            "tests/test_engine_pipeline.py",
+            "tests/test_engine_fragility.py",
+            "tests/test_fuel_structure.py",
+            "tests/test_engine_trend.py",
+            "tests/test_engine_market_state.py",
+            "tests/test_backtest_calibration.py",
+        ),
+    ),
+    # 卡 7-10：分批止盈（`exit.py` 的分批价 + `runner.py` 的两腿加权）
+    # 测试集带上 exit 口径、runner 时序、导出（字段集）与 metrics（加权净收益直接进指标）。
+    "batch29": Batch(
+        sources=(
+            f"{SRC}/backtest/runner.py",
+            f"{SRC}/engine/layers/exit.py",
+        ),
+        tests=(
+            "tests/test_backtest_runner.py",
+            "tests/test_engine_exit.py",
+            "tests/test_backtest_export.py",
+            "tests/test_backtest_metrics.py",
+            "tests/test_backtest_calibration.py",
+        ),
+    ),
+    # 卡 7-8：移动止损（`exit.py` 的纯函数 + 回测 `runner.py` 的逐 bar 时序）
+    # 测试集必须同时带上 exit 的口径用例、runner 的时序用例，以及校准/流水线（阈值默认值快照）。
+    "batch28": Batch(
+        sources=(
+            f"{SRC}/backtest/runner.py",
+            f"{SRC}/engine/layers/exit.py",
+        ),
+        tests=(
+            "tests/test_backtest_runner.py",
+            "tests/test_engine_exit.py",
+            "tests/test_backtest_calibration.py",
+            "tests/test_engine_pipeline.py",
+        ),
+    ),
+    # 卡 7-6：L8 之后的赚赔比（R:R）闸门
+    # 测试集必须覆盖 pipeline 调用的每一层（漏掉谁，谁的断言就不在选中范围里 → 假幸存）：
+    # 首次跑时只因少了 fragility/fuel/trend/market_state 四个文件，_fragility_label 的 9 个
+    # 变异体全部"幸存"（其实 tests/test_engine_fragility.py 里有精确断言）。
+    "batch26": Batch(
+        sources=(f"{SRC}/engine/pipeline.py",),
+        tests=(
+            "tests/test_engine_pipeline.py",
+            "tests/test_engine_fragility.py",
+            "tests/test_fuel_structure.py",
+            "tests/test_engine_trend.py",
+            "tests/test_engine_market_state.py",
+            "tests/test_backtest_calibration.py",
+        ),
+    ),
 }
 
 

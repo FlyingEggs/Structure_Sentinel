@@ -1,0 +1,233 @@
+{
+  "meta": {
+    "atr_multiplier": "3",
+    "commission_bps": "4",
+    "data": "data/history/btc_1h.csv",
+    "data_sha256": "2ce44f6d4c2a3a48465dd14b238f8158cb06f3d0d1442cd97697fe3a6d95293f",
+    "first": "2022-12-01T00:00:00+00:00",
+    "instrument": "btc",
+    "last": "2026-12-16T00:00:00+00:00",
+    "rows": "35424",
+    "span_days": "1476.00",
+    "spread_bps": "2",
+    "stop_distance_pct": "0.02",
+    "stop_method": "ATR"
+  },
+  "report": {
+    "audit_verdict": "PASS",
+    "chosen": [
+      [
+        "min_reward_risk",
+        2.0
+      ],
+      [
+        "trail_trigger_r",
+        1.0
+      ]
+    ],
+    "in_sample": {
+      "expectancy": 0.008149884606531708,
+      "final_equity": 104.18904068775714,
+      "max_drawdown": 0.03459414386451057,
+      "profit_factor": 1.0705949547371525,
+      "trades": 514,
+      "win_rate": 0.4961089494163424
+    },
+    "out_of_sample": {
+      "expectancy": 0.018089108602180153,
+      "final_equity": 102.3877623354877,
+      "max_drawdown": 0.037397482356574245,
+      "profit_factor": 1.1753404848256757,
+      "trades": 132,
+      "win_rate": 0.5454545454545454
+    },
+    "reasons": [
+      "PROFIT_FACTOR_BELOW_1_5"
+    ],
+    "rows": [
+      {
+        "in_sample": {
+          "expectancy": -0.012661002022804867,
+          "final_equity": 92.55533081059082,
+          "max_drawdown": 0.09181780815448078,
+          "profit_factor": 0.8949869127120825,
+          "trades": 588,
+          "win_rate": 0.46258503401360546
+        },
+        "overrides": [
+          [
+            "min_reward_risk",
+            1.0
+          ],
+          [
+            "trail_trigger_r",
+            0.0
+          ]
+        ]
+      },
+      {
+        "in_sample": {
+          "expectancy": -0.006266617735829322,
+          "final_equity": 96.146030092465,
+          "max_drawdown": 0.07665369566627357,
+          "profit_factor": 0.9454199582087692,
+          "trades": 615,
+          "win_rate": 0.4894308943089431
+        },
+        "overrides": [
+          [
+            "min_reward_risk",
+            1.0
+          ],
+          [
+            "trail_trigger_r",
+            1.0
+          ]
+        ]
+      },
+      {
+        "in_sample": {
+          "expectancy": -0.012661002022804867,
+          "final_equity": 92.55533081059082,
+          "max_drawdown": 0.09181780815448078,
+          "profit_factor": 0.8949869127120825,
+          "trades": 588,
+          "win_rate": 0.46258503401360546
+        },
+        "overrides": [
+          [
+            "min_reward_risk",
+            1.0
+          ],
+          [
+            "trail_trigger_r",
+            2.0
+          ]
+        ]
+      },
+      {
+        "in_sample": {
+          "expectancy": -0.007079441653474327,
+          "final_equity": 96.53815303145096,
+          "max_drawdown": 0.048980150956454804,
+          "profit_factor": 0.9475842684455534,
+          "trades": 489,
+          "win_rate": 0.4049079754601227
+        },
+        "overrides": [
+          [
+            "min_reward_risk",
+            1.5
+          ],
+          [
+            "trail_trigger_r",
+            0.0
+          ]
+        ]
+      },
+      {
+        "in_sample": {
+          "expectancy": 0.007707536164790405,
+          "final_equity": 104.24685242679962,
+          "max_drawdown": 0.04277625258112906,
+          "profit_factor": 1.0670820611727914,
+          "trades": 551,
+          "win_rate": 0.49909255898366606
+        },
+        "overrides": [
+          [
+            "min_reward_risk",
+            1.5
+          ],
+          [
+            "trail_trigger_r",
+            1.0
+          ]
+        ]
+      },
+      {
+        "in_sample": {
+          "expectancy": -0.007079441653474327,
+          "final_equity": 96.53815303145096,
+          "max_drawdown": 0.048980150956454804,
+          "profit_factor": 0.9475842684455534,
+          "trades": 489,
+          "win_rate": 0.4049079754601227
+        },
+        "overrides": [
+          [
+            "min_reward_risk",
+            1.5
+          ],
+          [
+            "trail_trigger_r",
+            2.0
+          ]
+        ]
+      },
+      {
+        "in_sample": {
+          "expectancy": -0.00790646412403175,
+          "final_equity": 96.46581053655787,
+          "max_drawdown": 0.04783436054247571,
+          "profit_factor": 0.944237163952152,
+          "trades": 447,
+          "win_rate": 0.378076062639821
+        },
+        "overrides": [
+          [
+            "min_reward_risk",
+            2.0
+          ],
+          [
+            "trail_trigger_r",
+            0.0
+          ]
+        ]
+      },
+      {
+        "in_sample": {
+          "expectancy": 0.008149884606531708,
+          "final_equity": 104.18904068775714,
+          "max_drawdown": 0.03459414386451057,
+          "profit_factor": 1.0705949547371525,
+          "trades": 514,
+          "win_rate": 0.4961089494163424
+        },
+        "overrides": [
+          [
+            "min_reward_risk",
+            2.0
+          ],
+          [
+            "trail_trigger_r",
+            1.0
+          ]
+        ]
+      },
+      {
+        "in_sample": {
+          "expectancy": -0.005206563214850645,
+          "final_equity": 97.65704655331726,
+          "max_drawdown": 0.05398640743443685,
+          "profit_factor": 0.963060347558771,
+          "trades": 450,
+          "win_rate": 0.3844444444444444
+        },
+        "overrides": [
+          [
+            "min_reward_risk",
+            2.0
+          ],
+          [
+            "trail_trigger_r",
+            2.0
+          ]
+        ]
+      }
+    ],
+    "span_days": 1476.0,
+    "thresholds_hash": "8ce188531fa3156288477856e5d278d8f95a4e629a5aedd67b567605c30e33e2",
+    "verdict": "FAIL"
+  }
+}

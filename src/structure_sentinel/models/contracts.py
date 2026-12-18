@@ -421,7 +421,13 @@ class CostModel:
 
 @dataclass(frozen=True, slots=True)
 class TradeOutcome:
-    """一笔回测成交的完整生命周期：入场、出场、成本后收益与原因。"""
+    """一笔回测成交的完整生命周期：入场、出场、成本后收益与原因。
+
+    卡 7-10（分批止盈）：`partial_fraction` / `partial_price` 是**第一批**落袋的比例与成交价；
+    `exit_price` / `exit_time` / `exit_reason` 永远描述**剩余腿**；`gross_return` 是两条腿的加权毛收益
+    （`f × r_partial + (1 − f) × r_rest`）。没分批时两字段取默认值（`0.0` / `None`）——**带默认值**是为了
+    不破坏既有构造点与「关闭即恒等」。
+    """
 
     symbol: str
     direction: Direction
@@ -436,6 +442,8 @@ class TradeOutcome:
     net_return: float
     exit_reason: str
     holding_days: float
+    partial_fraction: float = 0.0
+    partial_price: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -2,6 +2,31 @@
 
 本目录存放**你自己准备好的**历史行情，回测链路只读不抓。
 
+## 0. 怎么拿到数据（卡 7-5）
+
+仓里**不放**历史 CSV（`.gitignore` 忽略 `data/history/*.csv`）：可复算性靠
+「下载命令 + 数据指纹 + 报表」，而不是把几 MB 数据塞进 git。
+
+```bash
+# 1) 下载（Binance 公共端点，无需 key；分页按 startTime 递进，写前校验严格递增）
+uv run python scripts/fetch_history.py --symbol BTCUSDT --interval 1h \
+    --start 2022-12-01 --end 2026-12-16 --out data/history/btc_1h.csv
+# stdout: rows=… first=… last=… span_days=… sha256=…   ← 指纹抄进报表
+
+# 2) 回测（清算区由逐 bar 尾随窗口现算，禁止前视）
+uv run python scripts/run_backtest.py --data data/history/btc_1h.csv \
+    --zones-from-bars --spread-bps 2 --commission-bps 4 --audit
+
+# 3) 首轮阈值校准（样本内选优 + 样本外判定 §10.3）
+uv run python scripts/calibrate.py --data data/history/btc_1h.csv --instrument btc \
+    --spread-bps 2 --commission-bps 4 \
+    --report docs/reports/card-7-5-btc-1h-calibration
+```
+
+两次运行的口径差异（卡 7-5 D3）：``run_backtest.py`` 现在把每根 bar 的 ``EngineInput.bars``
+裁成**定长尾随窗口**（默认 200 根，≥ 2×ADX(14)=28），所以 L6 的成交量均值基线是「近 200 根」，
+不再是「从头到当前」；换来的是 O(n·w) 内存（旧写法 5 年 1h 约 9.6 亿个对象）。
+
 ## 1. 文件与命令
 
 ```bash

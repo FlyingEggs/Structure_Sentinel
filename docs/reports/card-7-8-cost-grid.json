@@ -1,0 +1,4 @@
+{
+  "min_reward_risk": [1.5],
+  "trail_trigger_r": [1.0]
+}
