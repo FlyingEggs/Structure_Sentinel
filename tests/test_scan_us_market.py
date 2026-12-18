@@ -1,4 +1,4 @@
-"""卡 8-4：`scripts/scan_us_market.py` —— 美股市值 Top-N 扫描 / 轮询（离线替身）。"""
+"""卡 8-4 + 8-5：`scripts/scan_us_market.py` —— 美股市值 Top-N 扫描 / 轮询（离线替身）。"""
 
 from __future__ import annotations
 
@@ -17,6 +17,12 @@ from structure_sentinel.services.sources.eastmoney_us import (
     DEFAULT_KLINE_URL,
     DEFAULT_RANK_URL,
 )
+from structure_sentinel.services.sources.sec_edgar import (
+    DEFAULT_TICKERS_URL as SEC_URL,
+)
+from structure_sentinel.services.sources.sina_us import (
+    DEFAULT_BASE_URL as SINA_URL,
+)
 from structure_sentinel.services.sources.tencent_us import (
     DEFAULT_BASE_URL as TENCENT_URL,
 )
@@ -30,6 +36,20 @@ RANK_ROWS: tuple[dict[str, Any], ...] = (
     {"f12": "MSFT", "f13": 105, "f14": "微软", "f20": 2000.0},
     {"f12": "JPM", "f13": 106, "f14": "摩根大通", "f20": 1000.0},
 )
+SEC_FIELDS: list[str] = ["cik", "name", "ticker", "exchange"]
+SEC_ROWS: list[list[Any]] = [
+    [320193, "Apple Inc.", "AAPL", "Nasdaq"],
+    [789019, "Microsoft Corp", "MSFT", "Nasdaq"],
+    [19617, "JPMorgan Chase & Co", "JPM", "NYSE"],
+]
+# 造 SEC 多 ticker / 多类别样本（卡 8-5）：UBS AG 的 ETN 与 Alphabet 的两类股
+SEC_MULTI_ROWS: list[list[Any]] = [
+    *SEC_ROWS,
+    [1114446, "UBS AG", "MLPR", "NYSE"],
+    [1114446, "UBS AG", "IFED", "NYSE"],
+    [1652044, "Alphabet Inc.", "GOOGL", "Nasdaq"],
+    [1652044, "Alphabet Inc.", "GOOG", "Nasdaq"],
+]
 
 
 def _daily_rows(count: int) -> list[str]:
@@ -46,14 +66,19 @@ def _daily_rows(count: int) -> list[str]:
 
 
 class _FakeTransport:
-    """按 URL 分发：东财排名分页 / 东财 kline / 腾讯 kline；可注入失败。"""
+    """按 URL 分发：东财排名分页 / 东财 kline / 腾讯 kline / 新浪日线 / SEC 代码表。"""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913  # reason: 离线替身逐维注入失败点（东财/腾讯/新浪/SEC），便于单测各分支
         self,
         *,
         fail_symbols: tuple[str, ...] = (),
         em_fail_symbols: tuple[str, ...] = (),
         fail_rank_calls: int = 0,
+        rank_rows: tuple[dict[str, Any], ...] = RANK_ROWS,
+        sec_rows: list[list[Any]] | None = None,
+        sec_fail: bool = False,
+        sina_fail_symbols: tuple[str, ...] = (),
+        tencent_empty_symbols: tuple[str, ...] = (),
     ) -> None:
         self._klines = _daily_rows(BARS)
         self._tencent_rows: dict[str, list[list[str]]] = {
@@ -62,8 +87,14 @@ class _FakeTransport:
         self._fail = set(fail_symbols)
         self._em_fail = set(em_fail_symbols)
         self._fail_rank_calls = fail_rank_calls
+        self._rank_rows = rank_rows
+        self._sec_rows = SEC_ROWS if sec_rows is None else sec_rows
+        self._sec_fail = sec_fail
+        self._sina_fail = set(sina_fail_symbols)
+        self._tencent_empty = set(tencent_empty_symbols)
         self.rank_calls = 0
         self.calls: list[tuple[str, dict[str, str]]] = []
+        self.headers_log: list[dict[str, str]] = []
 
     def get_json(
         self,
@@ -73,11 +104,12 @@ class _FakeTransport:
         headers: Mapping[str, str],
     ) -> Mapping[str, Any]:
         self.calls.append((url, dict(params)))
+        self.headers_log.append(dict(headers))
         if url == DEFAULT_RANK_URL:
             self.rank_calls += 1
             if self.rank_calls <= self._fail_rank_calls:
                 raise DataSourceError("fake: 排名挂")
-            rows = list(RANK_ROWS) if int(params["pn"]) == 1 else []
+            rows = list(self._rank_rows) if int(params["pn"]) == 1 else []
             return {"data": {"total": len(rows), "diff": rows}}
         if url == DEFAULT_KLINE_URL:
             symbol = params["secid"].split(".", 1)[1]
@@ -89,8 +121,39 @@ class _FakeTransport:
             symbol = code[2:].rsplit(".", 1)[0]
             if symbol in self._fail:
                 raise DataSourceError(f"fake: 腾讯挂掉 {symbol}")
+            if symbol in self._tencent_empty:
+                return {"data": {code: {"day": []}}}
             return {"data": {code: {"day": self._tencent_rows.get(symbol, [])}}}
+        if url == SEC_URL:
+            if self._sec_fail:
+                raise DataSourceError("fake: SEC 挂")
+            return {"fields": SEC_FIELDS, "data": self._sec_rows}
         raise DataSourceError(f"unexpected url: {url}")
+
+    def get_json_value(
+        self,
+        url: str,
+        *,
+        params: Mapping[str, str],
+        headers: Mapping[str, str],
+    ) -> Any:
+        self.calls.append((url, dict(params)))
+        if url != SINA_URL:
+            raise DataSourceError(f"unexpected url: {url}")
+        symbol = params["symbol"].replace(".", "_")
+        if symbol in self._fail or symbol in self._sina_fail:
+            raise DataSourceError(f"fake: 新浪挂掉 {symbol}")
+        return [
+            {
+                "d": row.split(",")[0],
+                "o": row.split(",")[1],
+                "h": row.split(",")[3],
+                "l": row.split(",")[4],
+                "c": row.split(",")[2],
+                "v": row.split(",")[5],
+            }
+            for row in self._klines
+        ]
 
 
 def test_scan_prints_decision_and_mcap(capsys: pytest.CaptureFixture[str]) -> None:
@@ -393,6 +456,10 @@ def _trade_row() -> dict[str, object]:
         "macro": "n/a",
         "funding": "n/a",
         "bars_src": "eastmoney",
+        "verify": "ok",
+        "sec_cik": 320193,
+        "sec_exchange": "Nasdaq",
+        "sec_ticker_count": 1,
         "change": "-",
     }
 
@@ -483,7 +550,7 @@ def test_bars_source_eastmoney_does_not_fallback(
 
 
 def test_dual_source_failure_is_reported(capsys: pytest.CaptureFixture[str]) -> None:
-    """双源都失败：ERROR 行里写清两个来源各自的失败原因。"""
+    """多源都失败：ERROR 行里写清每一源各自的失败原因（卡 8-5 三源口径）。"""
     code = scan.main(
         ["--top", str(TOP), "--sleep", "0"],
         transport=_FakeTransport(fail_symbols=("MSFT",)),
@@ -492,9 +559,10 @@ def test_dual_source_failure_is_reported(capsys: pytest.CaptureFixture[str]) -> 
 
     out = capsys.readouterr().out
     assert code == 0
-    assert "日线双源失败" in out
+    assert "日线多源失败" in out
     assert "东财=" in out
     assert "腾讯=" in out
+    assert "新浪=" in out
 
 
 def test_invalid_bars_source_is_rejected() -> None:
@@ -506,3 +574,230 @@ def test_invalid_bars_source_is_rejected() -> None:
             sleep=lambda _: None,
         )
     assert excinfo.value.code == EXIT_INPUT_ERROR
+
+
+# —— 卡 8-5：SEC 校验 / CIK 去重 / 新浪第三源 ————————————————————————————————
+
+
+VERIFY_ROWS: tuple[dict[str, Any], ...] = (
+    {"f12": "GOOGL", "f13": 105, "f14": "谷歌-A", "f20": 3000.0},
+    {"f12": "GOOG", "f13": 105, "f14": "谷歌-C", "f20": 2900.0},
+    {"f12": "MLPR", "f13": 107, "f14": "MLPR", "f20": 1500.0},
+    {"f12": "BRK_A", "f13": 106, "f14": "伯克希尔", "f20": 1200.0},
+    {"f12": "NOPE", "f13": 105, "f14": "不存在", "f20": 100.0},
+)
+VERIFY_SEC_ROWS: list[list[Any]] = [
+    *SEC_MULTI_ROWS,
+    [1067983, "BERKSHIRE HATHAWAY INC", "BRK-A", "NYSE"],
+]
+ALPHABET_CIK = 1652044
+UBS_CIK = 1114446
+BERKSHIRE_CIK = 1067983
+DUAL_CLASS_TICKERS = 2
+
+
+def test_verify_marks_sec_states(capsys: pytest.CaptureFixture[str]) -> None:
+    """`--verify sec`（默认）：多 ticker 发行人 `multi_ticker`、单独代码 `ok`、
+    SEC 无此码 `not_found`；`BRK_A` 按 SEC 连字符代码 `BRK-A` 匹配。"""
+    transport = _FakeTransport(rank_rows=VERIFY_ROWS, sec_rows=VERIFY_SEC_ROWS)
+
+    code = scan.main(
+        ["--top", "5", "--sleep", "0", "--json"],
+        transport=transport,
+        sleep=lambda _: None,
+    )
+
+    rows = {row["symbol"]: row for row in json.loads(capsys.readouterr().out)}
+    assert code == 0
+    assert set(rows) == {"GOOGL", "GOOG", "MLPR", "BRK_A", "NOPE"}
+    assert rows["GOOGL"]["verify"] == "multi_ticker"
+    assert rows["GOOGL"]["sec_cik"] == ALPHABET_CIK
+    assert rows["GOOGL"]["sec_ticker_count"] == DUAL_CLASS_TICKERS
+    assert rows["GOOGL"]["sec_exchange"] == "Nasdaq"
+    assert rows["GOOG"]["verify"] == "multi_ticker"
+    assert rows["MLPR"]["verify"] == "multi_ticker"
+    assert rows["MLPR"]["sec_cik"] == UBS_CIK
+    assert rows["BRK_A"]["verify"] == "ok"
+    assert rows["BRK_A"]["sec_cik"] == BERKSHIRE_CIK
+    assert rows["BRK_A"]["sec_exchange"] == "NYSE"
+    assert rows["BRK_A"]["sec_ticker_count"] == 1
+    assert rows["NOPE"]["verify"] == "not_found"
+    assert rows["NOPE"]["sec_cik"] == "-"
+    assert rows["NOPE"]["sec_exchange"] == "-"
+    assert rows["NOPE"]["sec_ticker_count"] == "-"
+
+
+def test_verify_requests_sec_tickers_contract() -> None:
+    """SEC 代码表只打 1 次，且带 SEC 要求的 UA（含项目名）。"""
+    transport = _FakeTransport()
+
+    scan.main(
+        ["--top", str(TOP), "--sleep", "0"], transport=transport, sleep=lambda _: None
+    )
+
+    sec_positions = [
+        index for index, (url, _) in enumerate(transport.calls) if url == SEC_URL
+    ]
+    assert len(sec_positions) == 1
+    headers = transport.headers_log[sec_positions[0]]
+    assert headers["User-Agent"].startswith("Structure Sentinel")
+    assert headers["Accept"] == "application/json"
+
+
+def test_verify_off_skips_sec_and_marks_off(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`--verify off`：根本不打 SEC，行标 `verify=off` 且 cik 等为 `-`。"""
+    transport = _FakeTransport()
+
+    code = scan.main(
+        ["--top", "1", "--sleep", "0", "--verify", "off", "--json"],
+        transport=transport,
+        sleep=lambda _: None,
+    )
+
+    rows = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert all(url != SEC_URL for url, _ in transport.calls)
+    assert rows[0]["verify"] == "off"
+    assert rows[0]["sec_cik"] == "-"
+    assert rows[0]["sec_exchange"] == "-"
+    assert rows[0]["sec_ticker_count"] == "-"
+
+
+def test_verify_unavailable_when_sec_fails(capsys: pytest.CaptureFixture[str]) -> None:
+    """SEC 取不到：不阻塞扫描，行标 `verify=unavailable`。"""
+    code = scan.main(
+        ["--top", str(TOP), "--sleep", "0", "--json"],
+        transport=_FakeTransport(sec_fail=True),
+        sleep=lambda _: None,
+    )
+
+    rows = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert len(rows) == TOP
+    assert {row["verify"] for row in rows} == {"unavailable"}
+    assert {row["sec_cik"] for row in rows} == {"-"}
+    assert {row["decision"] for row in rows} != {"ERROR"}
+
+
+def test_dedupe_cik_keeps_first_row_per_issuer(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`--dedupe cik`：同一 CIK 只留第一行（市值更大者），其余重排名；AAPL 独立保留。"""
+    rank_rows = (
+        {"f12": "GOOGL", "f13": 105, "f14": "谷歌-A", "f20": 3000.0},
+        {"f12": "GOOG", "f13": 105, "f14": "谷歌-C", "f20": 2900.0},
+        {"f12": "AAPL", "f13": 105, "f14": "苹果", "f20": 2500.0},
+    )
+
+    code = scan.main(
+        ["--top", "3", "--sleep", "0", "--dedupe", "cik", "--json"],
+        transport=_FakeTransport(rank_rows=rank_rows, sec_rows=SEC_MULTI_ROWS),
+        sleep=lambda _: None,
+    )
+
+    rows = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert [row["symbol"] for row in rows] == ["GOOGL", "AAPL"]
+    assert [row["rank"] for row in rows] == [1, 2]
+
+
+def test_dedupe_keeps_rows_without_sec_match(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """取不到 CIK 的行（`not_found`/`unavailable`）各自保留，不被去重吞掉。"""
+    rank_rows = (
+        {"f12": "NOPE", "f13": 105, "f14": "不存在一", "f20": 3000.0},
+        {"f12": "NOPE2", "f13": 105, "f14": "不存在二", "f20": 2000.0},
+    )
+
+    code = scan.main(
+        ["--top", "2", "--sleep", "0", "--dedupe", "cik", "--json"],
+        transport=_FakeTransport(rank_rows=rank_rows),
+        sleep=lambda _: None,
+    )
+
+    rows = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert [row["symbol"] for row in rows] == ["NOPE", "NOPE2"]
+
+
+def test_bars_source_sina_skips_other_sources(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`--bars-source sina`：只打新浪，不打东财 kline / 腾讯。"""
+    transport = _FakeTransport()
+
+    code = scan.main(
+        ["--top", "1", "--sleep", "0", "--bars-source", "sina"],
+        transport=transport,
+        sleep=lambda _: None,
+    )
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert out.count("bars_src=sina") == 1
+    assert all(url != DEFAULT_KLINE_URL for url, _ in transport.calls)
+    assert all(url != TENCENT_URL for url, _ in transport.calls)
+    assert any(url == SINA_URL for url, _ in transport.calls)
+
+
+def test_auto_skips_tencent_for_amex(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """auto 链：AMEX(107) 腾讯不支持 ⇒ 直接跳过腾讯，东财失败后落新浪。"""
+    rank_rows = ({"f12": "MLPR", "f13": 107, "f14": "MLPR", "f20": 1500.0},)
+    transport = _FakeTransport(rank_rows=rank_rows, em_fail_symbols=("MLPR",))
+
+    code = scan.main(
+        ["--top", "1", "--sleep", "0"], transport=transport, sleep=lambda _: None
+    )
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert out.count("bars_src=sina") == 1
+    assert all(url != TENCENT_URL for url, _ in transport.calls)
+
+
+def test_auto_treats_empty_tencent_bars_as_failure(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """腾讯返回空数组（如 BRK_A）⇒ 视为失败并继续降级新浪，而不是拿 0 根硬跑。"""
+    rank_rows = ({"f12": "BRK_A", "f13": 106, "f14": "伯克希尔", "f20": 1200.0},)
+    transport = _FakeTransport(
+        rank_rows=rank_rows,
+        em_fail_symbols=("BRK_A",),
+        tencent_empty_symbols=("BRK_A",),
+    )
+
+    code = scan.main(
+        ["--top", "1", "--sleep", "0"], transport=transport, sleep=lambda _: None
+    )
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert out.count("bars_src=sina") == 1
+    assert "decision=ERROR" not in out
+
+
+def test_multi_source_failure_lists_each_reason(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """三源全失败：ERROR 行里每一源的原因都在（含腾讯“返回空日线”）。"""
+    transport = _FakeTransport(
+        em_fail_symbols=("MSFT",),
+        tencent_empty_symbols=("MSFT",),
+        sina_fail_symbols=("MSFT",),
+    )
+
+    code = scan.main(
+        ["--top", str(TOP), "--sleep", "0"], transport=transport, sleep=lambda _: None
+    )
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "日线多源失败" in out
+    assert "腾讯=返回空日线" in out
+    assert "新浪=fake: 新浪挂掉 MSFT" in out
+    assert "东财=fake: kline 挂掉 MSFT" in out

@@ -188,6 +188,7 @@ forbidden_modules = ["structure_sentinel.api"]
 name = "判定层（组合辅助除外）不得依赖数据层/适配层"
 type = "forbidden"
 source_modules = [
+    "structure_sentinel.services.anchor",
     "structure_sentinel.services.event_pricing",
     "structure_sentinel.services.fuel_structure",
     "structure_sentinel.services.funding_flow",

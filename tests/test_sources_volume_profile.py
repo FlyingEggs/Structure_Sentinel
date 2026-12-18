@@ -176,6 +176,13 @@ def test_negative_volume_is_ignored() -> None:
     assert zones == (_profile(120.0, 1200.0, "short"),)
 
 
+def test_volume_profile_zones_stay_unknown_fuel_type() -> None:
+    """卡 8-8：成交密集区是代理、不是强平清算 ⇒ 形态必须保持 UNKNOWN（不冒充 FORCED_LIQUIDATION）。"""
+    zones = build_zones(WIDE_BARS, PRICE, bins=BINS, lookback_bars=LOOKBACK)
+
+    assert {zone.fuel_type for zone in zones} == {"UNKNOWN"}
+
+
 @pytest.mark.parametrize(
     ("kwargs", "field"),
     [

@@ -217,6 +217,8 @@ def _zone_of(level: Any, where: str) -> LiquidationZone:
         consumed_ratio=RATIO_MIN,
         quality=_quality_of(_require_ratio(mapping, "open_interest_share", where)),
         source=WALL_SOURCE[kind],
+        # 卡 8-8：GEX 墙是「做市商 Gamma 对冲」形态（不是爆仓强平单）
+        fuel_type="GAMMA_HEDGE",
     )
 
 

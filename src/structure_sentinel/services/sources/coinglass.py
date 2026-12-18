@@ -145,6 +145,8 @@ def _zone_of(level: Any, where: str, price: float) -> LiquidationZone:
         side="short" if level_price > price else "long",
         consumed_ratio=NO_CONSUMED_RATIO,
         top_address_share=_optional_number(mapping, "top_address_share", where),
+        # 卡 8-8：Coinglass 清算热图 = 真「强平清算」形态（不是席位、不是代理）
+        fuel_type="FORCED_LIQUIDATION",
     )
 
 

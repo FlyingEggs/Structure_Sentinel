@@ -20,10 +20,12 @@ from structure_sentinel.models.analysis import (
     Panel,
     ScenarioVerdict,
 )
+from structure_sentinel.models.market import FuelType
 from structure_sentinel.services.panel import (
     _baseline_line,
     _flow_lines,
     _fuel_lines,
+    _fuel_type_line,
     _odds_lines,
     _pct,
     _pricing_lines,
@@ -100,6 +102,7 @@ def test_fuel_lines_are_exact(golden: Panel) -> None:
     """燃料节逐行相等：两档最近区、合计、不对称比、notes、结尾空行。"""
     assert _fuel_lines(golden) == [
         "【② 燃料结构】",
+        "  - 燃料形态：未标注",
         "  - 上方最近空单清算区 $48,500（距离 0.21%），剩余燃料 $320,000,000",
         "  - 下方最近多单清算区 $48,325（距离 0.15%），剩余燃料 $160,000,000",
         "  - 未消耗燃料合计：上方 $1,230,000,000 / 下方 $901,000,000",
@@ -118,11 +121,53 @@ def test_fuel_lines_empty_says_no_fuel_twice(golden: Panel) -> None:
     """没有未消耗燃料时：上下两档都要明说"无未消耗燃料"，合计写 $0。"""
     assert _fuel_lines(replace(golden, fuel=EMPTY_FUEL)) == [
         "【② 燃料结构】",
+        "  - 燃料形态：未标注",
         "  - 上方最近空单清算区：无未消耗燃料",
         "  - 下方最近多单清算区：无未消耗燃料",
         "  - 未消耗燃料合计：上方 $0 / 下方 $0",
         "",
     ]
+
+
+@pytest.mark.parametrize(
+    ("fuel_type", "expected"),
+    [
+        ("UNKNOWN", "  - 燃料形态：未标注"),
+        ("FORCED_LIQUIDATION", "  - 燃料形态：强平清算（被动强平单）"),
+        ("GAMMA_HEDGE", "  - 燃料形态：做市商 Gamma 对冲（GEX 墙）"),
+        ("SEAT_SQUEEZE", "  - 燃料形态：席位/持仓驱动"),
+        ("PASSIVE_FLOW", "  - 燃料形态：被动资金流（指数/ETF 再平衡）"),
+    ],
+)
+def test_fuel_type_line_labels_are_exact(fuel_type: FuelType, expected: str) -> None:
+    """卡 8-8：五态中文标签逐字钉死（中性文案，不含买卖/仓位指令词）。"""
+    fuel = replace(EMPTY_FUEL, fuel_type=fuel_type)
+
+    assert _fuel_type_line(fuel) == expected
+
+
+def test_fuel_type_line_shows_negative_gamma_and_inversion() -> None:
+    """非 UNKNOWN 的 gamma regime 与反转标记都要追加（顺序固定）。"""
+    fuel = replace(
+        EMPTY_FUEL,
+        fuel_type="GAMMA_HEDGE",
+        gamma_regime="NEGATIVE",
+        resistance_inverted=True,
+    )
+
+    assert _fuel_type_line(fuel) == (
+        "  - 燃料形态：做市商 Gamma 对冲（GEX 墙）"
+        "（gamma_regime=NEGATIVE，上方墙按加速触发位解读）"
+    )
+
+
+def test_fuel_type_line_shows_positive_gamma_without_inversion() -> None:
+    """正 Gamma 只显示 regime，不带反转说明（反转只在负 Gamma + GAMMA_HEDGE 出现）。"""
+    fuel = replace(EMPTY_FUEL, fuel_type="GAMMA_HEDGE", gamma_regime="POSITIVE")
+
+    assert _fuel_type_line(fuel) == (
+        "  - 燃料形态：做市商 Gamma 对冲（GEX 墙）（gamma_regime=POSITIVE）"
+    )
 
 
 @pytest.mark.parametrize("proxy_side", ["above", "below", "both"])
@@ -155,10 +200,11 @@ def test_fuel_lines_titles_follow_the_actual_zone_source(
 
     lines = _fuel_lines(proxied)
 
-    assert lines[1] == (
+    assert lines[1] == "  - 燃料形态：未标注"
+    assert lines[2] == (
         "  - 上方最近成交密集带 $48,500（距离 0.21%），剩余燃料 $320,000,000"
     )
-    assert lines[2] == (
+    assert lines[3] == (
         "  - 下方最近成交密集带 $48,325（距离 0.15%），剩余燃料 $160,000,000"
     )
 

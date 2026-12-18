@@ -99,6 +99,7 @@ def test_seat_zone_carries_quality_and_source() -> None:
     assert zone.quality == "HIGH"
     assert zone.source == "cftc_net_long"
     assert zone.side == "long"
+    assert zone.fuel_type == "SEAT_SQUEEZE"
 
 
 def test_seat_zone_without_concentration_defaults_to_medium() -> None:

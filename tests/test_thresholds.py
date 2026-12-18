@@ -47,3 +47,27 @@ def test_empty_overrides_return_defaults(
 ) -> None:
     """空覆盖直接返回默认阈值对象，不再构造新实例。"""
     assert resolve_thresholds(overrides) is DEFAULT_THRESHOLDS
+
+
+def test_gamma_and_anchor_thresholds_are_overridable() -> None:
+    """卡 8-7 新增的 7 个阈值全部可被覆盖（默认中性、拼写靠 THRESHOLD_NAMES 兜底）。"""
+    resolved = resolve_thresholds(
+        {
+            "gamma_positive_wall_factor": 0.5,
+            "gamma_negative_wall_factor": 2.0,
+            "anchor_valuation_cheap_below": 10.0,
+            "anchor_valuation_expensive_above": 90.0,
+            "anchor_conflict_odds_multiplier": 1.5,
+            "anchor_conflict_position_multiplier": 0.5,
+            "spiral_position_multiplier": 0.5,
+        }
+    )
+
+    assert resolved.gamma_positive_wall_factor == pytest.approx(0.5)
+    assert resolved.gamma_negative_wall_factor == pytest.approx(2.0)
+    assert resolved.anchor_valuation_cheap_below == pytest.approx(10.0)
+    assert resolved.anchor_valuation_expensive_above == pytest.approx(90.0)
+    assert resolved.anchor_conflict_odds_multiplier == pytest.approx(1.5)
+    assert resolved.anchor_conflict_position_multiplier == pytest.approx(0.5)
+    assert resolved.spiral_position_multiplier == pytest.approx(0.5)
+    assert resolved.odds_threshold == DEFAULT_THRESHOLDS.odds_threshold

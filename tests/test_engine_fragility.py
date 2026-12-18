@@ -297,6 +297,40 @@ def test_thresholds_are_configurable() -> None:
     assert evaluate_fragility(HIGH, stricter).label == STABLE
 
 
+def test_spiral_trigger_only_sets_flag_at_default_multiplier() -> None:
+    """卡 8-7：默认 `spiral_position_multiplier=1.0` → 只打 spiral 标记，标签与乘数不变。"""
+    baseline = evaluate_fragility(BENIGN)
+    result = evaluate_fragility(replace(BENIGN, spiral_trigger=True))
+
+    assert result == FragilityResult(
+        label=STABLE,
+        position_multiplier=1.0,
+        assessed=True,
+        reason=OK,
+        spiral=True,
+    )
+    assert baseline.spiral is False
+    assert evaluate_fragility(replace(BENIGN, spiral_trigger=False)) == baseline
+
+
+def test_spiral_trigger_scales_multiplier_from_thresholds() -> None:
+    """覆盖 `spiral_position_multiplier` 后螺旋按比例缩敞口，标签不变（只降仓，不改方向）。"""
+    thresholds = replace(DEFAULT_THRESHOLDS, spiral_position_multiplier=0.5)
+
+    result = evaluate_fragility(replace(HIGH, spiral_trigger=True), thresholds)
+
+    assert result.label == HIGH_FRAGILE
+    assert result.spiral is True
+    assert result.position_multiplier == pytest.approx(0.25)
+    assert result.assessed is True
+    assert result.reason == COMPRESSION_AND_CROWDING
+
+
+def test_spiral_trigger_on_missing_input_is_false() -> None:
+    """整体缺输入（None）时没有 spiral 可言：spiral=False（不猜）。"""
+    assert evaluate_fragility(None).spiral is False
+
+
 # —— 边界：不做方向否决（架构测试） ——
 
 

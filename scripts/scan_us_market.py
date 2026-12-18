@@ -1,20 +1,24 @@
-"""东方财富美股「总市值 Top-N」多空结构快照 / 轮询（卡 8-4，零 API key）。
+"""东方财富美股「总市值 Top-N」多空结构快照 / 轮询（卡 8-5 加固，零 API key）。
 
 用法：
     uv run python scripts/scan_us_market.py --top 100
     uv run python scripts/scan_us_market.py --top 100 --json
     uv run python scripts/scan_us_market.py --loop-hours 1 --state data/scan_watch_us.json
+    uv run python scripts/scan_us_market.py --top 100 --bars-source sina --dedupe cik
 
-口径（卡 8-4 D1..D9）：
+口径（卡 8-4 D1..D10 + 卡 8-5 D11..D13）：
 - **排名**来自东方财富美股列表（`push2.eastmoney.com/api/qt/clist/get`，`fs=m:105,m:106,m:107`，
   `fid=f20` 按总市值降序，`pz=100` 分页）——`f13` 市场码 105=NASDAQ / 106=NYSE / 107=AMEX；
 - **不剔除**双重股权（GOOGL/GOOG、BRK_A/BRK_B）与 ADR：东财列出的每个代码都按独立可交易线计数；
-- **日线**来自东财 kline（`klt=101`、`fqt=1`，列序 `日期,开盘,收盘,最高,最低,成交量,成交额`）；
-  时间戳约定 `<date>T00:00:00+00:00`（日线只有日期粒度）；
+  卡 8-5 用 **SEC 官方代码表**逐行校验（`--verify sec` 默认开）并标注
+  `verify=ok|multi_ticker|not_found|unavailable|off` + `sec_cik`/`sec_exchange`/`sec_ticker_count`；
+  `--dedupe cik` 可按 CIK 合并同一发行人的多行（默认 `none`，与卡 8-4 行为一致）；
+- **日线**（卡 8-5 D12）：`--bars-source auto`（默认）= 东财 → 腾讯（仅 105/106）→ **新浪**；
+  行内 `bars_src` 记实际来源；三源全失败才记 `ERROR`，消息里写清每一源各自的原因；
 - **判定**：最近 `--bars` 根日线 → `build_engine_inputs(zones_from_bars=True)[-1]` → `run_pipeline`；
   参数用 4-5 的 `us_params`（`US_STOCK`、2x、1.5% 止损）；
 - **轮询（同 8-3）**：`--loop-hours`/`--max-rounds`/`--state`；行带 `change`（`-`/`NEW`/`TO_TRADE`/`TO_<decision>`），
-  `TO_TRADE` 打 `# ALERT`；每轮重取市值榜；
+  `TO_TRADE` 打 `# ALERT`；每轮重取市值榜；`--json` 与 `--loop-hours` 互斥；
 - **缺数据如实标注**：`gex=n/a`（GEX 无免费真实源）、`etf=n/a`（ETF 流向同）、`macro=n/a`、`funding=n/a`、
   `fuel=volume_profile(proxy)`（成交密集区代理，不是清算热图）。
 
@@ -31,7 +35,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from structure_sentinel.engine.pipeline import run_pipeline
 from structure_sentinel.models.contracts import Bar
@@ -44,8 +48,17 @@ from structure_sentinel.services.sources.eastmoney_us import (
     UsDailyRow,
     UsRankRow,
 )
-from structure_sentinel.services.sources.http import HttpTransport, HttpxTransport
-from structure_sentinel.services.sources.tencent_us import TencentUsClient
+from structure_sentinel.services.sources.http import (
+    HttpTransport,
+    HttpValueTransport,
+    HttpxTransport,
+)
+from structure_sentinel.services.sources.sec_edgar import SecEdgarClient, SecTickerRow
+from structure_sentinel.services.sources.sina_us import SinaUsClient
+from structure_sentinel.services.sources.tencent_us import (
+    SUFFIX_BY_MARKET,
+    TencentUsClient,
+)
 from structure_sentinel.services.thresholds import DEFAULT_THRESHOLDS
 
 EXIT_OK = 0
@@ -54,7 +67,21 @@ MARKET_NAMES: dict[int, str] = {105: "NASDAQ", 106: "NYSE", 107: "AMEX"}
 DEFAULT_TOP = 100
 DEFAULT_BARS = 250
 DEFAULT_BARS_SOURCE = "auto"
-BARS_SOURCE_CHOICES: tuple[str, ...] = ("auto", "eastmoney", "tencent")
+SOURCE_AUTO = "auto"
+SOURCE_EASTMONEY = "eastmoney"
+SOURCE_TENCENT = "tencent"
+SOURCE_SINA = "sina"
+BARS_SOURCE_CHOICES: tuple[str, ...] = (
+    SOURCE_AUTO,
+    SOURCE_EASTMONEY,
+    SOURCE_TENCENT,
+    SOURCE_SINA,
+)
+SOURCE_LABELS: dict[str, str] = {
+    SOURCE_EASTMONEY: "东财",
+    SOURCE_TENCENT: "腾讯",
+    SOURCE_SINA: "新浪",
+}
 # 至少要 168 根（volume_profile 回看）+ 余量，否则 L3 代理会退化
 MIN_BARS = 200
 DEFAULT_SLEEP_S = 0.3
@@ -67,9 +94,25 @@ NEW_MARK = "NEW"
 TO_TRADE = "TO_TRADE"
 TRADE_DECISION = "TRADE"
 ERROR_DECISION = "ERROR"
+NO_VALUE = "-"
 # 状态文件（同 8-3 D4）
 STATE_VERSION = 1
 TMP_SUFFIX = ".tmp"
+# SEC 校验（卡 8-5 D11）
+DEFAULT_VERIFY = "sec"
+VERIFY_CHOICES: tuple[str, ...] = ("sec", "off")
+VERIFY_OFF = "off"
+VERIFY_OK = "ok"
+VERIFY_MULTI_TICKER = "multi_ticker"
+VERIFY_NOT_FOUND = "not_found"
+VERIFY_UNAVAILABLE = "unavailable"
+# CIK 去重（卡 8-5 D11）
+DEFAULT_DEDUPE = "none"
+DEDUPE_CHOICES: tuple[str, ...] = ("none", "cik")
+DEDUPE_CIK = "cik"
+# 多源失败文案（卡 8-5 D12）
+BARS_MULTI_FAILURE = "日线多源失败："
+BARS_EMPTY = "返回空日线"
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,10 +135,12 @@ class RoundOutcome:
 
 @dataclass(frozen=True, slots=True)
 class Sources:
-    """日线双源：东财优先、腾讯降级（卡 8-4 D10）。"""
+    """四类数据源：排名（东财）+ 日线三源（东财 / 腾讯 / 新浪）+ SEC 校验（卡 8-5）。"""
 
     eastmoney: EastmoneyUsClient
     tencent: TencentUsClient
+    sina: SinaUsClient
+    sec: SecEdgarClient
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,11 +150,24 @@ class ScanOptions:
     bars: int
     as_of: date
     bars_source: str
+    verify: str
+
+
+@dataclass(frozen=True, slots=True)
+class SecIndex:
+    """SEC 官方代码表的两种索引：按代码查 CIK + 每个 CIK 名下有几个 ticker（卡 8-5 D11）。"""
+
+    by_ticker: Mapping[str, SecTickerRow]
+    tickers_per_cik: Mapping[int, int]
+
+
+class _ScanTransport(HttpTransport, HttpValueTransport, Protocol):
+    """扫描脚本需要的传输端口：既能取 JSON 对象（东财/腾讯/SEC），也能取 JSON 数组（新浪）。"""
 
 
 def _parse(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="东方财富美股「总市值 Top-N」多空快照 / 轮询（卡 8-4）"
+        description="东方财富美股「总市值 Top-N」多空快照 / 轮询（卡 8-5）"
     )
     parser.add_argument(
         "--top", type=int, default=DEFAULT_TOP, help="取总市值前 N（默认 100）"
@@ -130,7 +188,21 @@ def _parse(argv: Sequence[str]) -> argparse.Namespace:
         "--bars-source",
         default=DEFAULT_BARS_SOURCE,
         choices=BARS_SOURCE_CHOICES,
-        help="日线来源：auto=东财优先腾讯降级 / eastmoney=只用东财 / tencent=只用腾讯",
+        help=(
+            "日线来源：auto=东财→腾讯(仅 105/106)→新浪 / eastmoney / tencent / sina（单源）"
+        ),
+    )
+    parser.add_argument(
+        "--verify",
+        default=DEFAULT_VERIFY,
+        choices=VERIFY_CHOICES,
+        help="SEC 官方代码表校验：sec=校验并标注（默认）/ off=不校验",
+    )
+    parser.add_argument(
+        "--dedupe",
+        default=DEFAULT_DEDUPE,
+        choices=DEDUPE_CHOICES,
+        help="按 SEC CIK 合并同一发行人的多行：none=不去重（默认）/ cik=只留市值最大的一行",
     )
     parser.add_argument(
         "--json", action="store_true", help="输出 JSON（行数组，仅单轮）"
@@ -179,14 +251,17 @@ def _utcnow() -> datetime:
 def main(
     argv: Sequence[str] | None = None,
     *,
-    transport: HttpTransport | None = None,
+    transport: _ScanTransport | None = None,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], datetime] = _utcnow,
 ) -> int:
     args = _parse(sys.argv[1:] if argv is None else argv)
     shared = transport if transport is not None else HttpxTransport()
     sources = Sources(
-        eastmoney=EastmoneyUsClient(shared), tencent=TencentUsClient(shared)
+        eastmoney=EastmoneyUsClient(shared),
+        tencent=TencentUsClient(shared),
+        sina=SinaUsClient(shared),
+        sec=SecEdgarClient(shared),
     )
     state_path = Path(args.state) if args.state is not None else None
     try:
@@ -292,23 +367,31 @@ def _scan_round(
     sleep: Callable[[float], None],
     moment: datetime,
 ) -> list[dict[str, object]]:
-    """跑一轮：每轮重取市值榜（D9）→ 逐个 symbol 判定；元数据失败向上抛给 `main`。"""
+    """跑一轮：每轮重取市值榜（D9）→ SEC 校验（D11，失败降级）→ 去重 → 逐 symbol 判定。"""
     options = ScanOptions(
         bars=args.bars,
         as_of=moment.astimezone(timezone.utc).date(),
         bars_source=str(args.bars_source),
+        verify=str(args.verify),
     )
-    rankings = sources.eastmoney.fetch_rankings(args.top)
+    sec_index = _load_sec_index(sources, options.verify)
+    rankings = _select_candidates(
+        sources.eastmoney.fetch_rankings(args.top), sec_index, args.dedupe
+    )
     rows: list[dict[str, object]] = []
     for index, candidate in enumerate(rankings, start=1):
         if index > 1 and args.sleep > 0.0:
             sleep(args.sleep)
-        rows.append(scan_one(index, candidate, sources, options))
+        rows.append(scan_one(index, candidate, sources, options, sec_index))
     return rows
 
 
 def scan_one(
-    rank: int, candidate: UsRankRow, sources: Sources, options: ScanOptions
+    rank: int,
+    candidate: UsRankRow,
+    sources: Sources,
+    options: ScanOptions,
+    sec_index: SecIndex | None,
 ) -> dict[str, object]:
     """跑一个 symbol 的「最后一根日线」判定；失败不抛出，返回 `decision=ERROR` 的行。"""
     row: dict[str, object] = {
@@ -325,6 +408,7 @@ def scan_one(
         "bars_src": NO_CHANGE,
         "change": NO_CHANGE,
     }
+    row.update(_verify_fields(candidate.symbol, options.verify, sec_index))
     try:
         daily, bars_src = _fetch_bars(sources, candidate, options)
         row["bars_src"] = bars_src
@@ -356,31 +440,117 @@ def scan_one(
 def _fetch_bars(
     sources: Sources, candidate: UsRankRow, options: ScanOptions
 ) -> tuple[tuple[UsDailyRow, ...], str]:
-    """按 `--bars-source` 取日线：auto = 东财优先、失败降级腾讯（D10）；返回（日线, 实际来源）。"""
-    east = sources.eastmoney
-    tencent = sources.tencent
-    if options.bars_source == "tencent":
-        rows = tencent.fetch_daily_bars(
-            candidate.symbol, candidate.market, options.bars
-        )
-        return rows, "tencent"
-    try:
-        rows = east.fetch_daily_bars(
-            candidate.symbol, candidate.market, options.bars, as_of=options.as_of
-        )
-        return rows, "eastmoney"
-    except (OSError, DataSourceError) as east_exc:
-        if options.bars_source == "eastmoney":
-            raise
+    """按 `--bars-source` 取日线（D10/D12）：单源强制；auto = 东财 → 腾讯(仅 105/106) → 新浪。"""
+    chain = _source_chain(options.bars_source, candidate.market)
+    if len(chain) == 1:
+        source = chain[0]
+        return _fetch_from(source, sources, candidate, options), source
+    errors: list[str] = []
+    for source in chain:
         try:
-            fallback = tencent.fetch_daily_bars(
+            rows = _fetch_from(source, sources, candidate, options)
+        except (OSError, DataSourceError) as exc:
+            errors.append(f"{SOURCE_LABELS[source]}={exc}")
+            continue
+        if rows:
+            return rows, source
+        errors.append(f"{SOURCE_LABELS[source]}={BARS_EMPTY}")
+    raise DataSourceError(BARS_MULTI_FAILURE + "; ".join(errors))
+
+
+def _source_chain(bars_source: str, market: int) -> tuple[str, ...]:
+    """auto 的来源链：东财总在首位；腾讯只支持 105/106（107 直接跳过，不打无用请求）。"""
+    if bars_source != SOURCE_AUTO:
+        return (bars_source,)
+    chain = [SOURCE_EASTMONEY]
+    if market in SUFFIX_BY_MARKET:
+        chain.append(SOURCE_TENCENT)
+    chain.append(SOURCE_SINA)
+    return tuple(chain)
+
+
+def _fetch_from(
+    source: str, sources: Sources, candidate: UsRankRow, options: ScanOptions
+) -> tuple[UsDailyRow, ...]:
+    """按来源名取一次日线（失败原样抛出，由 `_fetch_bars` 决定是否降级）。"""
+    match source:
+        case s if s == SOURCE_EASTMONEY:
+            return sources.eastmoney.fetch_daily_bars(
+                candidate.symbol, candidate.market, options.bars, as_of=options.as_of
+            )
+        case s if s == SOURCE_TENCENT:
+            return sources.tencent.fetch_daily_bars(
                 candidate.symbol, candidate.market, options.bars
             )
-        except (OSError, DataSourceError) as tencent_exc:
-            raise DataSourceError(
-                f"日线双源失败：东财={east_exc}; 腾讯={tencent_exc}"
-            ) from tencent_exc
-        return fallback, "tencent"
+        case _:
+            return sources.sina.fetch_daily_bars(candidate.symbol, options.bars)
+
+
+def _load_sec_index(sources: Sources, verify: str) -> SecIndex | None:
+    """取 SEC 官方代码表建索引；`--verify off` 或取数失败一律 ``None``（不阻塞扫描）。"""
+    if verify != DEFAULT_VERIFY:
+        return None
+    try:
+        rows = sources.sec.fetch_ticker_exchanges()
+    except (OSError, DataSourceError):
+        return None
+    tickers_per_cik: dict[int, int] = {}
+    for row in rows:
+        tickers_per_cik[row.cik] = tickers_per_cik.get(row.cik, 0) + 1
+    return SecIndex(
+        by_ticker={row.ticker: row for row in rows},
+        tickers_per_cik=tickers_per_cik,
+    )
+
+
+def _sec_lookup_key(symbol: str) -> str:
+    """东财代码 → SEC 代码：下划线换连字符（``BRK_A`` → ``BRK-A``），其余原样大写。"""
+    return symbol.strip().upper().replace("_", "-")
+
+
+def _verify_fields(
+    symbol: str, verify: str, sec_index: SecIndex | None
+) -> dict[str, object]:
+    """SEC 校验字段：`verify` / `sec_cik` / `sec_exchange` / `sec_ticker_count`。"""
+    if verify != DEFAULT_VERIFY:
+        return _verify_row(VERIFY_OFF, None, None)
+    if sec_index is None:
+        return _verify_row(VERIFY_UNAVAILABLE, None, None)
+    found = sec_index.by_ticker.get(_sec_lookup_key(symbol))
+    if found is None:
+        return _verify_row(VERIFY_NOT_FOUND, None, None)
+    count = sec_index.tickers_per_cik.get(found.cik, 0)
+    state = VERIFY_OK if count <= 1 else VERIFY_MULTI_TICKER
+    return _verify_row(state, found, count)
+
+
+def _verify_row(
+    state: str, found: SecTickerRow | None, count: int | None
+) -> dict[str, object]:
+    return {
+        "verify": state,
+        "sec_cik": found.cik if found is not None else NO_VALUE,
+        "sec_exchange": found.exchange if found is not None else NO_VALUE,
+        "sec_ticker_count": count if count is not None else NO_VALUE,
+    }
+
+
+def _select_candidates(
+    rankings: Sequence[UsRankRow], sec_index: SecIndex | None, dedupe: str
+) -> list[UsRankRow]:
+    """`--dedupe cik`：只留每个 CIK 的第一行（东财已按市值降序）；取不到 CIK 的行各自保留。"""
+    if dedupe != DEDUPE_CIK:
+        return list(rankings)
+    seen: set[int] = set()
+    kept: list[UsRankRow] = []
+    for candidate in rankings:
+        cik = _verify_fields(candidate.symbol, DEFAULT_VERIFY, sec_index)["sec_cik"]
+        if isinstance(cik, int):
+            if cik in seen:
+                continue
+            seen.add(cik)
+        kept.append(candidate)
+    return kept
 
 
 def _to_bars(daily: Sequence[UsDailyRow], symbol: str, bars: int) -> tuple[Bar, ...]:
@@ -472,8 +642,8 @@ def _emit_round(
 def _render(outcome: RoundOutcome, *, round_no: int, at: str) -> str:
     lines = [
         f"# round={round_no} at={at}",
-        f"# 卡 8-4 美股扫描：{len(outcome.rows)} 个（东方财富美股列表，按总市值 f20 降序；"
-        "gex/etf/macro/funding 缺、L3=volume_profile 代理）",
+        f"# 卡 8-5 美股扫描：{len(outcome.rows)} 个（东方财富美股列表，按总市值 f20 降序；"
+        "SEC 官方代码表校验 verify=…；gex/etf/macro/funding 缺、L3=volume_profile 代理）",
         "# 注意：待观察池，不是已验证策略（7-x 默认阈值在 BTC 1h 回测 FAIL）",
         *outcome.alerts,
     ]
@@ -482,7 +652,8 @@ def _render(outcome: RoundOutcome, *, round_no: int, at: str) -> str:
             lines.append(
                 f"{row['rank']:>3} {row['symbol']:10s} {row['market']:6s}"
                 f" mcap={_mcap(row)} decision=ERROR error={row.get('error')}"
-                f" bars_src={row['bars_src']} change={row['change']}"
+                f" bars_src={row['bars_src']} verify={row['verify']}"
+                f" cik={row['sec_cik']} change={row['change']}"
             )
             continue
         lines.append(
@@ -492,6 +663,8 @@ def _render(outcome: RoundOutcome, *, round_no: int, at: str) -> str:
             f" odds={row['odds']} rr={row['reward_risk']} fuel={row['fuel']}"
             f" gex={row['gex']} etf={row['etf']} macro={row['macro']}"
             f" funding={row['funding']} bars_src={row['bars_src']}"
+            f" verify={row['verify']} cik={row['sec_cik']}"
+            f" sec_tickers={row['sec_ticker_count']}"
             f" change={row['change']}"
         )
     ok = sum(1 for row in outcome.rows if row.get("decision") != ERROR_DECISION)

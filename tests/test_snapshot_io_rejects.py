@@ -15,6 +15,8 @@ import pytest
 
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.models.market import (
+    FUEL_TYPE_UNKNOWN,
+    FUEL_TYPES,
     RATIO_MAX,
     RATIO_MIN,
     SCENARIO_LABELS,
@@ -80,6 +82,27 @@ def test_zone_side_must_be_known() -> None:
 
     assert error.value.field == "snapshot.zones[0].side"
     assert error.value.detail == f"必须是 {ZONE_SIDES} 之一"
+
+
+@pytest.mark.parametrize("value", ["GAMMA_SQUEEZE", 123, True])
+def test_zone_fuel_type_must_be_known(value: object) -> None:
+    """燃料形态越界/非字符串必须报错（卡 8-6：绝不猜成任一形态）。"""
+    zones = [{**BASE["zones"][0], "fuel_type": value}]
+
+    with pytest.raises(SnapshotValidationError) as error:
+        parse_snapshot(_payload(zones=zones))
+
+    assert error.value.field == "snapshot.zones[0].fuel_type"
+    assert error.value.detail == f"必须是 {FUEL_TYPES} 之一"
+
+
+def test_zone_fuel_type_is_parsed_verbatim() -> None:
+    """合法的 fuel_type 原样落到 Zone（不许被归一化成别的形态）。"""
+    zones = [{**BASE["zones"][0], "fuel_type": "GAMMA_HEDGE"}]
+
+    snapshot = parse_snapshot(_payload(zones=zones))
+
+    assert snapshot.zones[0].fuel_type == "GAMMA_HEDGE"
 
 
 def test_scenario_label_must_be_known() -> None:
@@ -375,11 +398,12 @@ def test_ratio_boundaries_are_inclusive() -> None:
 
 
 def test_optional_zone_fields_use_their_own_defaults() -> None:
-    """consumed_ratio 缺省按 RATIO_MIN；top_address_share 缺省是 None（不是 0）。"""
+    """consumed_ratio 缺省按 RATIO_MIN；top_address_share 缺省是 None；fuel_type 缺省 UNKNOWN。"""
     snapshot = parse_snapshot(_payload(zones=[_drop(ZONE0, "consumed_ratio")]))
 
     assert snapshot.zones[0].consumed_ratio == RATIO_MIN
     assert snapshot.zones[0].top_address_share is None
+    assert snapshot.zones[0].fuel_type == FUEL_TYPE_UNKNOWN
 
 
 def test_event_fields_are_preserved_exactly() -> None:

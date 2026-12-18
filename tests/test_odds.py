@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -10,12 +11,14 @@ from structure_sentinel.models.analysis import (
     FlowLabel,
     FlowVerdict,
     FuelStructure,
+    GammaRegime,
     OddsInputs,
     ScenarioVerdict,
     ZoneView,
 )
 from structure_sentinel.services.fuel_structure import analyze_fuel
 from structure_sentinel.services.odds import (
+    _above_factor,
     _asymmetry,
     _flow_alerts,
     _thrust_density,
@@ -351,3 +354,112 @@ def test_flow_direction_conflict_alerts(
         f"{label_text}标签指向主动买入，但 24 小时价格变化 {change:+.2f}%，"
         "出现矛盾，请人工复核。"
     )
+
+
+# —— 卡 8-7：上方墙按 Gamma regime 的密度乘数（默认中性） ————————————————————————
+
+
+def _gamma_inputs(regime: GammaRegime, zones: tuple[Any, ...]) -> OddsInputs:
+    """只关心燃料形态与 Gamma regime 的第五步输入（其余字段为空）。"""
+    return OddsInputs(
+        price=100.0,
+        change_24h_pct=0.0,
+        pricing=None,
+        fuel=analyze_fuel(zones, price=100.0, gamma_regime=regime),
+        flow=None,
+        scenarios=ScenarioVerdict(None, None, None, ()),
+    )
+
+
+def test_above_factor_is_neutral_for_non_gamma_fuel(make_zone: Any) -> None:
+    """非 GAMMA_HEDGE：乘数恒 1.0（正/负 Gamma 阈值都不生效）。"""
+    fuel = analyze_fuel((make_zone(90.0),), price=100.0, gamma_regime="NEGATIVE")
+    thresholds = Thresholds(
+        gamma_positive_wall_factor=0.5, gamma_negative_wall_factor=2.0
+    )
+
+    assert _above_factor(fuel, thresholds) == pytest.approx(1.0)
+
+
+def test_above_factor_maps_regime_to_thresholds(make_zone: Any) -> None:
+    """GAMMA_HEDGE：POSITIVE/NEGATIVE 各读自己的因子；UNKNOWN 走 1.0。"""
+    hedge = replace(make_zone(90.0), fuel_type="GAMMA_HEDGE")
+    thresholds = Thresholds(
+        gamma_positive_wall_factor=0.5, gamma_negative_wall_factor=2.0
+    )
+
+    def fuel(regime: GammaRegime) -> FuelStructure:
+        return analyze_fuel((hedge,), price=100.0, gamma_regime=regime)
+
+    assert _above_factor(fuel("POSITIVE"), thresholds) == pytest.approx(0.5)
+    assert _above_factor(fuel("NEGATIVE"), thresholds) == pytest.approx(2.0)
+    assert _above_factor(fuel("UNKNOWN"), thresholds) == pytest.approx(1.0)
+
+
+def test_positive_gamma_factor_suppresses_up_side_bias(make_zone: Any) -> None:
+    """正 Gamma + factor 0.5：上方 Call Wall 当压制墙，up_side_heavy 被压成 down_side_heavy。"""
+    zones = (
+        replace(make_zone(101.0, side="short"), fuel_type="GAMMA_HEDGE"),
+        replace(make_zone(90.0, notional_usd=600_000_000.0), fuel_type="GAMMA_HEDGE"),
+    )
+
+    default = assess_odds(_gamma_inputs("POSITIVE", zones), DEFAULT_THRESHOLDS)
+    suppressed = assess_odds(
+        _gamma_inputs("POSITIVE", zones),
+        Thresholds(gamma_positive_wall_factor=0.5),
+    )
+
+    assert default.asymmetry == "up_side_heavy"
+    assert suppressed.asymmetry == "down_side_heavy"
+
+
+def test_negative_gamma_factor_amplifies_up_side(make_zone: Any) -> None:
+    """负 Gamma + factor 3.0：上方 Call Wall 当加速位，down_side_heavy 被放大成 up_side_heavy。"""
+    zones = (
+        replace(make_zone(102.0, side="short"), fuel_type="GAMMA_HEDGE"),
+        replace(make_zone(90.0, notional_usd=1_000_000_000.0), fuel_type="GAMMA_HEDGE"),
+    )
+
+    default = assess_odds(_gamma_inputs("NEGATIVE", zones), DEFAULT_THRESHOLDS)
+    amplified = assess_odds(
+        _gamma_inputs("NEGATIVE", zones),
+        Thresholds(gamma_negative_wall_factor=3.0),
+    )
+
+    assert default.asymmetry == "down_side_heavy"
+    assert amplified.asymmetry == "up_side_heavy"
+
+
+def test_default_thresholds_keep_gamma_hedge_unchanged(make_zone: Any) -> None:
+    """默认阈值（两个 factor 都 1.0）下，GAMMA_HEDGE 的正/负 Gamma 结果一致（默认关闭）。"""
+    zones = (
+        replace(make_zone(101.0, side="short"), fuel_type="GAMMA_HEDGE"),
+        replace(make_zone(90.0, notional_usd=600_000_000.0), fuel_type="GAMMA_HEDGE"),
+    )
+
+    positive = assess_odds(_gamma_inputs("POSITIVE", zones), DEFAULT_THRESHOLDS)
+    negative = assess_odds(_gamma_inputs("NEGATIVE", zones), DEFAULT_THRESHOLDS)
+
+    assert positive.asymmetry == "up_side_heavy"
+    assert negative.asymmetry == "up_side_heavy"
+
+
+def test_asymmetry_up_factor_scales_up_density_only() -> None:
+    """`_asymmetry` 的 `up_factor` 只乘上方密度；默认 1.0 与旧三参调用等价。"""
+    up, down = _view(100.0, 1.0), _view(60.0, 1.0)
+
+    assert _asymmetry(up, down, DEFAULT_THRESHOLDS) == "up_side_heavy"
+    assert _asymmetry(up, down, DEFAULT_THRESHOLDS, up_factor=0.25) == "down_side_heavy"
+
+
+def test_zone_window_alert_message_is_exact(make_zone: Any) -> None:
+    """观察窗口文案逐字钉死（下游日志/面板原样展示；message=None 之类的退化必须被抓）。"""
+    inputs = _inputs(make_zone, price=100.0, zones=(make_zone(101.0, side="short"),))
+
+    view = assess_odds(inputs)
+
+    alerts = [alert for alert in view.alerts if alert.trigger == "zone_window"]
+    assert [alert.message for alert in alerts] == [
+        "现价 $100 距 $101 的空单清算区 1.00%（窗口 ≤1.00%），"
+        "该区剩余燃料 $100,000,000，观察窗口已打开。"
+    ]

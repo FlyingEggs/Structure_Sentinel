@@ -10,15 +10,18 @@ import json
 from collections.abc import Mapping
 from dataclasses import asdict, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.models.market import (
+    FUEL_TYPE_UNKNOWN,
+    FUEL_TYPES,
     RATIO_MAX,
     RATIO_MIN,
     SCENARIO_LABELS,
     ZONE_SIDES,
     EventPricing,
+    FuelType,
     FundingFlowSnapshot,
     LiquidationZone,
     MarketSnapshot,
@@ -94,6 +97,7 @@ def _parse_zone(item: Any, where: str) -> LiquidationZone:
         side=_parse_side(mapping, where),
         consumed_ratio=_ratio_or_default(mapping, "consumed_ratio", where, RATIO_MIN),
         top_address_share=_ratio_or_none(mapping, "top_address_share", where),
+        fuel_type=_parse_fuel_type(mapping, where),
     )
 
 
@@ -172,6 +176,15 @@ def _parse_side(mapping: Mapping[str, Any], where: str) -> ZoneSide:
     if value not in ZONE_SIDES:
         raise SnapshotValidationError(f"{where}.side", f"必须是 {ZONE_SIDES} 之一")
     return value
+
+
+def _parse_fuel_type(mapping: Mapping[str, Any], where: str) -> FuelType:
+    """燃料形态（卡 8-6）可选：缺省 = UNKNOWN（未标注）；越界报错，绝不猜成任一形态。"""
+    value = mapping.get("fuel_type", FUEL_TYPE_UNKNOWN)
+    if not isinstance(value, str) or value not in FUEL_TYPES:
+        raise SnapshotValidationError(f"{where}.fuel_type", f"必须是 {FUEL_TYPES} 之一")
+    # `value not in FUEL_TYPES` 已排除非法值，但 mypy 无法把 str 收窄到 Literal
+    return cast(FuelType, value)
 
 
 def _parse_label(mapping: Mapping[str, Any], where: str) -> ScenarioLabel:

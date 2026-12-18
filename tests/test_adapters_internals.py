@@ -163,6 +163,7 @@ def test_metal_zone_is_exact(
             side="long",
             quality="HIGH",
             source="cftc_net_long",
+            fuel_type="SEAT_SQUEEZE",
         ),
     )
 
@@ -255,6 +256,7 @@ def test_commodity_zone_is_exact(
             side="long",
             quality="MEDIUM",
             source="eastmoney_seat",
+            fuel_type="SEAT_SQUEEZE",
         ),
     )
 

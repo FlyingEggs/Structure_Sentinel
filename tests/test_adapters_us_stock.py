@@ -16,13 +16,14 @@ from structure_sentinel.services.adapters.us_stock import (
     _eastern_offset,
     _nth_sunday,
     _quality_of,
+    _zones_of,
     us_params,
 )
 from structure_sentinel.services.fuel_structure import analyze_fuel
 from structure_sentinel.services.sources import DataSourceError
 
 Payloads = Callable[[str], Mapping[str, Any]]
-GEX_FRAGMENT = "/gex/"
+GEX_FRAGMENT = "/delayed_quotes/options/"
 ETF_FRAGMENT = "/etf/"
 FIXED_NOW = datetime(2025, 12, 10, 20, 30, tzinfo=timezone.utc)
 DEFAULT_TIME_STOP_DAYS = 5
@@ -106,19 +107,23 @@ def test_gex_walls_become_fuel_zones(payloads: Payloads) -> None:
     assert zones[120.0].side == "long"
     assert zones[150.0].quality == "HIGH"
     assert zones[120.0].quality == "MEDIUM"
+    assert zones[150.0].fuel_type == "GAMMA_HEDGE"
+    assert zones[120.0].fuel_type == "GAMMA_HEDGE"
     assert result.market.as_of == FIXED_NOW.isoformat()
 
 
 def test_capital_flow_is_filled(payloads: Payloads) -> None:
-    """资金字段来自 GEX + ETF 两个响应。"""
+    """资金字段来自 CBOE 期权链（归一化后）+ ETF 两个响应。"""
     capital = _adapter(payloads).fetch_engine_input().capital
 
     assert capital is not None
-    assert capital.put_call_ratio == pytest.approx(0.29)
+    assert capital.put_call_ratio == pytest.approx(0.625)
     assert capital.gex_flip_level == pytest.approx(132.5)
-    assert capital.iv_percentile == pytest.approx(98.0)
     assert capital.etf_flow == pytest.approx(-40_800_000.0)
-    assert capital.net_buy_ratio == pytest.approx(0.92)
+    # 卡 8-9：真源不提供这几项 → 必须如实为 None（不是 0 冒充）
+    assert capital.iv_percentile is None
+    assert capital.net_buy_ratio is None
+    assert capital.volume_change_pct is None
 
 
 def test_constraints_are_us_specific(payloads: Payloads) -> None:
@@ -133,12 +138,19 @@ def test_constraints_are_us_specific(payloads: Payloads) -> None:
 
 
 def test_requests_carry_symbol(payloads: Payloads) -> None:
-    """请求必须带上标的符号（不能写死）。"""
+    """GEX 的符号在 URL 路径上（CBOE 端点），ETF 的符号在 query 参数上。"""
     transport = _transport(payloads)
 
     _adapter(payloads, transport=transport).fetch_engine_input()
 
-    assert {params["symbol"] for _, params in transport.calls} == {"NVDA"}
+    gex_urls = [url for url, _ in transport.calls if GEX_FRAGMENT in url]
+    etf_symbols = {
+        params["symbol"] for url, params in transport.calls if ETF_FRAGMENT in url
+    }
+    assert gex_urls == [
+        "https://cdn.cboe.com/api/global/delayed_quotes/options/NVDA.json"
+    ]
+    assert etf_symbols == {"NVDA"}
 
 
 @pytest.mark.parametrize(
@@ -284,19 +296,32 @@ def test_capital_flow_is_exact(payloads: Payloads) -> None:
 
     assert capital == CapitalFlow(
         etf_flow=-40_800_000.0,
-        put_call_ratio=0.29,
+        put_call_ratio=0.625,
         gex_flip_level=132.5,
-        iv_percentile=98.0,
-        net_buy_ratio=0.92,
-        volume_change_pct=-23.3,
+        iv_percentile=None,
+        net_buy_ratio=None,
+        volume_change_pct=None,
     )
 
 
 def test_capital_flow_missing_optional_fields_are_none(payloads: Payloads) -> None:
-    """GEX 没给的字段必须是 None，不能用 0 冒充。"""
-    bare = {"data": {"price": 141.0, "levels": []}}
+    """分母缺失/真源缺项必须是 None，不能用 0 冒充（仅 put 的链：PCR 无分母）。"""
+    puts_only = {
+        "timestamp": "2026-12-18 12:06:16",
+        "data": {
+            "symbol": "NVDA",
+            "current_price": 141.0,
+            "options": [
+                {
+                    "option": "NVDA270115P00120000",
+                    "gamma": 0.01,
+                    "open_interest": 20.0,
+                }
+            ],
+        },
+    }
     transport = _Transport(
-        {GEX_FRAGMENT: bare, ETF_FRAGMENT: payloads("etf_flow_nvda.json")}
+        {GEX_FRAGMENT: puts_only, ETF_FRAGMENT: payloads("etf_flow_nvda.json")}
     )
 
     capital = _adapter(payloads, transport=transport).fetch_engine_input().capital
@@ -328,9 +353,9 @@ def test_quality_block_is_declared(payloads: Payloads) -> None:
     ],
 )
 def test_zone_field_failures_are_structured(
-    payloads: Payloads, patch: Mapping[str, Any], expected_field: str
+    patch: Mapping[str, Any], expected_field: str
 ) -> None:
-    """任一档位缺字段都要报出精确字段路径。"""
+    """任一档位缺字段都要报出精确字段路径（卡 8-9：归一化档位直测 `_zones_of`）。"""
     level = {
         "kind": "call_wall",
         "level": 150.0,
@@ -338,18 +363,14 @@ def test_zone_field_failures_are_structured(
         "open_interest_share": 0.62,
     }
     level.update(patch)
-    payload = {"data": {"price": 141.0, "levels": [level]}}
-    transport = _Transport(
-        {GEX_FRAGMENT: payload, ETF_FRAGMENT: payloads("etf_flow_nvda.json")}
-    )
 
     with pytest.raises(DataSourceError) as error:
-        _adapter(payloads, transport=transport).fetch_engine_input()
+        _zones_of({"levels": [level]}, 141.0)
 
     assert expected_field in str(error.value)
 
 
-def test_unknown_wall_kind_is_rejected(payloads: Payloads) -> None:
+def test_unknown_wall_kind_is_rejected() -> None:
     """未知墙类型不能静默丢弃，必须报错。"""
     level = {
         "kind": "call_wall_typo",
@@ -357,24 +378,16 @@ def test_unknown_wall_kind_is_rejected(payloads: Payloads) -> None:
         "notional_usd": 9e8,
         "open_interest_share": 0.62,
     }
-    transport = _Transport(
-        {
-            GEX_FRAGMENT: {"data": {"price": 141.0, "levels": [level]}},
-            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
-        }
-    )
 
     with pytest.raises(DataSourceError, match="kind"):
-        _adapter(payloads, transport=transport).fetch_engine_input()
+        _zones_of({"levels": [level]}, 141.0)
 
 
 @pytest.mark.parametrize(
     ("kind", "share"),
     [("call_wall", 1.0), ("put_wall", 0.0)],
 )
-def test_ratio_bounds_are_inclusive(
-    payloads: Payloads, kind: str, share: float
-) -> None:
+def test_ratio_bounds_are_inclusive(kind: str, share: float) -> None:
     """比例边界 0 与 1 必须被接受（含闭区间）。"""
     level = {
         "kind": kind,
@@ -382,20 +395,14 @@ def test_ratio_bounds_are_inclusive(
         "notional_usd": 9e8,
         "open_interest_share": share,
     }
-    transport = _Transport(
-        {
-            GEX_FRAGMENT: {"data": {"price": 141.0, "levels": [level]}},
-            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
-        }
-    )
 
-    engine_input = _adapter(payloads, transport=transport).fetch_engine_input()
+    zones = _zones_of({"levels": [level]}, 141.0)
 
-    assert len(engine_input.market.zones) == 1
+    assert len(zones) == 1
 
 
 @pytest.mark.parametrize("share", [1.5, -0.1])
-def test_ratio_out_of_range_is_rejected(payloads: Payloads, share: float) -> None:
+def test_ratio_out_of_range_is_rejected(share: float) -> None:
     """越界比例必须报错，且错误信息指出合法区间。"""
     level = {
         "kind": "call_wall",
@@ -403,21 +410,15 @@ def test_ratio_out_of_range_is_rejected(payloads: Payloads, share: float) -> Non
         "notional_usd": 9e8,
         "open_interest_share": share,
     }
-    transport = _Transport(
-        {
-            GEX_FRAGMENT: {"data": {"price": 141.0, "levels": [level]}},
-            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
-        }
-    )
 
     with pytest.raises(DataSourceError) as error:
-        _adapter(payloads, transport=transport).fetch_engine_input()
+        _zones_of({"levels": [level]}, 141.0)
 
     assert "必须位于 [0, 1]" in str(error.value)
 
 
 @pytest.mark.parametrize("kind", [123, "", None])
-def test_wall_kind_must_be_non_empty_string(payloads: Payloads, kind: object) -> None:
+def test_wall_kind_must_be_non_empty_string(kind: object) -> None:
     """墙类型必须是非空字符串（非字符串/空串都要报错）。"""
     level = {
         "kind": kind,
@@ -425,30 +426,17 @@ def test_wall_kind_must_be_non_empty_string(payloads: Payloads, kind: object) ->
         "notional_usd": 9e8,
         "open_interest_share": 0.62,
     }
-    transport = _Transport(
-        {
-            GEX_FRAGMENT: {"data": {"price": 141.0, "levels": [level]}},
-            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
-        }
-    )
 
     with pytest.raises(DataSourceError) as error:
-        _adapter(payloads, transport=transport).fetch_engine_input()
+        _zones_of({"levels": [level]}, 141.0)
 
     assert "必须是非空字符串" in str(error.value)
 
 
-def test_zone_entry_must_be_object(payloads: Payloads) -> None:
+def test_zone_entry_must_be_object() -> None:
     """档位不是对象时必须报错。"""
-    transport = _Transport(
-        {
-            GEX_FRAGMENT: {"data": {"price": 141.0, "levels": ["bad"]}},
-            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
-        }
-    )
-
     with pytest.raises(DataSourceError, match="JSON 对象"):
-        _adapter(payloads, transport=transport).fetch_engine_input()
+        _zones_of({"levels": ["bad"]}, 141.0)
 
 
 @pytest.mark.parametrize(

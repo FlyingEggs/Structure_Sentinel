@@ -129,6 +129,7 @@ def test_map_zones_is_exact(
             side="long",
             consumed_ratio=0.0,
             top_address_share=0.12,
+            fuel_type="FORCED_LIQUIDATION",
         ),
         LiquidationZone(
             price=48325.0,
@@ -136,6 +137,7 @@ def test_map_zones_is_exact(
             side="long",
             consumed_ratio=0.0,
             top_address_share=0.21,
+            fuel_type="FORCED_LIQUIDATION",
         ),
         LiquidationZone(
             price=48500.0,
@@ -143,6 +145,7 @@ def test_map_zones_is_exact(
             side="short",
             consumed_ratio=0.0,
             top_address_share=0.18,
+            fuel_type="FORCED_LIQUIDATION",
         ),
         LiquidationZone(
             price=51235.0,
@@ -150,6 +153,7 @@ def test_map_zones_is_exact(
             side="short",
             consumed_ratio=0.0,
             top_address_share=0.78,
+            fuel_type="FORCED_LIQUIDATION",
         ),
     )
 

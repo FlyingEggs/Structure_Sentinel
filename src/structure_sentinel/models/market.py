@@ -16,11 +16,29 @@ ScenarioLabel = Literal["hot", "inline", "cold"]
 FuelQuality = Literal["HIGH", "MEDIUM", "LOW"]
 # 燃料来源（卡 7-2 Phase 2）：审计必须能分开"真清算热图"与"成交密集区代理"
 FuelSource = Literal["snapshot", "volume_profile", "coinglass"]
+# 燃料形态（卡 8-6）：燃料是**怎么形成**的，决定 L3 的解读规则（8-7 才消费）。
+# `source` 记「哪来的」，`fuel_type` 记「怎么解读」，两者互不替代。
+# `UNKNOWN` = 未标注（本卡默认值）——绝不拿它冒充任一形态。
+FuelType = Literal[
+    "UNKNOWN",
+    "FORCED_LIQUIDATION",
+    "GAMMA_HEDGE",
+    "SEAT_SQUEEZE",
+    "PASSIVE_FLOW",
+]
 
 ZONE_SIDES: tuple[ZoneSide, ...] = ("long", "short")
 SCENARIO_LABELS: tuple[ScenarioLabel, ...] = ("hot", "inline", "cold")
 FUEL_SOURCES: tuple[FuelSource, ...] = ("snapshot", "volume_profile", "coinglass")
 FUEL_SOURCE_VOLUME_PROFILE: FuelSource = "volume_profile"
+FUEL_TYPES: tuple[FuelType, ...] = (
+    "UNKNOWN",
+    "FORCED_LIQUIDATION",
+    "GAMMA_HEDGE",
+    "SEAT_SQUEEZE",
+    "PASSIVE_FLOW",
+)
+FUEL_TYPE_UNKNOWN: FuelType = "UNKNOWN"
 
 RATIO_MIN = 0.0
 RATIO_MAX = 1.0
@@ -38,6 +56,8 @@ class LiquidationZone:
     # 燃料质量与来源（v2.2）：GEX/席位等异构数据源填写，供加权与审计
     quality: FuelQuality = "MEDIUM"
     source: str = "unknown"
+    # 燃料形态（卡 8-6）：由 adapter 标注、L3（8-7）按形态解读；缺省 = 未标注
+    fuel_type: FuelType = FUEL_TYPE_UNKNOWN
 
     @property
     def remaining_usd(self) -> float:
@@ -110,6 +130,8 @@ class MarketSnapshot:
 DecaySide = Literal["LONG", "SHORT", "NONE"]
 FRAGILITY_PERCENTILE_MIN = 0.0
 FRAGILITY_PERCENTILE_MAX = 100.0
+RevisionDirection = Literal["UP", "DOWN", "STABLE"]
+CashFlowVisibility = Literal["HIGH", "MEDIUM", "LOW"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,3 +147,21 @@ class FragilityInput:
     deviation_percentile: float | None = None
     decay: DecaySide = "NONE"
     data_source: str = "unknown"
+    # 卡 8-6：流动性/保证金螺旋触发器（缺项 = 没测，不猜；8-7 才消费）。
+    # 注意 None 与 False 语义不同：None=没测，False=测了没有。
+    spiral_trigger: bool | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FundamentalAnchor:
+    """基本面锚（卡 8-6）：股票等有基本面锚的品种的长期定价参考。
+
+    四个字段全部 ``| None = None`` —— 缺项 = 不判（8-7 的锚定校验遇到 ``None`` 必须走
+    ``UNKNOWN`` 分支，**不改**任何赔率门槛或仓位乘数）。禁止用 0 / 50 冒充"中性"。
+    ``valuation_percentile`` 与 ``FragilityInput`` 的分位同单位（0–100）。
+    """
+
+    valuation_percentile: float | None = None
+    earnings_revision_direction: RevisionDirection | None = None
+    analyst_target_dispersion: float | None = None
+    cash_flow_visibility: CashFlowVisibility | None = None

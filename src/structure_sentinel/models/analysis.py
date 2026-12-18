@@ -9,12 +9,20 @@ from dataclasses import dataclass
 from typing import Literal
 
 from structure_sentinel.models.contracts import FuelQuality
-from structure_sentinel.models.market import Scenario, ZoneSide
+from structure_sentinel.models.market import (
+    FUEL_TYPE_UNKNOWN,
+    FuelType,
+    Scenario,
+    ZoneSide,
+)
 
 PricingKind = Literal["priced", "partially_priced", "unpriced"]
 FlowLabel = Literal["repayment", "accumulation", "conflict"]
 AlertLevel = Literal["observe", "review"]
 Asymmetry = Literal["symmetric", "up_side_heavy", "down_side_heavy", "unknown"]
+# 卡 8-7：Gamma regime（由 price 与 CapitalFlow.gex_flip_level 推导，不是新输入）与 L3.5 锚定状态
+GammaRegime = Literal["POSITIVE", "NEGATIVE", "UNKNOWN"]
+AnchorStatus = Literal["ALIGNED", "CONFLICT", "UNKNOWN"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +61,20 @@ class FuelStructure:
     unconsumed_below_usd: float
     asymmetry_ratio: float | None
     notes: tuple[str, ...]
+    # 卡 8-6：整体燃料形态 = 「所有未消耗区同形态」才给该形态，混合/空 → UNKNOWN（8-7 才按形态解读）
+    fuel_type: FuelType = FUEL_TYPE_UNKNOWN
+    # 卡 8-7：Gamma regime（由 price 与 gex_flip_level 推导）与「上方墙是否被反转解读」标记。
+    # `resistance_inverted=True` 表示上方燃料不再是压制/阻力，而是加速触发位（负 Gamma 追买对冲）。
+    gamma_regime: GammaRegime = "UNKNOWN"
+    resistance_inverted: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class AnchorVerdict:
+    """L3.5 基本面锚定校验结论（卡 8-7）：只出状态，不做方向否决。"""
+
+    status: AnchorStatus
+    reasons: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
