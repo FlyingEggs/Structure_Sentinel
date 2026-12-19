@@ -187,3 +187,33 @@ def test_missing_field_is_reported(tmp_path: Path) -> None:
 
     assert error.value.field == "trade_log"
     assert error.value.detail == "第 1 行缺少字段：position_size_pct"
+
+
+# —— 卡 9-7：TCA 两列（expected_price / slippage_bps）——
+
+
+def test_tca_fields_round_trip(tmp_path: Path) -> None:
+    """expected_price / slippage_bps 必须能落盘回读（TCA 的数据来源）。"""
+    record = replace(RECORD, expected_price=100.0, slippage_bps=1.5)
+
+    append(tmp_path, record)
+
+    assert load_all(tmp_path) == (record,)
+
+
+def test_legacy_line_without_tca_fields_is_readable(tmp_path: Path) -> None:
+    """旧日志行（没有 expected_price / slippage_bps，也没有 decision_id）仍可读 → 三个字段为 None。"""
+    legacy = {
+        "recorded_at": RECORD.recorded_at,
+        "symbol": RECORD.symbol,
+        "decision": RECORD.decision,
+        "direction": RECORD.direction,
+        "position_size_pct": RECORD.position_size_pct,
+        "gate_reason": RECORD.gate_reason,
+        "fill_price": RECORD.fill_price,
+    }
+    (tmp_path / LOG_NAME).write_text(
+        json.dumps(legacy, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+
+    assert load_all(tmp_path) == (RECORD,)

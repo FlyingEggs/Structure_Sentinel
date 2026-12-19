@@ -540,6 +540,20 @@ BATCHES: dict[str, Batch] = {
             "tests/test_snapshot_etf_shares_cli.py",
         ),
     ),
+    # 卡 9-7：TCA 最小闭环（paper_trader 滑点 + tca 汇总/对照 + trade_log 新列）
+    "batch43": Batch(
+        sources=(
+            f"{SRC}/execution/paper_trader.py",
+            f"{SRC}/execution/tca.py",
+            f"{SRC}/execution/trade_log.py",
+        ),
+        tests=(
+            "tests/test_paper_trader.py",
+            "tests/test_tca.py",
+            "tests/test_trade_log.py",
+            "tests/test_decision.py",
+        ),
+    ),
 }
 
 
