@@ -31,7 +31,7 @@ import re
 import shlex
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 from typing import NoReturn
@@ -330,7 +330,10 @@ def _timeout_result(item: AcceptanceItem, timeout: float) -> CheckResult:
 
 
 def run_checks(
-    card: Card, *, timeout: float = DEFAULT_TIMEOUT_S
+    card: Card,
+    *,
+    timeout: float = DEFAULT_TIMEOUT_S,
+    memo: dict[str, CheckResult] | None = None,
 ) -> tuple[CheckResult, ...]:
     """按卡片顺序执行**已勾选**条目的 check（顺序稳定 → 证据可复现）。
 
@@ -338,7 +341,11 @@ def run_checks(
       被偷偷跑起来（卡 6c 实测踩过：未勾选的变异批次被拉起，空跑十几分钟，
       还顺手把 `pyproject.toml` 冲回原样）；
     - 卡片可能写着「用本脚本再校验一次自己」，若不加保护会无限递归；
-      因此子进程里（``DEPTH_ENV`` 存在）跳过这类自引用命令。
+      因此子进程里（``DEPTH_ENV`` 存在）跳过这类自引用命令；
+    - ``memo``（卡 8-18）：同一次运行内**跨卡**复用同一条命令的结果。
+      ``--all --strict`` 下 52 张 ✅ 卡共 423 条 check，其中 227 条是同命令重复
+      （``uv run pytest -q`` 就重复 43 次），CI 因此撞上 10 分钟 job 超时。
+      ``memo=None``（单卡 ``--card``）时行为与改动前逐字相同。
     """
     results: list[CheckResult] = []
     for item in card.items:
@@ -347,8 +354,26 @@ def run_checks(
         if _depth() > 0 and SELF_MARKER in item.command:
             results.append(_skipped_result(item))
             continue
-        results.append(run_item(item, timeout=timeout))
+        results.append(_run_or_reuse(item, timeout=timeout, memo=memo))
     return tuple(results)
+
+
+def _run_or_reuse(
+    item: AcceptanceItem, *, timeout: float, memo: dict[str, CheckResult] | None
+) -> CheckResult:
+    """执行一条 check；``memo`` 命中同命令时复用结果（卡 8-18）。
+
+    复用时必须把 ``item`` 换成**当前卡片**的验收项（D2）：``CheckResult.item``
+    带着「哪张卡的哪条验收项」，直接复用会把首卡文案写进别卡的证据。
+    """
+    command = item.command or ""
+    cached = None if memo is None else memo.get(command)
+    if cached is not None:
+        return replace(cached, item=item)
+    result = run_item(item, timeout=timeout)
+    if memo is not None:
+        memo[command] = result
+    return result
 
 
 def _depth() -> int:
@@ -534,8 +559,16 @@ def worst(codes: tuple[int, ...]) -> int:
     return max(codes, key=lambda code: _SEVERITY.get(code, 4))
 
 
-def process_card(card_path: Path, options: Options) -> CardReport:
-    """单卡流水线：解析 → 合规 → 证据新鲜度 → 执行 → （可选）写证据。"""
+def process_card(
+    card_path: Path,
+    options: Options,
+    *,
+    memo: dict[str, CheckResult] | None = None,
+) -> CardReport:
+    """单卡流水线：解析 → 合规 → 证据新鲜度 → 执行 → （可选）写证据。
+
+    ``memo`` 只有 ``--all`` 才传（卡 8-18）：跨卡复用同命令的结果；单卡调用传 ``None``。
+    """
     try:
         card = parse_card(card_path)
     except FileNotFoundError:
@@ -556,7 +589,7 @@ def process_card(card_path: Path, options: Options) -> CardReport:
             return CardReport(card_path, EXIT_STALE, (problem,), ())
     if options.evidence_only:
         return CardReport(card_path, EXIT_OK, (), ())
-    results = run_checks(card, timeout=options.timeout)
+    results = run_checks(card, timeout=options.timeout, memo=memo)
     if options.write_evidence:
         write_evidence(card, results)
     code = EXIT_OK if all(result.passed for result in results) else EXIT_CHECK_FAILED
@@ -564,15 +597,20 @@ def process_card(card_path: Path, options: Options) -> CardReport:
 
 
 def process_done_cards(options: Options, today: date) -> tuple[CardReport, ...]:
-    """``--all``：只审 ✅ 卡；豁免期内跳过，豁免过期即失败。"""
+    """``--all``：只审 ✅ 卡；豁免期内跳过，豁免过期即失败。
+
+    同一次运行内共享一份 ``memo``（卡 8-18）：423 条 check 里 227 条是同命令重复，
+    跨卡复用后只跑 196 条（CI job 才能回到 10 分钟内；超时也一并上调到 30 分钟）。
+    """
     exemptions = load_exemptions(options.exemptions)
+    memo: dict[str, CheckResult] = {}
     reports: list[CardReport] = []
     for path in sorted(CARDS_DIR.glob("card-*.md")):
         if not parse_card(path).done:
             continue
         exemption = exemptions.get(path.stem)
         if exemption is None:
-            reports.append(process_card(path, options))
+            reports.append(process_card(path, options, memo=memo))
             continue
         reports.append(_exemption_report(path, exemption, today))
     return tuple(reports)

@@ -15,10 +15,14 @@
 | 7 | **改动行**覆盖 ≥95% | `uv run python scripts/diff_coverage.py --base origin/main` | 老代码 98% 掩护新代码 0% | **6a** |
 | 8 | 架构铁律（单测版） | `uv run pytest tests/test_architecture.py` | 品种名泄漏到 engine/app/execution/backtest、回测复制判定阈值 | 4-1、6c、**6a** |
 | 9 | 品种参数金标 | `uv run pytest tests/test_instrument_params_snapshot.py` | 改 `data/instruments/*.json` 没人知道（新增文件/新增键/改数值三种漂移） | **6a** |
-| 10 | 卡片即代码 | `uv run python scripts/card_check.py --card <卡>` | 卡片用文字结账；✅ 卡缺机读证据 | 6b |
+| 10 | 卡片即代码 | `uv run python scripts/card_check.py --card <卡>` | 卡片用文字结账；✅ 卡缺机读证据 | 6b、**8-18** |
 | 11 | 审查闭环 | `uv run python scripts/pr_review_check.py` | 云端 review 意见未回应就想合 | 6e |
 | 12 | 变异测试（按批次） | `uv run python scripts/mutmut_scope.py --run <batch>` | 测试写得"能过但抓不住 bug" | 卡 5 |
 | 13 | 测试环境隔离 | `uv run pytest tests/test_env_isolation.py` | 用例偷偷依赖宿主环境变量（本地绿、CI 红） | 6f |
+
+> 卡 8-18（`card-evidence` job 的容量口径）：CI 跑 `--all --strict` 时**同一条命令跨卡只执行一次**
+> （进程内 memo，单卡 `--card` 不变），52 张 ✅ 卡 423 条 check → 196 条；job `timeout-minutes`
+> 由 10 调到 30（12-17 实测 221 条已用 7m00s；10 分钟不够 → 2026-12-19 连续 5 个 run cancelled）。
 
 ## 二、三道覆盖率闸的分工（别重复，也别互相掩护）
 

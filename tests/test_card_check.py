@@ -461,3 +461,108 @@ def test_write_evidence_and_evidence_only_are_mutually_exclusive(
 def test_worst_picks_most_severe(codes: tuple[int, ...], expected: int) -> None:
     """多卡汇总取最严重：4 > 2 > 3 > 1 > 0。"""
     assert card_check.worst(codes) == expected
+
+
+# --- 卡 8-18：`--all` 下同一条命令跨卡只执行一次（CI 423 条 → 196 条） ---
+
+# 与 PASS_CMD 只差参数的「另一条命令」：去重按原文精确匹配，不能合并
+OTHER_PASS_CMD = 'uv run python -c "import sys; sys.exit(0)"'
+
+
+def _count_run_item(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """包装 `run_item` 记录每次真实执行（仍调用原实现，不改语义）。"""
+    calls: list[str] = []
+    original = card_check.run_item
+
+    def counting(item: Any, *, timeout: float = card_check.DEFAULT_TIMEOUT_S) -> Any:
+        calls.append(item.command or "")
+        return original(item, timeout=timeout)
+
+    monkeypatch.setattr(card_check, "run_item", counting)
+    return calls
+
+
+def test_duplicate_commands_run_once_across_cards(
+    tmp_path: Path, sandbox: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """卡 8-18：`--all` 下两张卡写同一条命令 → 只执行 1 次（结果跨卡复用）。"""
+    first = make_card(
+        tmp_path, f"- [x] 甲 <!-- check: {PASS_CMD} -->", status=DONE, name="card-a.md"
+    )
+    second = make_card(
+        tmp_path, f"- [x] 乙 <!-- check: {PASS_CMD} -->", status=DONE, name="card-b.md"
+    )
+    assert (
+        card_check.main(["--card", str(first), "--write-evidence"])
+        == card_check.EXIT_OK
+    )
+    assert (
+        card_check.main(["--card", str(second), "--write-evidence"])
+        == card_check.EXIT_OK
+    )
+    calls = _count_run_item(monkeypatch)
+
+    code = card_check.main(["--all", "--strict"])
+
+    assert code == card_check.EXIT_OK
+    assert calls == [PASS_CMD]
+
+
+def test_reused_result_carries_current_card_item(
+    tmp_path: Path, sandbox: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """复用结果时 `CheckResult.item` 必须是当前卡的验收项（否则证据会串卡文案）。"""
+    make_card(
+        tmp_path,
+        f"- [x] 甲项 <!-- check: {PASS_CMD} -->",
+        status=DONE,
+        name="card-a.md",
+    )
+    make_card(
+        tmp_path,
+        f"- [x] 乙项 <!-- check: {PASS_CMD} -->",
+        status=DONE,
+        name="card-b.md",
+    )
+    _count_run_item(monkeypatch)
+
+    code = card_check.main(["--all", "--strict", "--write-evidence"])
+
+    assert code == card_check.EXIT_OK
+    text_b = (sandbox / "evidence" / "card-b.md").read_text(encoding="utf-8")
+    assert "乙项" in text_b
+    assert "甲项" not in text_b
+
+
+def test_distinct_commands_are_not_collapsed(
+    tmp_path: Path, sandbox: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """去重按命令原文精确匹配：参数不同就是两条命令，各跑一次。"""
+    card = make_card(
+        tmp_path,
+        f"- [x] 甲 <!-- check: {PASS_CMD} -->\n- [x] 乙 <!-- check: {OTHER_PASS_CMD} -->",
+        status=DONE,
+        name="card-a.md",
+    )
+    assert (
+        card_check.main(["--card", str(card), "--write-evidence"]) == card_check.EXIT_OK
+    )
+    calls = _count_run_item(monkeypatch)
+
+    assert card_check.main(["--all", "--strict"]) == card_check.EXIT_OK
+    assert calls == [PASS_CMD, OTHER_PASS_CMD]
+
+
+def test_single_card_does_not_share_memo(
+    tmp_path: Path, sandbox: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--card` 不传 memo：同一张卡校验两次就真的跑两次。"""
+    card = make_card(tmp_path, f"- [x] 通过 <!-- check: {PASS_CMD} -->", status=DONE)
+    assert (
+        card_check.main(["--card", str(card), "--write-evidence"]) == card_check.EXIT_OK
+    )
+    calls = _count_run_item(monkeypatch)
+
+    assert card_check.main(["--card", str(card)]) == card_check.EXIT_OK
+    assert card_check.main(["--card", str(card)]) == card_check.EXIT_OK
+    assert calls == [PASS_CMD, PASS_CMD]

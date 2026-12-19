@@ -20,7 +20,9 @@ concurrency:
 jobs:
   card-evidence:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # 卡 8-18：`--all --strict` 要跑全部 ✅ 卡的 check（52 张卡 / 去重后 196 条命令，
+    # 实测 ~7 分钟）；10 分钟不够（2026-12-19 连续 5 个 run 因此 cancelled）→ 30 分钟
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v5
