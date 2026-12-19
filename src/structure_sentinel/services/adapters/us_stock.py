@@ -57,6 +57,7 @@ from structure_sentinel.services.sources.eastmoney_us import (
     UsDailyRow,
 )
 from structure_sentinel.services.sources.etf_flow import EtfFlowClient
+from structure_sentinel.services.sources.finra import FinraMirrorClient
 from structure_sentinel.services.sources.fred import FredClient
 from structure_sentinel.services.sources.gex import GexClient
 from structure_sentinel.services.sources.http import (
@@ -192,7 +193,12 @@ class UsStockAdapter:
                 price=price,
                 zones=_zones_of(gex),
             ),
-            capital=_capital_of(gex, etf_flow, self._iv_percentile(gex)),
+            capital=_capital_of(
+                gex,
+                etf_flow,
+                self._iv_percentile(gex),
+                *self._short_volume(transport),
+            ),
             constraints=US_CONSTRAINTS,
             quality=DataQuality(
                 sources=DATA_SOURCES, staleness_seconds=0.0, completeness=COMPLETE
@@ -316,6 +322,22 @@ class UsStockAdapter:
             _LOGGER.warning("IV 滚动历史不可用，iv_percentile 置 None：%s", exc)
             return None
 
+    def _short_volume(
+        self, transport: HttpTransport
+    ) -> tuple[float | None, str | None]:
+        """FINRA 卖空量镜像（卡 8-16）：本 symbol 的卖空占比与交易日；缺 / 失败 → (None, None)。"""
+        try:
+            mirror = FinraMirrorClient(transport).fetch_latest()
+        except DataSourceError as exc:
+            _LOGGER.warning(
+                "FINRA 卖空量镜像不可用，capital.short_volume_ratio 置 None：%s", exc
+            )
+            return None, None
+        fact = mirror.symbols.get(self._params.symbol.upper())
+        if fact is None:
+            return None, None
+        return fact.short_ratio, mirror.day
+
     def _calendar_windows(self) -> tuple[EventWindow, ...]:
         """FRED 日历 + OPEX（卡 8-13）：缺 key 或日历失败 → 只保留 OPEX 纯算法窗口。"""
         now = self._clock()
@@ -412,18 +434,24 @@ def _quality_of(share: float) -> FuelQuality:
 
 
 def _capital_of(
-    gex: Mapping[str, Any], etf_flow: float | None, iv_percentile: float | None = None
+    gex: Mapping[str, Any],
+    etf_flow: float | None,
+    iv_percentile: float | None = None,
+    short_volume_ratio: float | None = None,
+    short_volume_date: str | None = None,
 ) -> CapitalFlow:
-    """资金字段来自 GEX（Put/Call + Gamma flip）、ETF 净流入与 IV 分位（卡 8-15）。
+    """资金字段来自 GEX（Put/Call + Gamma flip）、ETF 净流入、IV 分位与 FINRA 卖空占比（卡 8-15/8-16）。
 
-    ``iv_percentile`` 由 ``us_stock`` 用本地滚动历史自算（卡 8-15）；``net_buy_ratio`` /
-    ``volume_change_pct`` 真源不提供 ⇒ 保持 dataclass 默认 ``None``。
+    ``iv_percentile`` 由本地滚动历史自算（卡 8-15）；``short_volume_ratio/date`` 来自 FINRA 镜像（卡 8-16）；
+    ``net_buy_ratio`` / ``volume_change_pct`` 真源不提供 ⇒ 保持 dataclass 默认 ``None``。
     """
     return CapitalFlow(
         etf_flow=etf_flow,
         put_call_ratio=_optional_number(gex, "put_call_ratio", "gex"),
         gex_flip_level=_optional_number(gex, "gamma_flip", "gex"),
         iv_percentile=iv_percentile,
+        short_volume_ratio=short_volume_ratio,
+        short_volume_date=short_volume_date,
     )
 
 

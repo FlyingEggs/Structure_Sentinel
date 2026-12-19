@@ -518,6 +518,7 @@ def run_pipeline(inp: EngineInput, params: InstrumentParams, th: Thresholds) -> 
 | Binance 合约（`fapi`） | 资金费率 / 持仓量 / taker 买卖差 / 多空比 | 实时 | 权重按端点；失败只让该项为 `None` | 7-2 ✅ |
 | Hyperliquid | OI | 实时 | 按 API | 后续 |
 | GEX/期权链 | 美股 Gamma + `iv30`（CBOE 延迟期权链 `cdn.cboe.com`，无 key、延迟约 15 分钟；**须浏览器 UA + Referer**） | 盘中（延迟） | 免费、合理频率；无历史期权库 —— `iv_percentile` 由本地滚动历史自算（卡 8-15，`data/history/iv/`） | 4-5、8-9 ✅、8-15 |
+| FINRA 卖空量 | 美股每日 `shortVolume / totalVolume`（GitHub Actions 镜像：`data/finra` 分支 `finra/short_volume/latest.json`） | 日频（T+1） | 免费；本机被 Cloudflare 挡 → Actions 每日拉；失败 → `short_volume_ratio=None` | 8-16 ✅ |
 | ETF 流向 | 加密/美股/黄金 | 日频 | 按 API | 后续 |
 | 东方财富 | 商品席位龙虎榜 | 日频（盘后） | 按 API | 4-6 |
 | 交易所行情 | 商品期货 | 实时 | 期货公司 | 4-6 |

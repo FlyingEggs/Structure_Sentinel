@@ -35,6 +35,7 @@ ETF_FRAGMENT = "/etf/"
 KLINE_FRAGMENT = "/kline/get"
 TENCENT_FRAGMENT = "/fqkline/get"
 SINA_FRAGMENT = "getDailyK"
+MIRROR_FRAGMENT = "raw.githubusercontent.com"
 FIXED_NOW = datetime(2025, 12, 10, 20, 30, tzinfo=timezone.utc)
 DEFAULT_TIME_STOP_DAYS = 5
 DEFAULT_BARS_REQUIRED = 100
@@ -1410,3 +1411,60 @@ def test_iv_history_path_defaults_to_data_history_iv(
 
     expected = Path("data/history/iv") / "NVDA.jsonl"
     assert us_stock_module._iv_history_path("nvda") == expected
+
+
+# —— 卡 8-16：FINRA 卖空占比（镜像 → CapitalFlow）————————————————————
+
+
+def _mirror_transport(payloads: Payloads, mirror: Mapping[str, Any]) -> _Transport:
+    """在默认三源之外，给镜像 URL 片段挂上固定 payload。"""
+    return _Transport(
+        {
+            GEX_FRAGMENT: payloads("gex_nvda.json"),
+            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
+            KLINE_FRAGMENT: payloads("us_kline_nvda.json"),
+            MIRROR_FRAGMENT: mirror,
+        }
+    )
+
+
+def test_short_volume_fact_is_filled_from_mirror(payloads: Payloads) -> None:
+    """镜像命中：capital.short_volume_ratio / short_volume_date 从 latest.json 带入。"""
+    transport = _mirror_transport(payloads, payloads("finra_mirror_nvda.json"))
+
+    capital = _adapter(payloads, transport=transport).fetch_engine_input().capital
+
+    assert capital is not None
+    assert capital.short_volume_ratio == pytest.approx(0.4)
+    assert capital.short_volume_date == "2026-12-17"
+
+
+def test_short_volume_absent_in_mirror_is_none(payloads: Payloads) -> None:
+    """镜像里没有本 symbol → 两个字段都 None（不拿别的票的数字顶替）。"""
+    transport = _mirror_transport(payloads, {"date": "2026-12-17", "symbols": {}})
+
+    capital = _adapter(payloads, transport=transport).fetch_engine_input().capital
+
+    assert capital is not None
+    assert capital.short_volume_ratio is None
+    assert capital.short_volume_date is None
+
+
+def test_short_volume_mirror_failure_degrades(
+    payloads: Payloads, caplog: pytest.LogCaptureFixture
+) -> None:
+    """镜像请求失败（默认传输不含镜像片段 → 未预期地址）→ warning + None，不阻断。"""
+    with caplog.at_level("WARNING"):
+        capital = _adapter(payloads).fetch_engine_input().capital
+
+    assert capital is not None
+    assert capital.short_volume_ratio is None
+    assert capital.short_volume_date is None
+    messages = [record.getMessage() for record in caplog.records]
+    assert any(
+        message.startswith(
+            "FINRA 卖空量镜像不可用，capital.short_volume_ratio 置 None："
+        )
+        and MIRROR_FRAGMENT in message
+        for message in messages
+    )

@@ -501,6 +501,45 @@ BATCHES: dict[str, Batch] = {
             "tests/test_adapters_us_stock.py",
         ),
     ),
+    # 卡 8-15b：IV 历史回填（DoltHub 客户端 + iv_backfill 纯函数）
+    "batch41": Batch(
+        sources=(
+            f"{SRC}/services/sources/dolthub.py",
+            f"{SRC}/services/iv_backfill.py",
+        ),
+        tests=(
+            "tests/test_sources_dolthub.py",
+            "tests/test_iv_backfill.py",
+            "tests/test_backfill_iv_history_cli.py",
+        ),
+    ),
+    # 卡 8-16：FINRA 卖空量（http 文本口 + finra 解析/客户端 + us_stock 接线）
+    "batch40": Batch(
+        sources=(
+            f"{SRC}/services/sources/http.py",
+            f"{SRC}/services/sources/finra.py",
+            f"{SRC}/services/adapters/us_stock.py",
+        ),
+        tests=(
+            "tests/test_sources_finra.py",
+            "tests/test_sources_clients.py",
+            "tests/test_http_transport.py",
+            "tests/test_adapters_us_stock.py",
+            "tests/test_mirror_finra_short_volume.py",
+        ),
+    ),
+    # 卡 8-17：ETF 份额快照（stockanalysis 解析 + etf_shares 落盘/净流入）
+    "batch42": Batch(
+        sources=(
+            f"{SRC}/services/sources/stockanalysis.py",
+            f"{SRC}/services/etf_shares.py",
+        ),
+        tests=(
+            "tests/test_sources_stockanalysis.py",
+            "tests/test_etf_shares.py",
+            "tests/test_snapshot_etf_shares_cli.py",
+        ),
+    ),
 }
 
 

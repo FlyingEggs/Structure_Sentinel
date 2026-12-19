@@ -1,0 +1,11 @@
+{
+  "date": "2026-12-17",
+  "symbols": {
+    "NVDA": {
+      "short_volume": 1200000.0,
+      "short_exempt_volume": 5000.0,
+      "total_volume": 3000000.0,
+      "short_ratio": 0.4
+    }
+  }
+}

@@ -76,3 +76,31 @@ uv run python scripts/run_backtest.py --data tests/fixtures/history/btc_bars_sam
 
 `CostModel` 的四个分量（价差 / 滑点 / 手续费 / 资金费）**全部必须显式声明**（可以为零），
 `declared=False` 时卡 4-12 会判 `NOT VERIFIED`——零成本 ≠ 成本已核验。
+
+## 7. IV 滚动历史（卡 8-15 / 8-15b）
+
+`us_stock` 每次 live 运行把 CBOE `iv30` 追加到 `data/history/iv/<SYMBOL>.jsonl`（gitignore；`IV_HISTORY_DIR` 可覆盖目录）。
+冷启动可用 DoltHub 历史期权库回填（**近似口径** `dolthub_atm30_approx`，与 CBOE `iv30` 有约 +10% 系统偏差；只补缺失日）：
+
+```bash
+uv run python scripts/backfill_iv_history.py --symbol NVDA --days 30
+# stdout: symbol=NVDA days=22 picked=22 skipped=0 added=22 dup=0 first=… last=…
+```
+
+- 逐日窄查询很慢（单日 10–40s；**区间查询会 `context deadline exceeded`**）——默认只回 30 个自然日
+  （≈ 20+ 交易日，够 `MIN_SAMPLES = 20` 起步）；
+- 已有日期（live 值）一律不覆盖；`--dry-run` 只查不写。
+
+## 8. ETF 份额快照（卡 8-17）
+
+ETF 级「净流入」的免费替代：从 stockanalysis ETF 页解析 价格 / Assets / Shares Out，按
+`shares_est = assets_usd ÷ price` **估算**份额，写 `data/history/etf_shares/<TICKER>.jsonl`（gitignore），
+并用上一交易日的份额算 `flow_usd_est = Δshares_est × price`。
+
+- **估算而非官方份额**：Assets ±$5M ⇒ 份额 ±~7k（约 0.0007%）；`Shares Out` 文本只有两位有效数字（仅留痕）；
+- 只做 ETF 级（个股没有「ETF 净流入」语义，不接 `us_stock`）；历史只能从上线日起逐日累积。
+
+```bash
+uv run python scripts/snapshot_etf_shares.py --tickers SPY,QQQ,IVV
+# stdout: ticker=SPY day=2026-12-17 shares_est=… flow_usd_est=None
+```

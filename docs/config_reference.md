@@ -246,6 +246,7 @@ uv run python -m structure_sentinel.api --plan --fail-on-reject --snapshot data/
 | 事件日历 | FRED `release/dates`（`release_id` 10=CPI、50=NFP、101=FOMC）+ OPEX 算法 | 每月第 3 个周五 20:00 UTC 为期权到期，纯算法生成 |
 | `FRED_API_KEY` | 环境变量 | **只从环境读**，缺失时 `macro` 与 `events` 降级为空并在 `data_gaps` 显式列出；**禁止**写进仓库/日志/fixture |
 | `IV_HISTORY_DIR` | 环境变量（缺省 `data/history/iv`） | 卡 8-15：IV 滚动历史 JSONL 目录（`<SYMBOL>.jsonl`，gitignore；测试打桩到临时目录） |
+| `FINRA_MIRROR_URL` | 环境变量（缺省 `raw.githubusercontent.com/…/data/finra/finra/short_volume/latest.json`） | 卡 8-16：FINRA 卖空量镜像地址（GitHub Actions 每日推到 `data/finra` 分支；`us_stock` 只读不写；失败 → `short_volume_ratio=None`） |
 
 ### 11.6 L4 资金面（卡 7-2）
 
@@ -276,3 +277,13 @@ uv run python -m structure_sentinel.api --plan --fail-on-reject --snapshot data/
 > 写入滚动历史 `data/history/iv/<SYMBOL>.jsonl`，并把「当日值在**当日之前**历史中的**严格小于**分位」
 > 填进 `CapitalFlow.iv_percentile`（0–100）；样本 `< MIN_SAMPLES`（20）→ `None`；IO / 坏行 → warning + `None`。
 > 只做数据填充，**不参与任何判定**（`capital` 里引擎只读 `gex_flip_level` 的现状不变）。
+
+> 卡 8-15b（IV 冷启动回填，离线命令）：
+> `uv run python scripts/backfill_iv_history.py --symbol NVDA --days 30`
+> —— 逐日窄查询 DoltHub `post-no-preference/options`（区间查询会 `context deadline exceeded`），取「到期 20–45 天、
+> `|delta−0.5|` 最小」的 call 的 `vol×100`（**近似口径** `dolthub_atm30_approx`，与 CBOE `iv30` 有约 +10% 系统偏差，
+> 只用于冷启动）→ 只补**缺失日**写入同一 `data/history/iv/<SYMBOL>.jsonl`（已有 live 值不覆盖）。
+
+> 卡 8-17（ETF 份额快照，日频命令）：`uv run python scripts/snapshot_etf_shares.py --tickers SPY,QQQ,IVV`
+> → 写 `data/history/etf_shares/<TICKER>.jsonl`（gitignore）；`shares_est = assets_usd ÷ price`（**估算**，非官方份额）、
+> `flow_usd_est = Δshares_est × price`；只服务 ETF 级，**不接 `us_stock`**。

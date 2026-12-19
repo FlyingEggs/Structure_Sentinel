@@ -1,0 +1,57 @@
+name: FINRA short-volume mirror
+
+# 为什么存在（卡 8-16）：FINRA 的每日卖空量日文件（cdn.finra.org）在本机被 Cloudflare/重定向环挡，
+# 但 GitHub 托管 runner（美国）可以直取（对照 kovagent/shortkit 的 nightly 工作流）。
+# 本流水线每工作日拉一次当日文件 → 裁成只含 repo instruments 的小 JSON →
+# 推到独立数据分支 `data/finra`（孤儿提交，不进 main、不触发 CI）；
+# 本机再从 raw.githubusercontent.com 读 `finra/short_volume/latest.json`。
+#
+# 注意：schedule / workflow_dispatch 只在默认分支生效 —— 合入 main 后手工触发一次验证。
+on:
+  schedule:
+    - cron: "0 13 * * 1-5" # 工作日 13:00 UTC（FINRA 次日上午发布前一交易日文件）
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: finra-short-volume
+  cancel-in-progress: true
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --all-extras --dev
+
+      - name: Build mirror payload
+        run: uv run python scripts/mirror_finra_short_volume.py --out /tmp/finra/short_volume/latest.json
+
+      - name: Publish to data/finra branch
+        run: |
+          set -euo pipefail
+          mkdir -p finra/short_volume
+          cp /tmp/finra/short_volume/latest.json finra/short_volume/latest.json
+          git config user.email "actions@github.com"
+          git config user.name "github-actions"
+          git checkout --orphan data-finra-publish
+          git rm -rf --cached . >/dev/null
+          git add -f finra/short_volume/latest.json
+          git commit -m "chore(data): FINRA short volume $(date -u +%F)"
+          git push --force origin HEAD:data/finra

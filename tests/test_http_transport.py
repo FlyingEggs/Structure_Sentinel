@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from structure_sentinel.services.sources import DataSourceError
-from structure_sentinel.services.sources.http import HttpxTransport
+from structure_sentinel.services.sources.http import DEFAULT_TIMEOUT_S, HttpxTransport
 
 Handler = Callable[[httpx.Request], httpx.Response]
 
@@ -128,3 +128,93 @@ def test_close_is_noop_for_injected_client() -> None:
     transport.close()
 
     assert client.get("https://example.test/x").status_code == httpx.codes.OK
+
+
+# —— 卡 8-16：文本读取口（FINRA 日文件 / HTML 页面） ————————————————
+
+
+def test_get_text_returns_body_as_is() -> None:
+    """纯文本响应原样返回（非 JSON 也能读）。"""
+    transport = _transport(
+        lambda request: httpx.Response(200, text="Date|Symbol\n20261217|NVDA\n")
+    )
+
+    text = transport.get_text(
+        "https://example.test/x.txt", params={"a": "b"}, headers={"k": "v"}
+    )
+
+    assert text == "Date|Symbol\n20261217|NVDA\n"
+
+
+def test_get_text_maps_http_status_error() -> None:
+    """HTTP 状态错误 → DataSourceError（与 get_json 同口径）。"""
+    transport = _transport(lambda request: httpx.Response(404))
+
+    with pytest.raises(DataSourceError, match="404"):
+        transport.get_text("https://example.test/x.txt", params={}, headers={})
+
+
+def test_get_text_maps_network_error() -> None:
+    """网络错误 → DataSourceError（消息与 get_json 一致）。"""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("boom", request=request)
+
+    with pytest.raises(DataSourceError, match="网络请求失败"):
+        _transport(handler).get_text(
+            "https://example.test/x.txt", params={}, headers={}
+        )
+
+
+# —— 卡 8-16：传输层参数透传 / 生命周期（变异回填） ————————————————————
+
+
+def test_params_are_forwarded_to_request() -> None:
+    """query params 必须真的发出去（不能被丢弃成 None）。"""
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, json={"ok": True})
+
+    _transport(handler).get_json(
+        "https://example.test/x", params={"a": "b"}, headers={}
+    )
+
+    assert seen == ["https://example.test/x?a=b"]
+
+
+def test_headers_are_forwarded_to_request() -> None:
+    """请求头必须真的发出去（不能被丢弃成 None）。"""
+    seen: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(dict(request.headers))
+        return httpx.Response(200, json={"ok": True})
+
+    _transport(handler).get_json(
+        "https://example.test/x", params={}, headers={"k": "v"}
+    )
+
+    assert seen[0]["k"] == "v"
+
+
+def test_default_timeout_is_configured() -> None:
+    """自建客户端必须带上默认超时（不是 None）。"""
+    transport = HttpxTransport()
+
+    try:
+        assert transport._timeout_s == DEFAULT_TIMEOUT_S
+    finally:
+        transport.close()
+
+
+def test_close_closes_self_owned_client_and_clears_it() -> None:
+    """自建客户端：close 要真的关掉并清空引用（否则下次复用已关闭连接）。"""
+    transport = HttpxTransport()
+    client = transport._active_client
+
+    transport.close()
+
+    assert client.is_closed
+    assert transport._client is None

@@ -188,6 +188,9 @@ class CapitalFlow:
     put_call_ratio: float | None = None
     gex_flip_level: float | None = None
     iv_percentile: float | None = None
+    # 卡 8-16：FINRA 每日卖空量占比（short/total）与其交易日（镜像来源；缺 → None）
+    short_volume_ratio: float | None = None
+    short_volume_date: str | None = None
     roll_yield: float | None = None
     term_structure: TermStructure | None = None
     seat_net_long_change: float | None = None

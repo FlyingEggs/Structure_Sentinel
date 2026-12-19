@@ -47,6 +47,24 @@ class HttpValueTransport(Protocol):
         ...
 
 
+class HttpTextTransport(Protocol):
+    """允许返回**纯文本**的端口（卡 8-16）。
+
+    为什么再开一个端口：FINRA 每日卖空量是竖线分隔的 ``.txt``、stockanalysis 是 HTML——
+    都不是 JSON；照 ``HttpValueTransport`` 的先例拆独立 Protocol，不动 ``HttpTransport`` 的存量替身。
+    """
+
+    def get_text(
+        self,
+        url: str,
+        *,
+        params: Mapping[str, str],
+        headers: Mapping[str, str],
+    ) -> str:
+        """GET 指定地址并返回响应文本。"""
+        ...
+
+
 class HttpxTransport:
     """基于 httpx 的实现；客户端可注入，便于用 MockTransport 做离线测试。"""
 
@@ -80,12 +98,32 @@ class HttpxTransport:
         headers: Mapping[str, str],
     ) -> Any:
         """返回解析后的 JSON 值；传输层错误统一收敛成 ``DataSourceError``。"""
+        return self._get_response(url, params=params, headers=headers).json()
+
+    def get_text(
+        self,
+        url: str,
+        *,
+        params: Mapping[str, str],
+        headers: Mapping[str, str],
+    ) -> str:
+        """返回响应文本（卡 8-16）；传输层错误同样收敛成 ``DataSourceError``。"""
+        return self._get_response(url, params=params, headers=headers).text
+
+    def _get_response(
+        self,
+        url: str,
+        *,
+        params: Mapping[str, str],
+        headers: Mapping[str, str],
+    ) -> httpx.Response:
+        """发 GET 并做状态码检查（错误统一收敛成 ``DataSourceError``）。"""
         try:
             response = self._active_client.get(
                 url, params=dict(params), headers=dict(headers)
             )
             response.raise_for_status()
-            return response.json()
+            return response
         except httpx.HTTPStatusError as exc:
             raise DataSourceError(
                 f"HTTP {exc.response.status_code}：{exc.request.url}"
