@@ -1,0 +1,98 @@
+{
+  "meta": {
+    "atr_multiplier": "2",
+    "commission_bps": "4",
+    "data": "data/history/btc_1h.csv",
+    "data_sha256": "f4cee57405b7713d755477d6910dda3f480461e016f9b130567a59048bb63575",
+    "first": "2022-12-01T00:00:00+00:00",
+    "instrument": "btc",
+    "last": "2026-12-19T00:00:00+00:00",
+    "rows": "35496",
+    "span_days": "1479.00",
+    "spread_bps": "2",
+    "stop_distance_pct": "0.02",
+    "stop_method": "TECHNICAL"
+  },
+  "report": {
+    "audit_verdict": "PASS",
+    "chosen": [
+      [
+        "anchor_conflict_odds_multiplier",
+        0.5
+      ],
+      [
+        "anchor_conflict_position_multiplier",
+        0.5
+      ],
+      [
+        "gamma_negative_wall_factor",
+        0.5
+      ],
+      [
+        "gamma_positive_wall_factor",
+        0.5
+      ],
+      [
+        "spiral_position_multiplier",
+        0.5
+      ]
+    ],
+    "in_sample": {
+      "expectancy": -0.008666078942229429,
+      "final_equity": 95.12099755552494,
+      "max_drawdown": 0.08375575633385997,
+      "profit_factor": 0.9301205608734504,
+      "trades": 563,
+      "win_rate": 0.3872113676731794
+    },
+    "out_of_sample": {
+      "expectancy": 0.0006359263124551665,
+      "final_equity": 100.08012671536939,
+      "max_drawdown": 0.03516868253227838,
+      "profit_factor": 1.0051682738879457,
+      "trades": 126,
+      "win_rate": 0.40476190476190477
+    },
+    "reasons": [
+      "WIN_RATE_BELOW_45",
+      "PROFIT_FACTOR_BELOW_1_5"
+    ],
+    "rows": [
+      {
+        "in_sample": {
+          "expectancy": -0.008666078942229429,
+          "final_equity": 95.12099755552494,
+          "max_drawdown": 0.08375575633385997,
+          "profit_factor": 0.9301205608734504,
+          "trades": 563,
+          "win_rate": 0.3872113676731794
+        },
+        "overrides": [
+          [
+            "anchor_conflict_odds_multiplier",
+            0.5
+          ],
+          [
+            "anchor_conflict_position_multiplier",
+            0.5
+          ],
+          [
+            "gamma_negative_wall_factor",
+            0.5
+          ],
+          [
+            "gamma_positive_wall_factor",
+            0.5
+          ],
+          [
+            "spiral_position_multiplier",
+            0.5
+          ]
+        ]
+      }
+    ],
+    "span_days": 1479.0,
+    "thresholds_hash": "1826c1e3ef8bd933e45877712929b211d4fbda6322d8895768ba3dce827079e7",
+    "verdict": "FAIL"
+  }
+}
