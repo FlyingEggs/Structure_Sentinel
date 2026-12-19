@@ -568,6 +568,8 @@ def test_run_decision_records_trade_with_exact_payload(
             gate_reason="APPROVED",
             fill_price=fill.price,
             decision_id=fingerprint,
+            expected_price=fill.expected_price,
+            slippage_bps=fill.slippage_bps,
         ),
     )
     assert json.loads((tmp_path / "btc.json").read_text(encoding="utf-8")) == {

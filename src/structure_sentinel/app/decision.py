@@ -221,6 +221,8 @@ def _write_record(
             gate_reason=gate.reason,
             fill_price=fill.price,
             decision_id=fingerprint,
+            expected_price=fill.expected_price,
+            slippage_bps=fill.slippage_bps,
         ),
     )
     _mark_recorded(path, current, fingerprint, now)

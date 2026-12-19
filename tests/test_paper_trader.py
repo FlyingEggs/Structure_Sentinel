@@ -54,3 +54,47 @@ def test_fill_is_immutable() -> None:
 
     with pytest.raises(AttributeError):
         fill.price = 1.0  # type: ignore[misc]  # reason: 故意写入以验证冻结语义
+
+
+# —— 卡 9-7：滑点（正数=不利成本；默认 0 与改动前逐字一致） ——
+
+
+def test_default_slippage_is_zero_and_keeps_price() -> None:
+    """默认 slippage_bps=0 → 成交价 == 委托价，并记下 expected_price / slippage_bps。"""
+    fill = execute(INSTRUCTION)
+
+    assert fill.price == pytest.approx(INSTRUCTION.price)
+    assert fill.expected_price == pytest.approx(INSTRUCTION.price)
+    assert fill.slippage_bps == pytest.approx(0.0)
+
+
+def test_buy_slippage_raises_the_price() -> None:
+    """做多（买）：不利滑点让成交价**上浮**。"""
+    fill = execute(replace(INSTRUCTION, side="LONG"), slippage_bps=10.0)
+
+    assert fill.price == pytest.approx(100.0 * (1.0 + 10.0 / 10_000.0))
+
+
+def test_sell_slippage_lowers_the_price() -> None:
+    """做空（卖）：不利滑点让成交价**下浮**。"""
+    fill = execute(INSTRUCTION, slippage_bps=10.0)
+
+    assert fill.price == pytest.approx(100.0 * (1.0 - 10.0 / 10_000.0))
+
+
+def test_fee_uses_the_slipped_price() -> None:
+    """手续费按**成交价**（含滑点）计，不是按委托价。"""
+    fill = execute(
+        replace(INSTRUCTION, side="LONG"), fee_rate=0.001, slippage_bps=100.0
+    )
+
+    assert fill.price == pytest.approx(101.0)
+    assert fill.fee == pytest.approx(101.0 * 0.5 * 0.001)
+
+
+def test_negative_slippage_is_rejected() -> None:
+    """负滑点 = 有利成交，不允许（不静默取绝对值）。"""
+    with pytest.raises(ValueError) as error:
+        execute(INSTRUCTION, slippage_bps=-1.0)
+
+    assert "slippage_bps" in str(error.value)

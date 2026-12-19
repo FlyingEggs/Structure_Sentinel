@@ -354,13 +354,19 @@ class GateResult:
 
 @dataclass(frozen=True, slots=True)
 class Fill:
-    """虚拟成交记录（纸交易）。"""
+    """虚拟成交记录（纸交易）。
+
+    卡 9-7：``expected_price``（委托价）与 ``slippage_bps``（实际滑点，正=不利成本）带默认 ``None``——
+    老构造点与未做滑点模拟的路径（默认 0）保持逐字兼容。
+    """
 
     symbol: str
     side: Direction
     quantity: float
     price: float
     fee: float
+    expected_price: float | None = None
+    slippage_bps: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -386,6 +392,9 @@ class TradeRecord:
     fill_price: float | None
     # 卡 6d：决策指纹，用于"日志已写但状态未存"时判重（默认 None 以兼容旧日志）
     decision_id: str | None = None
+    # 卡 9-7：TCA 两列（默认 None → 旧日志行仍可读，见 trade_log.OPTIONAL_RECORD_FIELDS）
+    expected_price: float | None = None
+    slippage_bps: float | None = None
 
 
 DEFAULT_CONSTRAINTS = TradingConstraints()
