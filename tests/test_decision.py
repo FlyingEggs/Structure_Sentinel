@@ -39,12 +39,16 @@ from structure_sentinel.models.contracts import (
     MacroState,
     MarketSnapshot,
     OrderInstruction,
+    PortfolioContext,
+    PortfolioParams,
+    PortfolioState,
     SessionState,
     TradePlan,
     TradeRecord,
     TradeState,
 )
 from structure_sentinel.models.errors import SnapshotValidationError
+from structure_sentinel.services import state_store
 from structure_sentinel.services.adapters import adapter_for, get_params
 from structure_sentinel.services.adapters.btc import CRYPTO_CONSTRAINTS
 from structure_sentinel.services.decision import (
@@ -150,7 +154,11 @@ def test_data_gaps_lists_every_missing_input(sample_snapshot_path: Path) -> None
 
 
 def test_file_mode_fills_exactly_three_fields(sample_snapshot_path: Path) -> None:
-    """file 模式逐字段钉死：不许悄悄多填（填了就等于伪造数据）。"""
+    """file 模式逐字段钉死：数据字段不许悄悄多填（填了就等于伪造数据）。
+
+    卡 8-19：`portfolio` 不是数据而是「参数（data/portfolio.json）+ 可选状态」，
+    从本卡起 file 模式也注入默认 `PortfolioContext`（params=默认、state=空态）。
+    """
     engine_input = build_engine_input(
         snapshot_path=sample_snapshot_path, source="file", instrument="btc"
     )
@@ -163,7 +171,9 @@ def test_file_mode_fills_exactly_three_fields(sample_snapshot_path: Path) -> Non
     assert engine_input.bars == ()
     assert engine_input.events == ()
     assert engine_input.capital is None
-    assert engine_input.portfolio is None
+    assert engine_input.portfolio == PortfolioContext(
+        params=PortfolioParams(), state=PortfolioState()
+    )
     assert engine_input.fragility is None
 
 
@@ -445,6 +455,7 @@ def test_run_decision_forwards_request_to_dependencies(
             "api_key": "KEY",
             "transport": transport,
             "clock": _clock,
+            "state_dir": None,
         }
     ]
 
@@ -880,10 +891,14 @@ def test_non_crypto_live_returns_adapter_input_without_reading_snapshot(
         instrument="nvda",
     )
 
-    assert result is adapter.result
+    assert result is not adapter.result  # 卡 8-19：注入 PortfolioContext 后是新对象
+    assert result.market is adapter.result.market
     assert result.market.event is None
     assert result.market.price == pytest.approx(135.79)
     assert result.capital == CapitalFlow(etf_flow=None, put_call_ratio=0.6095)
+    assert result.portfolio == PortfolioContext(
+        params=PortfolioParams(), state=PortfolioState()
+    )
 
 
 @pytest.mark.parametrize("source", ["file", "live"])
@@ -1276,3 +1291,222 @@ def test_legacy_log_without_decision_id_is_readable(tmp_path: Path) -> None:
 
     assert len(records) == 1
     assert records[0].decision_id is None
+
+
+# --- 卡 8-19：L11 组合层接线（build_engine_input 注入 PortfolioContext） ---
+
+
+def test_portfolio_context_uses_repo_params_and_empty_state(
+    sample_snapshot_path: Path,
+) -> None:
+    """未给 state_dir：参数来自 data/portfolio.json（=默认值）、状态为空态（不读文件）。"""
+    engine_input = build_engine_input(
+        snapshot_path=sample_snapshot_path, source="file", instrument="btc"
+    )
+
+    assert engine_input.portfolio is not None
+    assert engine_input.portfolio.params == PortfolioParams()
+    assert engine_input.portfolio.state == PortfolioState()
+
+
+def test_state_dir_portfolio_state_is_loaded(
+    tmp_path: Path, sample_snapshot_path: Path
+) -> None:
+    """`<state_dir>/portfolio.json` 的持仓/相关组/归零标记必须被读进 EngineInput.portfolio。"""
+    state = PortfolioState(
+        open_risks=(("BTCUSDT", 0.05),),
+        correlation_group={"BTCUSDT": "crypto"},
+        correlation_zero=True,
+    )
+    state_store.save_portfolio_state(tmp_path, state)
+
+    engine_input = build_engine_input(
+        snapshot_path=sample_snapshot_path,
+        source="file",
+        instrument="btc",
+        state_dir=tmp_path,
+    )
+
+    assert engine_input.portfolio is not None
+    assert engine_input.portfolio.state == state
+
+
+def test_state_dir_without_portfolio_file_is_empty_state(
+    tmp_path: Path, sample_snapshot_path: Path
+) -> None:
+    """state_dir 存在但没有 portfolio.json → 空态（既有 load_portfolio_state 语义）。"""
+    engine_input = build_engine_input(
+        snapshot_path=sample_snapshot_path,
+        source="file",
+        instrument="btc",
+        state_dir=tmp_path,
+    )
+
+    assert engine_input.portfolio is not None
+    assert engine_input.portfolio.state == PortfolioState()
+
+
+def test_adapter_supplied_portfolio_is_not_overridden(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """适配器自带 portfolio（非 None）时保留其对象，不被默认上下文覆盖（D3）。"""
+    supplied = PortfolioContext(params=PortfolioParams(max_total_risk_pct=9.0))
+    stub_input = EngineInput(
+        market=load_snapshot(sample_snapshot_path),
+        constraints=CRYPTO_CONSTRAINTS,
+        portfolio=supplied,
+    )
+
+    class _Adapter:
+        params = get_params("btc")
+
+        def fetch_engine_input(self) -> EngineInput:
+            return stub_input
+
+    monkeypatch.setattr(
+        "structure_sentinel.services.decision.adapter_for", lambda *a, **k: _Adapter()
+    )
+
+    result = build_engine_input(
+        snapshot_path=sample_snapshot_path, source="live", instrument="btc"
+    )
+
+    assert result.portfolio is supplied
+
+
+def test_live_merge_injects_portfolio_when_adapter_gives_none(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """加密 live 的 merge 分支：适配器没给 portfolio → 仍要注入默认上下文。"""
+    monkeypatch.setattr(
+        "structure_sentinel.services.decision.adapter_for",
+        lambda *a, **k: _LiveAdapter(sample_snapshot_path),
+    )
+
+    engine_input = build_engine_input(
+        snapshot_path=sample_snapshot_path, source="live", instrument="btc"
+    )
+
+    assert engine_input.portfolio == PortfolioContext(
+        params=PortfolioParams(), state=PortfolioState()
+    )
+
+
+def test_bad_portfolio_params_is_reported(
+    tmp_path: Path,
+    sample_snapshot_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """参数文件缺失 → 结构化 SnapshotValidationError（不静默回落默认值，D1）。"""
+    monkeypatch.setattr(state_store, "DEFAULT_PORTFOLIO_PARAMS", tmp_path / "nope.json")
+
+    with pytest.raises(SnapshotValidationError) as error:
+        build_engine_input(
+            snapshot_path=sample_snapshot_path, source="file", instrument="btc"
+        )
+
+    assert error.value.field == "portfolio.path"
+
+
+def test_portfolio_params_are_read_from_the_file(
+    tmp_path: Path, sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """参数必须来自 `data/portfolio.json` 而不是直接用默认值（改文件 → 读数跟着变）。"""
+    params_path = tmp_path / "portfolio.json"
+    params_path.write_text(
+        json.dumps(
+            {
+                "max_total_risk_pct": 0.11,
+                "max_single_instrument_pct": 0.1,
+                "max_correlated_pct": 0.15,
+                "correlation_zero_multiplier": 0.5,
+                "max_open_positions": 4,
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(state_store, "DEFAULT_PORTFOLIO_PARAMS", params_path)
+
+    engine_input = build_engine_input(
+        snapshot_path=sample_snapshot_path, source="file", instrument="btc"
+    )
+
+    assert engine_input.portfolio is not None
+    assert engine_input.portfolio.params.max_total_risk_pct == pytest.approx(0.11)
+
+
+def test_non_crypto_live_loads_portfolio_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """非加密 live 分支：`<state_dir>/portfolio.json` 也要进 `EngineInput.portfolio.state`。"""
+    state = PortfolioState(open_risks=(("NVDA", 0.05),))
+    state_store.save_portfolio_state(tmp_path, state)
+    monkeypatch.setattr(
+        "structure_sentinel.services.decision.adapter_for",
+        lambda *a, **k: _StockLiveAdapter(),
+    )
+
+    result = build_engine_input(
+        snapshot_path=tmp_path / "no-such-snapshot.json",
+        source="live",
+        instrument="nvda",
+        state_dir=tmp_path,
+    )
+
+    assert result.portfolio is not None
+    assert result.portfolio.state == state
+
+
+def test_live_merge_loads_portfolio_state(
+    tmp_path: Path, sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """加密 live 合并分支：`state_dir` 同样要传给组合上下文（不能被 None 顶掉）。"""
+    state = PortfolioState(open_risks=(("BTCUSDT", 0.04),), correlation_zero=True)
+    state_store.save_portfolio_state(tmp_path, state)
+    monkeypatch.setattr(
+        "structure_sentinel.services.decision.adapter_for",
+        lambda *a, **k: _LiveAdapter(sample_snapshot_path),
+    )
+
+    engine_input = build_engine_input(
+        snapshot_path=sample_snapshot_path,
+        source="live",
+        instrument="btc",
+        state_dir=tmp_path,
+    )
+
+    assert engine_input.portfolio is not None
+    assert engine_input.portfolio.state == state
+
+
+def test_run_decision_forwards_state_dir_to_builder(
+    sample_snapshot_path: Path,
+    tmp_path: Path,
+    make_trade_plan: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """卡 8-19：`DecisionRequest.state_dir` 必须原样交给 `build_engine_input`（L11 状态靠它）。"""
+    plan = _distinct_plan(make_trade_plan)
+    captured: list[dict[str, object]] = []
+
+    def _builder(**kwargs: object) -> EngineInput:
+        captured.append(dict(kwargs))
+        return EngineInput(
+            market=load_snapshot(sample_snapshot_path),
+            constraints=CRYPTO_CONSTRAINTS,
+        )
+
+    monkeypatch.setattr(app_decision, "adapter_for", lambda *a, **k: _StubAdapter())
+    monkeypatch.setattr(app_decision, "build_engine_input", _builder)
+    monkeypatch.setattr(app_decision, "run_pipeline", lambda *a, **k: plan)
+    monkeypatch.setattr(app_decision, "evaluate_gate", lambda *a, **k: APPROVED)
+
+    run_decision(
+        DecisionRequest(
+            snapshot_path=sample_snapshot_path,
+            state_dir=tmp_path,
+            clock=lambda: FIXED_NOW,
+        )
+    )
+
+    assert captured[0]["state_dir"] == tmp_path

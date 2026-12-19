@@ -1,0 +1,7 @@
+{
+  "anchor_conflict_odds_multiplier": [0.5],
+  "anchor_conflict_position_multiplier": [0.5],
+  "gamma_negative_wall_factor": [0.5],
+  "gamma_positive_wall_factor": [0.5],
+  "spiral_position_multiplier": [0.5]
+}
