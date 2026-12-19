@@ -122,7 +122,8 @@ def _window_alert(
 
 def _flow_alerts(inputs: OddsInputs) -> tuple[ObservationAlert, ...]:
     flow = inputs.flow
-    if flow is None:
+    if flow is None or flow.degraded:
+        # 卡 8-14：缺数据降级（degraded）不是「互相矛盾」——不打扰人工复核
         return ()
     if flow.label == "conflict":
         return (

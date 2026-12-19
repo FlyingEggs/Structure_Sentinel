@@ -429,6 +429,29 @@ BATCHES: dict[str, Batch] = {
             "tests/test_adapters_us_stock.py",
         ),
     ),
+    # 卡 8-11：UsStockAdapter 日线 bars（三源 auto 降级）+ ETF 可选降级
+    "batch35": Batch(
+        sources=(f"{SRC}/services/adapters/us_stock.py",),
+        tests=("tests/test_adapters_us_stock.py",),
+    ),
+    # 卡 8-12：非加密 live 入口（按 asset_class 分流不混基准快照 + CLI key 按品种校验）
+    "batch36": Batch(
+        sources=(
+            f"{SRC}/api/cli.py",
+            f"{SRC}/services/decision.py",
+            f"{SRC}/services/pipeline.py",
+        ),
+        tests=(
+            "tests/test_cli.py",
+            "tests/test_decision.py",
+            "tests/test_pipeline.py",
+        ),
+    ),
+    # 卡 8-13：UsStockAdapter 数据补齐（fragility / macro / events）
+    "batch37": Batch(
+        sources=(f"{SRC}/services/adapters/us_stock.py",),
+        tests=("tests/test_adapters_us_stock.py",),
+    ),
     # 卡 7-6：L8 之后的赚赔率（R:R）闸门
     # 测试集必须覆盖 pipeline 调用的每一层（漏掉谁，谁的断言就不在选中范围里 → 假幸存）：
     # 首次跑时只因少了 fragility/fuel/trend/market_state 四个文件，_fragility_label 的 9 个
@@ -442,6 +465,26 @@ BATCHES: dict[str, Batch] = {
             "tests/test_engine_trend.py",
             "tests/test_engine_market_state.py",
             "tests/test_backtest_calibration.py",
+        ),
+    ),
+    # 卡 8-14：L4 capital 分流 + degraded 区分（funding_flow / odds / pipeline）
+    # 测试集 = batch26 的 pipeline 覆盖 ∪ funding_flow/odds/panel 断言（漏文件 → 假幸存）
+    "batch38": Batch(
+        sources=(
+            f"{SRC}/services/funding_flow.py",
+            f"{SRC}/services/odds.py",
+            f"{SRC}/engine/pipeline.py",
+        ),
+        tests=(
+            "tests/test_engine_pipeline.py",
+            "tests/test_engine_fragility.py",
+            "tests/test_fuel_structure.py",
+            "tests/test_engine_trend.py",
+            "tests/test_engine_market_state.py",
+            "tests/test_backtest_calibration.py",
+            "tests/test_funding_flow.py",
+            "tests/test_odds.py",
+            "tests/test_panel_render.py",
         ),
     ),
 }

@@ -50,8 +50,8 @@
 | L2 | 事件定价 | 🟡 半自动 | 隐含概率分档判定 | 预期差方向、措辞解读 | 现有 `services/event_pricing.py`（薄封装） |
 | L3 | 燃料结构 | 🟢 全自动（只读标准字段） | 体量/距离/消耗/集中度计算；卡 8-6 `fuel_type` 形态 + 卡 8-7 `gamma_regime` 反转标记（默认中性） | 燃料质量最终裁定 | 现有 `services/fuel_structure.py` + adapter 供数（`gamma_regime` 由 `CapitalFlow.gex_flip_level` 推导） |
 | L3.5 | 基本面锚定 | 🟡 半自动（卡 8-7，默认关闭） | 燃料方向 vs 估值分位/盈利修正 → `ALIGNED/CONFLICT/UNKNOWN`；`CONFLICT` 才抬 L5 门槛、降 L7 仓位（默认倍率 1.0），**不做方向否决** | 锚数据来源与校准 | 新增 `services/anchor.py`（`evaluate_anchor` + `gamma_regime`；`EngineInput.fundamental_anchor`，缺项 `UNKNOWN`） |
-| L3.6 | 脆弱性状态 | 🟢 全自动（只给乘数，卡 7-3） | 压缩/拥挤/偏离分位 + 持仓衰减 → 标签与敞口乘数；**不做方向否决** | 阈值与乘数校准 | 新增 `engine/layers/fragility.py`（输入 `EngineInput.fragility`，缺输入 `SKIPPED\|NO_INPUT`）；加密侧由 `services/fragility_metrics.py` + 适配器填 compression/crowding（卡 7-4） |
-| L4 | 资金验证 | 🟢 全自动 | 费率/基差/CVD/OI/ETF/席位 规则化 | — | 现有 `services/funding_flow.py` |
+| L3.6 | 脆弱性状态 | 🟢 全自动（只给乘数，卡 7-3） | 压缩/拥挤/偏离分位 + 持仓衰减 → 标签与敞口乘数；**不做方向否决** | 阈值与乘数校准 | 新增 `engine/layers/fragility.py`（输入 `EngineInput.fragility`，缺输入 `SKIPPED\|NO_INPUT`）；加密侧由 `services/fragility_metrics.py` + 适配器填 compression/crowding（卡 7-4）；美股由 100 根日线填 `compression_percentile`（`bars:bbw`，卡 8-13） |
+| L4 | 资金验证 | 🟢 全自动 | 费率/基差/CVD/OI/ETF/席位 规则化；卡 8-14 `funding`/`capital` 按数据存在与否分流（非衍生品恒 `conflict` + `degraded=True`，不发「矛盾」告警） | — | 现有 `services/funding_flow.py`（`classify_flow` + 卡 8-14 `classify_capital_flow`） |
 | L5 | 概率赔率 | 🟡 半自动 | 赔率计算 + 门槛判断 | 概率先验/人工覆盖 | 现有 `services/odds.py` + `services/scenarios.py` |
 | L6 | 确认信号 | 🟢 全自动 | 放量收回、回踩不破、量价配合 | 第一根针 vs 第二波边界 | 新增 `engine/layers/confirmation.py` |
 | L7 | 仓位管理 | 🟢 全自动 | 仓位=允许亏损÷止损距离、杠杆取 min | — | 新增 `engine/layers/position.py` |

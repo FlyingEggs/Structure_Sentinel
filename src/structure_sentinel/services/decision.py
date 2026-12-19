@@ -88,6 +88,9 @@ def build_engine_input(  # noqa: PLR0913  # reason: 公开入口，3 个注入�
         instrument, api_key=api_key, transport=transport, clock=clock or utc_now
     )
     live = adapter.fetch_engine_input()
+    if adapter.params.asset_class != CRYPTO_ASSET_CLASS:
+        # 卡 8-12：非加密 live 不借用别的品种的基准快照（默认基准快照属于加密品种，会串 event/scenarios）
+        return live
     base = collect_snapshot(snapshot_path=snapshot_path, source="file")
     return EngineInput(
         market=merge_live(base, live.market),

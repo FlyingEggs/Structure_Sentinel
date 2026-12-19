@@ -509,6 +509,55 @@ def test_l4_uses_passed_thresholds() -> None:
     )
 
 
+def test_l4_reads_capital_when_funding_is_absent() -> None:
+    """卡 8-14：没有 funding 时 L4 用 capital（conflict + degraded）⇒ 不发 review 告警。"""
+    plan = run_pipeline(
+        replace(_input(), capital=CapitalFlow(put_call_ratio=0.63)),
+        BTC_PARAMS,
+        DEFAULT_THRESHOLDS,
+    )
+
+    assert plan.reasoning["layer_4_capital"] == "conflict"
+    assert plan.reasoning["layer_5_alerts"] == "0"
+
+
+def test_l4_prefers_funding_over_capital() -> None:
+    """funding 非空时 capital 不介入：标签仍由 funding 决定（完整五项 → accumulation）。"""
+    funding = FundingFlowSnapshot(
+        funding_rate=0.0001,
+        short_liquidation_share=0.20,
+        cvd=5_000_000.0,
+        etf_net_flow_usd=200_000_000.0,
+        etf_net_flow_positive_days=2,
+    )
+    inp = replace(
+        _input(),
+        market=replace(_input().market, funding=funding),
+        capital=CapitalFlow(put_call_ratio=0.63),
+    )
+
+    assert (
+        run_pipeline(inp, BTC_PARAMS, DEFAULT_THRESHOLDS).reasoning["layer_4_capital"]
+        == "accumulation"
+    )
+
+
+def test_true_conflict_still_raises_flow_alert() -> None:
+    """真矛盾（五项齐全但不一致）仍发 flow_conflict 告警（告警数 1），降级才不发。"""
+    funding = FundingFlowSnapshot(
+        funding_rate=0.0001,
+        short_liquidation_share=0.20,
+        cvd=5_000_000.0,
+        etf_net_flow_usd=200_000_000.0,
+        etf_net_flow_positive_days=1,
+    )
+    inp = replace(_input(), market=replace(_input().market, funding=funding))
+    plan = run_pipeline(inp, BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.reasoning["layer_4_capital"] == "conflict"
+    assert plan.reasoning["layer_5_alerts"] == "1"
+
+
 def test_l5_uses_passed_thresholds() -> None:
     """放宽到 10 倍容差后不对称判定失效，必须早退而不是硬给方向。"""
     thresholds = replace(DEFAULT_THRESHOLDS, asymmetry_tolerance=10.0)

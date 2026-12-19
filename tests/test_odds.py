@@ -329,6 +329,22 @@ def test_flow_conflict_alert_is_exact() -> None:
     assert alerts[0].price_level is None
 
 
+def test_degraded_flow_conflict_raises_no_alert() -> None:
+    """卡 8-14：缺数据降级（degraded=True）不是「互相矛盾」——不发任何告警。"""
+    alerts = _flow_alerts(
+        _flow_inputs(
+            FlowVerdict(
+                label="conflict",
+                reasons=("缺 资金费率、空单爆仓占比",),
+                degraded=True,
+            ),
+            1.0,
+        )
+    )
+
+    assert alerts == ()
+
+
 @pytest.mark.parametrize(
     ("label", "label_text"),
     [("accumulation", "建仓（主动买盘）"), ("repayment", "还债（空头回补）")],

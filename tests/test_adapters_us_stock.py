@@ -1,18 +1,22 @@
-"""美股适配器：GEX/ETF 翻译、时段判定与参数。"""
+"""美股适配器：GEX/ETF（可选降级）/日线 bars 翻译、时段判定与参数。"""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
+import structure_sentinel.services.adapters.us_stock as us_stock_module
 from structure_sentinel.models.contracts import CapitalFlow, EventWindow, SessionState
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.services.adapters import available_instruments, get_params
 from structure_sentinel.services.adapters.us_stock import (
     UsStockAdapter,
+    _capital_of,
+    _change_pct,
     _eastern_offset,
     _nth_sunday,
     _quality_of,
@@ -25,29 +29,57 @@ from structure_sentinel.services.sources import DataSourceError
 Payloads = Callable[[str], Mapping[str, Any]]
 GEX_FRAGMENT = "/delayed_quotes/options/"
 ETF_FRAGMENT = "/etf/"
+KLINE_FRAGMENT = "/kline/get"
+TENCENT_FRAGMENT = "/fqkline/get"
+SINA_FRAGMENT = "getDailyK"
 FIXED_NOW = datetime(2025, 12, 10, 20, 30, tzinfo=timezone.utc)
 DEFAULT_TIME_STOP_DAYS = 5
 DEFAULT_BARS_REQUIRED = 100
 DISC_MAX_TRADES = 3
 DISC_COOLDOWN_MINUTES = 60
 DISC_MAX_LOSSES = 3
+EXPECTED_BEG = "20250524"
+KLINE_BARS = 100
+KLINE_LAST_CLOSE = 150.4
+KLINE_LAST_HIGH = 151.4
+KLINE_LAST_LOW = 148.9
+KLINE_LAST_VOLUME = 1099.0
+KLINE_FIRST_CLOSE = 140.5
+TENCENT_ROWS = 3
+SINA_ROWS = 4
+WALL_ZONES = 2
+EASTMONEY_KLINE_URL = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
+TENCENT_KLINE_URL = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
+SINA_KLINE_URL = (
+    "https://stock.finance.sina.com.cn/usstock/api/json_v2.php/US_MinKService.getDailyK"
+)
+ETF_URL = "https://etf.example.test/etf/flows"
+US_FUEL_MIN_STRENGTH = 1e8
 
 
 class _Transport:
-    """按 URL 片段返回 fixture，并记录请求。"""
+    """按 URL 片段返回 fixture，并记录请求（同时实现 get_json_value 数组端口）。"""
 
-    def __init__(self, payloads: Mapping[str, Mapping[str, Any]]) -> None:
+    def __init__(self, payloads: Mapping[str, Any]) -> None:
         self._payloads = payloads
         self.calls: list[tuple[str, dict[str, str]]] = []
 
-    def get_json(
-        self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
-    ) -> Mapping[str, Any]:
+    def _lookup(self, url: str, params: Mapping[str, str]) -> Any:
         self.calls.append((url, dict(params)))
         for fragment, payload in self._payloads.items():
             if fragment in url:
                 return payload
         raise DataSourceError(f"未预期的地址：{url}")
+
+    def get_json(
+        self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
+    ) -> Mapping[str, Any]:
+        return cast(Mapping[str, Any], self._lookup(url, params))
+
+    def get_json_value(
+        self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
+    ) -> Any:
+        return self._lookup(url, params)
 
 
 @pytest.fixture
@@ -61,6 +93,7 @@ def _transport(loader: Payloads) -> _Transport:
         {
             GEX_FRAGMENT: loader("gex_nvda.json"),
             ETF_FRAGMENT: loader("etf_flow_nvda.json"),
+            KLINE_FRAGMENT: loader("us_kline_nvda.json"),
         }
     )
 
@@ -93,7 +126,7 @@ def test_nvda_params_are_externalised() -> None:
     assert params.exchange == "NASDAQ"
     assert params.max_leverage == pytest.approx(2.0)
     assert params.stop_distance_pct == pytest.approx(0.015)
-    assert params.fuel_min_strength == pytest.approx(1e8)
+    assert params.fuel_min_strength == US_FUEL_MIN_STRENGTH
     assert params.anchor_symbols == ("NDX", "US10Y")
 
 
@@ -154,23 +187,24 @@ def test_requests_carry_symbol(payloads: Payloads) -> None:
 
 
 @pytest.mark.parametrize(
-    ("moment", "expected"),
+    ("moment", "expected", "expected_open"),
     [
-        ("2025-12-10T13:00:00+00:00", "PRE_MARKET"),
-        ("2025-12-10T15:00:00+00:00", "REGULAR"),
-        ("2025-12-10T22:00:00+00:00", "AFTER_HOURS"),
-        ("2025-12-11T01:00:00+00:00", "CLOSED"),
+        ("2025-12-10T13:00:00+00:00", "PRE_MARKET", True),
+        ("2025-12-10T15:00:00+00:00", "REGULAR", True),
+        ("2025-12-10T22:00:00+00:00", "AFTER_HOURS", True),
+        ("2025-12-11T01:00:00+00:00", "CLOSED", False),
     ],
 )
 def test_session_state_covers_four_phases(
-    payloads: Payloads, moment: str, expected: str
+    payloads: Payloads, moment: str, expected: str, expected_open: bool
 ) -> None:
-    """美东 08:00 / 10:00 / 17:00 / 20:00 分别对应四个时段。"""
+    """美东 08:00 / 10:00 / 17:00 / 20:00 分别对应四个时段（含 is_open 真假）。"""
     adapter = _adapter(payloads)
 
     state: SessionState = adapter.session_state(datetime.fromisoformat(moment))
 
     assert state.label == expected
+    assert state.is_open is expected_open
 
 
 def test_regular_session_is_open(payloads: Payloads) -> None:
@@ -239,6 +273,7 @@ def test_translate_order_maps_plan(payloads: Payloads, make_trade_plan: Any) -> 
     assert instruction.side == "LONG"
     assert instruction.quantity == pytest.approx(0.05)
     assert instruction.price == pytest.approx(141.0)
+    assert instruction.order_type == plan.order_type
 
 
 def test_anchor_symbols_come_from_params(payloads: Payloads) -> None:
@@ -280,7 +315,7 @@ def test_param_template_builder_is_exact() -> None:
     assert params.time_stop_days == DEFAULT_TIME_STOP_DAYS
     assert params.anchor_symbols == ("NDX", "US10Y")
     assert params.blackout_events == ("FOMC", "EARNINGS")
-    assert params.fuel_min_strength == pytest.approx(1e8)
+    assert params.fuel_min_strength == US_FUEL_MIN_STRENGTH
     assert params.currency == "USD"
     assert params.bars_required == DEFAULT_BARS_REQUIRED
     assert params.reduce_on_high_surprise is True
@@ -344,18 +379,21 @@ def test_quality_block_is_declared(payloads: Payloads) -> None:
 
 
 @pytest.mark.parametrize(
-    ("patch", "expected_field"),
+    ("patch", "expected_message"),
     [
-        ({"kind": None}, "kind"),
-        ({"level": None}, "level"),
-        ({"notional_usd": None}, "notional_usd"),
-        ({"open_interest_share": None}, "open_interest_share"),
+        ({"kind": None}, "gex.data.levels[0].kind 必须是非空字符串"),
+        ({"level": None}, "gex.data.levels[0].level 必须是数字"),
+        ({"notional_usd": None}, "gex.data.levels[0].notional_usd 必须是数字"),
+        (
+            {"open_interest_share": None},
+            "gex.data.levels[0].open_interest_share 必须是数字",
+        ),
     ],
 )
 def test_zone_field_failures_are_structured(
-    patch: Mapping[str, Any], expected_field: str
+    patch: Mapping[str, Any], expected_message: str
 ) -> None:
-    """任一档位缺字段都要报出精确字段路径（卡 8-9：归一化档位直测 `_zones_of`）。"""
+    """任一档位缺字段都要报出精确字段路径（卡 8-9 直测 `_zones_of`；卡 8-11 整句断言）。"""
     level = {
         "kind": "call_wall",
         "level": 150.0,
@@ -365,13 +403,13 @@ def test_zone_field_failures_are_structured(
     level.update(patch)
 
     with pytest.raises(DataSourceError) as error:
-        _zones_of({"levels": [level]}, 141.0)
+        _zones_of({"levels": [level]})
 
-    assert expected_field in str(error.value)
+    assert str(error.value) == expected_message
 
 
 def test_unknown_wall_kind_is_rejected() -> None:
-    """未知墙类型不能静默丢弃，必须报错。"""
+    """未知墙类型不能静默丢弃，必须报错（整句含字段路径）。"""
     level = {
         "kind": "call_wall_typo",
         "level": 150.0,
@@ -379,8 +417,12 @@ def test_unknown_wall_kind_is_rejected() -> None:
         "open_interest_share": 0.62,
     }
 
-    with pytest.raises(DataSourceError, match="kind"):
-        _zones_of({"levels": [level]}, 141.0)
+    with pytest.raises(DataSourceError) as error:
+        _zones_of({"levels": [level]})
+
+    assert str(error.value) == (
+        "gex.data.levels[0].kind 必须是 ['call_wall', 'put_wall'] 之一"
+    )
 
 
 @pytest.mark.parametrize(
@@ -396,14 +438,14 @@ def test_ratio_bounds_are_inclusive(kind: str, share: float) -> None:
         "open_interest_share": share,
     }
 
-    zones = _zones_of({"levels": [level]}, 141.0)
+    zones = _zones_of({"levels": [level]})
 
     assert len(zones) == 1
 
 
 @pytest.mark.parametrize("share", [1.5, -0.1])
 def test_ratio_out_of_range_is_rejected(share: float) -> None:
-    """越界比例必须报错，且错误信息指出合法区间。"""
+    """越界比例必须报错，且错误信息指出合法区间（整句）。"""
     level = {
         "kind": "call_wall",
         "level": 150.0,
@@ -412,14 +454,16 @@ def test_ratio_out_of_range_is_rejected(share: float) -> None:
     }
 
     with pytest.raises(DataSourceError) as error:
-        _zones_of({"levels": [level]}, 141.0)
+        _zones_of({"levels": [level]})
 
-    assert "必须位于 [0, 1]" in str(error.value)
+    assert str(error.value) == (
+        "gex.data.levels[0].open_interest_share 必须位于 [0, 1]"
+    )
 
 
 @pytest.mark.parametrize("kind", [123, "", None])
 def test_wall_kind_must_be_non_empty_string(kind: object) -> None:
-    """墙类型必须是非空字符串（非字符串/空串都要报错）。"""
+    """墙类型必须是非空字符串（非字符串/空串都要报错，整句）。"""
     level = {
         "kind": kind,
         "level": 150.0,
@@ -428,15 +472,33 @@ def test_wall_kind_must_be_non_empty_string(kind: object) -> None:
     }
 
     with pytest.raises(DataSourceError) as error:
-        _zones_of({"levels": [level]}, 141.0)
+        _zones_of({"levels": [level]})
 
-    assert "必须是非空字符串" in str(error.value)
+    assert str(error.value) == "gex.data.levels[0].kind 必须是非空字符串"
 
 
 def test_zone_entry_must_be_object() -> None:
-    """档位不是对象时必须报错。"""
-    with pytest.raises(DataSourceError, match="JSON 对象"):
-        _zones_of({"levels": ["bad"]}, 141.0)
+    """档位不是对象时必须报错（整句含下标路径）。"""
+    with pytest.raises(DataSourceError) as error:
+        _zones_of({"levels": ["bad"]})
+
+    assert str(error.value) == "gex.data.levels[0] 必须是 JSON 对象"
+
+
+def test_zones_of_requires_levels_list() -> None:
+    """levels 不是数组时整句精确（防止整串包裹型变异只靠子串通过）。"""
+    with pytest.raises(DataSourceError) as error:
+        _zones_of({"levels": "not-a-list"})
+
+    assert str(error.value) == "gex.data.levels 必须是数组"
+
+
+def test_missing_field_key_message_is_exact() -> None:
+    """字段缺键（不是 None）时报「缺失」整句 —— 钉死 `_require_number` 的缺失分支。"""
+    with pytest.raises(DataSourceError) as error:
+        _zones_of({"levels": [{"kind": "call_wall"}]})
+
+    assert str(error.value) == "gex.data.levels[0].level 缺失"
 
 
 @pytest.mark.parametrize(
@@ -487,6 +549,8 @@ def test_session_boundaries(payloads: Payloads, moment: str, label: str) -> None
         ("2025-03-09T12:00:00+00:00", -4),
         ("2025-11-01T12:00:00+00:00", -4),
         ("2025-11-02T12:00:00+00:00", -5),
+        ("2025-03-09T03:00:00+00:00", -5),
+        ("2025-11-02T04:00:00+00:00", -4),
     ],
 )
 def test_dst_switch_dates(utc_moment: str, expected_hours: int) -> None:
@@ -524,3 +588,690 @@ def test_translate_order_rejects_incomplete_plan(
 
     assert error.value.field == "trade_plan"
     assert error.value.detail == "适配器收到不完整计划：缺少入场价或仓位"
+
+
+# —— 卡 8-11：日线 bars（东财 → 腾讯 → 新浪） ————————————————
+
+
+def _tencent_payload() -> dict[str, Any]:
+    """腾讯 fqkline 日线响应（3 根，列序：日期,开,收,高,低,量）。"""
+    return {
+        "data": {
+            "usNVDA.OQ": {
+                "day": [
+                    ["2025-12-08", "10", "11", "12", "9", "100"],
+                    ["2025-12-09", "11", "12", "13", "10", "200"],
+                    ["2025-12-10", "12", "13", "14", "11", "300"],
+                ]
+            }
+        }
+    }
+
+
+def _sina_payload() -> list[dict[str, Any]]:
+    """新浪 getDailyK 响应（4 根，顶层是数组，字段 d/o/h/l/c/v/a）。"""
+    return [
+        {"d": "2025-12-05", "o": 1.0, "h": 3.0, "l": 0.5, "c": 2.0, "v": 10.0, "a": 0},
+        {"d": "2025-12-08", "o": 2.0, "h": 4.0, "l": 1.5, "c": 3.0, "v": 20.0, "a": 0},
+        {"d": "2025-12-09", "o": 3.0, "h": 5.0, "l": 2.5, "c": 4.0, "v": 30.0, "a": 0},
+        {"d": "2025-12-10", "o": 4.0, "h": 6.0, "l": 3.5, "c": 5.0, "v": 40.0, "a": 0},
+    ]
+
+
+def test_bars_come_from_eastmoney(payloads: Payloads) -> None:
+    """默认 auto：东财日线 → EngineInput.bars（100 根，close/volume/high/low 映射）。"""
+    transport = _transport(payloads)
+
+    engine_input = _adapter(payloads, transport=transport).fetch_engine_input()
+
+    assert len(engine_input.bars) == KLINE_BARS
+    first = engine_input.bars[0]
+    last = engine_input.bars[-1]
+    assert first.close == pytest.approx(KLINE_FIRST_CLOSE)
+    assert last.close == pytest.approx(KLINE_LAST_CLOSE)
+    assert last.high == pytest.approx(KLINE_LAST_HIGH)
+    assert last.low == pytest.approx(KLINE_LAST_LOW)
+    assert last.volume == pytest.approx(KLINE_LAST_VOLUME)
+
+
+def test_eastmoney_bars_request_params(payloads: Payloads) -> None:
+    """东财请求：secid=105.NVDA、beg 由 FIXED_NOW 反推、klt=101、fqt=1。"""
+    transport = _transport(payloads)
+
+    _adapter(payloads, transport=transport).fetch_engine_input()
+
+    kline_calls = [
+        (url, params) for url, params in transport.calls if KLINE_FRAGMENT in url
+    ]
+    assert len(kline_calls) == 1
+    url, params = kline_calls[0]
+    assert "push2his.eastmoney.com" in url
+    assert params["secid"] == "105.NVDA"
+    assert params["beg"] == EXPECTED_BEG
+    assert params["klt"] == "101"
+    assert params["fqt"] == "1"
+
+
+def test_bars_fall_back_to_tencent(payloads: Payloads) -> None:
+    """东财失败 → 腾讯（param=usNVDA.OQ,day,,,100,qfq），bars 来自腾讯行。"""
+    transport = _Transport(
+        {
+            GEX_FRAGMENT: payloads("gex_nvda.json"),
+            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
+            TENCENT_FRAGMENT: _tencent_payload(),
+        }
+    )
+
+    engine_input = _adapter(payloads, transport=transport).fetch_engine_input()
+
+    assert len(engine_input.bars) == TENCENT_ROWS
+    assert engine_input.bars[0].close == pytest.approx(11.0)
+    assert engine_input.bars[0].high == pytest.approx(12.0)
+    assert engine_input.bars[-1].close == pytest.approx(13.0)
+    tencent_calls = [(u, p) for u, p in transport.calls if TENCENT_FRAGMENT in u]
+    assert len(tencent_calls) == 1
+    assert tencent_calls[0][1]["param"] == f"usNVDA.OQ,day,,,{KLINE_BARS},qfq"
+
+
+def test_bars_fall_back_to_sina(payloads: Payloads) -> None:
+    """东财 + 腾讯都失败 → 新浪（get_json_value 数组端口）→ bars。"""
+    transport = _Transport(
+        {
+            GEX_FRAGMENT: payloads("gex_nvda.json"),
+            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
+            SINA_FRAGMENT: _sina_payload(),
+        }
+    )
+
+    engine_input = _adapter(payloads, transport=transport).fetch_engine_input()
+
+    assert len(engine_input.bars) == SINA_ROWS
+    assert engine_input.bars[-1].close == pytest.approx(5.0)
+    assert engine_input.bars[-1].high == pytest.approx(6.0)
+    sina_calls = [(u, p) for u, p in transport.calls if SINA_FRAGMENT in u]
+    assert len(sina_calls) == 1
+    assert sina_calls[0][1]["symbol"] == "NVDA"
+
+
+def test_bars_all_sources_failing_degrades_to_empty(
+    payloads: Payloads, caplog: pytest.LogCaptureFixture
+) -> None:
+    """三源全失败 → bars=()（不阻断），并留下 warning；其它输入仍完好。"""
+    transport = _Transport(
+        {
+            GEX_FRAGMENT: payloads("gex_nvda.json"),
+            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
+        }
+    )
+
+    with caplog.at_level("WARNING"):
+        engine_input = _adapter(payloads, transport=transport).fetch_engine_input()
+
+    assert engine_input.bars == ()
+    assert engine_input.market.price == pytest.approx(141.0)
+    assert len(engine_input.market.zones) == WALL_ZONES
+    expected_warning = (
+        "日线不可用，L0.5/L6 本轮不生效：日线多源失败："
+        f"东财=未预期的地址：{EASTMONEY_KLINE_URL}; "
+        f"腾讯=未预期的地址：{TENCENT_KLINE_URL}; "
+        f"新浪=未预期的地址：{SINA_KLINE_URL}"
+    )
+    assert expected_warning in [record.getMessage() for record in caplog.records]
+
+
+def test_bars_needed_is_max_of_required_and_confirmation(payloads: Payloads) -> None:
+    """needed = max(bars_required, 2×bars_confirmation)：bars_required=1 时请求 4 根。"""
+    transport = _Transport(
+        {
+            GEX_FRAGMENT: payloads("gex_nvda.json"),
+            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
+            TENCENT_FRAGMENT: _tencent_payload(),
+        }
+    )
+    adapter = UsStockAdapter(
+        replace(get_params("nvda"), bars_required=1),
+        transport=transport,
+        clock=lambda: FIXED_NOW,
+    )
+
+    adapter.fetch_engine_input()
+
+    tencent_calls = [(u, p) for u, p in transport.calls if TENCENT_FRAGMENT in u]
+    assert tencent_calls[0][1]["param"] == "usNVDA.OQ,day,,,4,qfq"
+
+
+def test_bars_empty_rows_fall_through_all_sources(
+    payloads: Payloads, caplog: pytest.LogCaptureFixture
+) -> None:
+    """三源都返回空日线 → 每源算失败，bars=()，warning 写明各源「返回空日线」。"""
+    transport = _Transport(
+        {
+            GEX_FRAGMENT: payloads("gex_nvda.json"),
+            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
+            KLINE_FRAGMENT: {"data": {"klines": []}},
+            TENCENT_FRAGMENT: {"data": {"usNVDA.OQ": {"day": []}}},
+            SINA_FRAGMENT: [],
+        }
+    )
+
+    with caplog.at_level("WARNING"):
+        engine_input = _adapter(payloads, transport=transport).fetch_engine_input()
+
+    assert engine_input.bars == ()
+    expected_warning = (
+        "日线不可用，L0.5/L6 本轮不生效：日线多源失败："
+        "东财=返回空日线; 腾讯=返回空日线; 新浪=返回空日线"
+    )
+    assert expected_warning in [record.getMessage() for record in caplog.records]
+
+
+def test_engine_input_carries_injected_events(payloads: Payloads) -> None:
+    """事件日历必须原样进 EngineInput.events（不是只给 event_windows()）。"""
+    window = EventWindow(
+        name="EARNINGS",
+        starts_at="2025-12-10T21:00:00+00:00",
+        ends_at="2025-12-10T22:00:00+00:00",
+    )
+
+    engine_input = _adapter(payloads, events=(window,)).fetch_engine_input()
+
+    assert engine_input.events == (window,)
+
+
+def test_unknown_exchange_skips_eastmoney_and_tencent(payloads: Payloads) -> None:
+    """未知 exchange：不请求东财/腾讯，直接新浪（调用记录里没有它们）。"""
+    transport = _Transport(
+        {
+            GEX_FRAGMENT: payloads("gex_nvda.json"),
+            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
+            SINA_FRAGMENT: _sina_payload(),
+        }
+    )
+    adapter = UsStockAdapter(
+        replace(get_params("nvda"), exchange="OTC"),
+        transport=transport,
+        clock=lambda: FIXED_NOW,
+    )
+
+    engine_input = adapter.fetch_engine_input()
+
+    assert len(engine_input.bars) == SINA_ROWS
+    urls = [url for url, _ in transport.calls]
+    assert not any("eastmoney" in url for url in urls)
+    assert not any("gtimg" in url for url in urls)
+
+
+@pytest.mark.parametrize("exchange", ["AMEX", "OTC"])
+def test_tencent_is_only_for_nasdaq_and_nyse(payloads: Payloads, exchange: str) -> None:
+    """腾讯后缀只覆盖 NASDAQ/NYSE：AMEX 与未知 exchange 都不请求腾讯。"""
+    transport = _Transport(
+        {
+            GEX_FRAGMENT: payloads("gex_nvda.json"),
+            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
+            SINA_FRAGMENT: _sina_payload(),
+        }
+    )
+    adapter = UsStockAdapter(
+        replace(get_params("nvda"), exchange=exchange),
+        transport=transport,
+        clock=lambda: FIXED_NOW,
+    )
+
+    engine_input = adapter.fetch_engine_input()
+
+    assert len(engine_input.bars) == SINA_ROWS
+    assert not any("gtimg" in url for url, _ in transport.calls)
+
+
+# —— 卡 8-11：ETF 可选降级（不阻断 live） ——————————————————
+
+
+def test_etf_failure_degrades_to_none(
+    payloads: Payloads, caplog: pytest.LogCaptureFixture
+) -> None:
+    """ETF 取不到 → etf_flow=None + warning；GEX 与 bars 仍完好。"""
+    transport = _Transport(
+        {
+            GEX_FRAGMENT: payloads("gex_nvda.json"),
+            KLINE_FRAGMENT: payloads("us_kline_nvda.json"),
+        }
+    )
+
+    with caplog.at_level("WARNING"):
+        result = _adapter(payloads, transport=transport).fetch_engine_input()
+
+    assert result.capital is not None
+    assert result.capital.etf_flow is None
+    assert result.capital.put_call_ratio == pytest.approx(0.625)
+    assert result.capital.gex_flip_level == pytest.approx(132.5)
+    assert len(result.market.zones) == WALL_ZONES
+    assert len(result.bars) == KLINE_BARS
+    expected_warning = (
+        f"ETF 流向不可用，capital.etf_flow 置 None：未预期的地址：{ETF_URL}"
+    )
+    assert expected_warning in [record.getMessage() for record in caplog.records]
+
+
+@pytest.mark.parametrize(
+    ("etf_payload", "reason"),
+    [
+        ({"data": "bad"}, "etf.data 必须是 JSON 对象"),
+        ({"data": {}}, "etf.net_flow_usd 缺失"),
+    ],
+)
+def test_etf_malformed_payload_degrades_to_none(
+    payloads: Payloads,
+    etf_payload: Mapping[str, Any],
+    reason: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """ETF 载荷非法/缺 net_flow_usd → 同样降级 None（畸形响应不许阻断 live）。"""
+    transport = _Transport(
+        {
+            GEX_FRAGMENT: payloads("gex_nvda.json"),
+            ETF_FRAGMENT: etf_payload,
+            KLINE_FRAGMENT: payloads("us_kline_nvda.json"),
+        }
+    )
+
+    with caplog.at_level("WARNING"):
+        result = _adapter(payloads, transport=transport).fetch_engine_input()
+
+    assert result.capital is not None
+    assert result.capital.etf_flow is None
+    expected_warning = f"ETF 流向不可用，capital.etf_flow 置 None：{reason}"
+    assert expected_warning in [record.getMessage() for record in caplog.records]
+
+
+@pytest.mark.parametrize(
+    ("key", "message"),
+    [
+        ("put_call_ratio", "gex.put_call_ratio 必须是数字"),
+        ("gamma_flip", "gex.gamma_flip 必须是数字"),
+    ],
+)
+def test_capital_of_rejects_malformed_numbers(key: str, message: str) -> None:
+    """GEX 资金字段非数值必须报出精确字段路径（不静默当 None）。"""
+    with pytest.raises(DataSourceError) as error:
+        _capital_of({key: "bad"}, None)
+
+    assert str(error.value) == message
+
+
+def test_gex_without_price_reports_exact_path(
+    payloads: Payloads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GexClient 返回缺 price 的数据段 → 适配器报精确路径（gex.price 缺失）。"""
+
+    class _NoPrice:
+        def __init__(self, transport: object) -> None:
+            self.transport = transport
+
+        def fetch(self, symbol: str) -> Mapping[str, Any]:
+            return {"levels": [], "symbol": symbol}
+
+    monkeypatch.setattr(us_stock_module, "GexClient", _NoPrice)
+    transport = _Transport(
+        {
+            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
+            KLINE_FRAGMENT: payloads("us_kline_nvda.json"),
+        }
+    )
+
+    with pytest.raises(DataSourceError) as error:
+        _adapter(payloads, transport=transport).fetch_engine_input()
+
+    assert str(error.value) == "gex.price 缺失"
+
+
+# —— 卡 8-13：fragility（bars→BBW 分位）/ macro（FRED 三序列）/ events（FRED 日历 + OPEX）——
+
+
+class _Fred:
+    """FRED 替身：按 series_id 返回序列、按 release_id 返回排期日期。"""
+
+    def __init__(
+        self,
+        *,
+        series: Mapping[str, tuple[float, ...]],
+        releases: Mapping[int, tuple[str, ...]] | None = None,
+        boom_series: str | None = None,
+        boom_release: int | None = None,
+    ) -> None:
+        self._series = series
+        self._releases = releases or {}
+        self._boom_series = boom_series
+        self._boom_release = boom_release
+        self.series_calls: list[tuple[str, int | None, str | None]] = []
+
+    def fetch_series(
+        self,
+        series_id: str,
+        *,
+        limit: int | None = None,
+        sort_order: str | None = None,
+    ) -> tuple[float, ...]:
+        self.series_calls.append((series_id, limit, sort_order))
+        if series_id == self._boom_series:
+            raise DataSourceError(f"boom.{series_id}")
+        return self._series.get(series_id, ())
+
+    def fetch_release_dates(self, release_id: int, **_: object) -> tuple[str, ...]:
+        if release_id == self._boom_release:
+            raise DataSourceError(f"boom.release.{release_id}")
+        return self._releases.get(release_id, ())
+
+
+def _with_fred(
+    monkeypatch: pytest.MonkeyPatch, fred: _Fred, *, key: str | None = "test-key"
+) -> None:
+    monkeypatch.setattr(us_stock_module, "_fred_key", lambda: key)
+    monkeypatch.setattr(us_stock_module, "_fred_client", lambda transport: fred)
+
+
+def test_fragility_comes_from_bars_compression(payloads: Payloads) -> None:
+    """卡 8-13：100 根等差收盘 → BBW 逐窗收窄 → compression 分位 0.0（bars:bbw）。"""
+    engine_input = _adapter(payloads).fetch_engine_input()
+
+    assert engine_input.fragility is not None
+    assert engine_input.fragility.data_source == "bars:bbw"
+    assert engine_input.fragility.compression_percentile == pytest.approx(0.0)
+    assert engine_input.fragility.crowding_percentile is None
+    assert engine_input.fragility.deviation_percentile is None
+    assert engine_input.fragility.decay == "NONE"
+
+
+def test_fragility_is_none_without_bars(payloads: Payloads) -> None:
+    """bars 全失败 → fragility=None（不猜分位）；GEX/ETF 仍完好。"""
+    transport = _Transport(
+        {
+            GEX_FRAGMENT: payloads("gex_nvda.json"),
+            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
+        }
+    )
+
+    engine_input = _adapter(payloads, transport=transport).fetch_engine_input()
+
+    assert engine_input.bars == ()
+    assert engine_input.fragility is None
+
+
+def test_macro_from_fred(payloads: Payloads, monkeypatch: pytest.MonkeyPatch) -> None:
+    """三序列 → macro 三字段 + DXY 两点变化率；limits=2/1/1 且 sort_order=desc。"""
+    fred = _Fred(series={"DTWEXBGS": (100.0, 110.0), "DGS10": (4.2,), "DFII10": (1.8,)})
+    _with_fred(monkeypatch, fred)
+
+    macro = _adapter(payloads).fetch_engine_input().macro
+
+    assert macro is not None
+    assert macro.dxy == pytest.approx(110.0)
+    assert macro.us10y_yield == pytest.approx(4.2)
+    assert macro.real_yield == pytest.approx(1.8)
+    assert macro.dxy_change_pct == pytest.approx(10.0)
+    assert fred.series_calls == [
+        ("DTWEXBGS", us_stock_module.BARS_BUFFER, "desc"),
+        ("DGS10", 1, "desc"),
+        ("DFII10", 1, "desc"),
+    ]
+
+
+def test_macro_partial_series_keeps_others(
+    payloads: Payloads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """只拿到 DXY → 其余两项 None（不伪造利率）。"""
+    _with_fred(monkeypatch, _Fred(series={"DTWEXBGS": (100.0, 110.0)}))
+
+    macro = _adapter(payloads).fetch_engine_input().macro
+
+    assert macro is not None
+    assert macro.dxy == pytest.approx(110.0)
+    assert macro.dxy_change_pct == pytest.approx(10.0)
+    assert macro.us10y_yield is None
+    assert macro.real_yield is None
+
+
+def test_macro_series_failure_is_isolated(
+    payloads: Payloads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """单序列抛错 → 该字段 None（其它保留）；不阻断整体。"""
+    fred = _Fred(series={"DTWEXBGS": (100.0, 110.0)}, boom_series="DGS10")
+    _with_fred(monkeypatch, fred)
+
+    macro = _adapter(payloads).fetch_engine_input().macro
+
+    assert macro is not None
+    assert macro.dxy == pytest.approx(110.0)
+    assert macro.us10y_yield is None
+
+
+def test_macro_empty_series_is_none(
+    payloads: Payloads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """三序列全空 → macro=None（不是三个 None 的 MacroState）。"""
+    _with_fred(monkeypatch, _Fred(series={}))
+
+    assert _adapter(payloads).fetch_engine_input().macro is None
+
+
+def test_macro_without_key_is_none(
+    payloads: Payloads,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """缺 FRED key → macro=None + 精确 warning；且不构造 FRED 客户端。"""
+
+    def _boom(transport: object) -> _Fred:
+        raise AssertionError("缺 key 不应构造 FRED 客户端")
+
+    monkeypatch.setattr(us_stock_module, "_fred_key", lambda: None)
+    monkeypatch.setattr(us_stock_module, "_fred_client", _boom)
+
+    with caplog.at_level("WARNING"):
+        macro = _adapter(payloads).fetch_engine_input().macro
+
+    assert macro is None
+    expected = "缺少 FRED_API_KEY，L0 宏观本轮不生效"
+    assert expected in [record.getMessage() for record in caplog.records]
+
+
+def test_macro_uses_injected_transport(
+    payloads: Payloads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FRED 客户端必须复用适配器注入的 transport（宏观与日历两次都复用）。"""
+    seen: list[object] = []
+
+    def _factory(transport: object) -> _Fred:
+        seen.append(transport)
+        return _Fred(series={"DTWEXBGS": (100.0, 110.0)})
+
+    monkeypatch.setattr(us_stock_module, "_fred_key", lambda: "test-key")
+    monkeypatch.setattr(us_stock_module, "_fred_client", _factory)
+    transport = _transport(payloads)
+
+    _adapter(payloads, transport=transport).fetch_engine_input()
+
+    assert seen == [transport, transport]
+
+
+def test_events_fall_back_to_opex_only_without_fred_key(
+    payloads: Payloads,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """无 FRED key：事件日历仍给出纯算法 OPEX（2025-12-19 20:00Z→21:00Z）。"""
+
+    def _boom(transport: object) -> _Fred:
+        raise AssertionError("缺 key 不应构造 FRED 客户端")
+
+    monkeypatch.setattr(us_stock_module, "_fred_key", lambda: None)
+    monkeypatch.setattr(us_stock_module, "_fred_client", _boom)
+
+    with caplog.at_level("WARNING"):
+        windows = _adapter(payloads).event_windows()
+
+    assert windows == (
+        EventWindow(
+            name="OPEX",
+            starts_at="2025-12-19T20:00:00+00:00",
+            ends_at="2025-12-19T21:00:00+00:00",
+        ),
+    )
+    expected = "缺少 FRED_API_KEY，L10 事件日历只保留 OPEX 算法窗口"
+    assert expected in [record.getMessage() for record in caplog.records]
+
+
+def test_events_combine_fred_releases_and_opex(
+    payloads: Payloads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """有 key：CPI(12-15 13:30Z) + FOMC(12-17 19:00Z) + OPEX(12-19 20:00Z) 升序。"""
+    fred = _Fred(
+        series={},
+        releases={10: ("2025-12-15",), 101: ("2025-12-17",)},
+    )
+    _with_fred(monkeypatch, fred)
+
+    windows = _adapter(payloads).event_windows()
+
+    assert [window.name for window in windows] == ["CPI", "FOMC", "OPEX"]
+    assert windows[0] == EventWindow(
+        name="CPI",
+        starts_at="2025-12-15T13:30:00+00:00",
+        ends_at="2025-12-15T14:00:00+00:00",
+    )
+    assert windows[1] == EventWindow(
+        name="FOMC",
+        starts_at="2025-12-17T19:00:00+00:00",
+        ends_at="2025-12-17T20:00:00+00:00",
+    )
+    assert windows[2] == EventWindow(
+        name="OPEX",
+        starts_at="2025-12-19T20:00:00+00:00",
+        ends_at="2025-12-19T21:00:00+00:00",
+    )
+
+
+def test_events_calendar_failure_keeps_opex(
+    payloads: Payloads,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """有 key 但日历取数失败 → 仍返回 OPEX 窗口 + 精确 warning。"""
+    _with_fred(monkeypatch, _Fred(series={}, boom_release=10))
+
+    with caplog.at_level("WARNING"):
+        windows = _adapter(payloads).event_windows()
+
+    assert [window.name for window in windows] == ["OPEX"]
+    expected = "事件日历不可用，L10 回退为仅 OPEX 窗口：boom.release.10"
+    assert expected in [record.getMessage() for record in caplog.records]
+
+
+def test_injected_events_take_precedence_over_fred(
+    payloads: Payloads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """注入非空时完全不碰 FRED（连 key 都不该读）。"""
+
+    def _boom() -> str | None:
+        raise AssertionError("注入事件时不应读 FRED key")
+
+    monkeypatch.setattr(us_stock_module, "_fred_key", _boom)
+    window = EventWindow(
+        name="EARNINGS",
+        starts_at="2025-12-10T21:00:00+00:00",
+        ends_at="2025-12-10T22:00:00+00:00",
+    )
+
+    assert _adapter(payloads, events=(window,)).event_windows() == (window,)
+
+
+# —— 卡 8-13：batch37 变异回填（10 个存活体逐条钉死） ——————————————————————
+
+
+def test_change_pct_requires_two_points() -> None:
+    """不足两点（空 / 单点）→ None：不编造 0，也不越界取第 0 个点。"""
+    assert _change_pct(()) is None
+    assert _change_pct((5.0,)) is None
+
+
+def test_change_pct_zero_base_is_none() -> None:
+    """基期为 0 → None（不是除零，也不是拿次新点去比）。"""
+    assert _change_pct((0.0, 5.0)) is None
+
+
+def test_change_pct_accepts_base_of_one() -> None:
+    """基期 = 1.0 是合法基数：必须算出 100%，不能被当成「缺失」挡掉。"""
+    assert _change_pct((1.0, 2.0)) == pytest.approx(100.0)
+
+
+def test_change_pct_uses_oldest_as_base_and_latest_as_now() -> None:
+    """三点序列：分母取最老点（values[0]）、分子取最新点（values[-1]）。"""
+    assert _change_pct((100.0, 110.0, 120.0)) == pytest.approx(20.0)
+
+
+def test_macro_dxy_failure_keeps_yields(
+    payloads: Payloads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DXY 序列失败 → dxy/变化率 None，但两条利率仍保留（不整体丢弃）。"""
+    fred = _Fred(series={"DGS10": (4.2,), "DFII10": (1.8,)}, boom_series="DTWEXBGS")
+    _with_fred(monkeypatch, fred)
+
+    macro = _adapter(payloads).fetch_engine_input().macro
+
+    assert macro is not None
+    assert macro.dxy is None
+    assert macro.dxy_change_pct is None
+    assert macro.us10y_yield == pytest.approx(4.2)
+    assert macro.real_yield == pytest.approx(1.8)
+
+
+def test_macro_dxy_single_point_has_no_change_pct(
+    payloads: Payloads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DXY 只取到 1 个点：dxy 就是这个点、变化率 None（不能去取第二个点）。"""
+    _with_fred(monkeypatch, _Fred(series={"DTWEXBGS": (110.0,)}))
+
+    macro = _adapter(payloads).fetch_engine_input().macro
+
+    assert macro is not None
+    assert macro.dxy == pytest.approx(110.0)
+    assert macro.dxy_change_pct is None
+
+
+def test_macro_series_warning_names_the_series(
+    payloads: Payloads,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """单序列失败的 warning 必须写明序列号与原因（可审计，不能丢成 None）。"""
+    fred = _Fred(series={"DGS10": (4.2,)}, boom_series="DTWEXBGS")
+    _with_fred(monkeypatch, fred)
+
+    with caplog.at_level("WARNING"):
+        _adapter(payloads).fetch_engine_input()
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert "宏观序列 DTWEXBGS 不可用：boom.DTWEXBGS" in messages
+
+
+def test_opex_fallback_starts_from_yesterday(
+    payloads: Payloads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OPEX 区间从「今天 - 1 天」起算：昨天的 OPEX 必须还在窗口里。"""
+    monkeypatch.setattr(us_stock_module, "_fred_key", lambda: None)
+
+    def _boom(transport: object) -> _Fred:
+        raise AssertionError("缺 key 不应构造 FRED 客户端")
+
+    monkeypatch.setattr(us_stock_module, "_fred_client", _boom)
+    adapter = UsStockAdapter(
+        get_params("nvda"),
+        transport=_transport(payloads),
+        clock=lambda: datetime(2025, 12, 20, 20, 0, tzinfo=timezone.utc),
+    )
+
+    windows = adapter.event_windows()
+
+    assert [window.starts_at for window in windows] == [
+        "2025-12-19T20:00:00+00:00",
+        "2026-01-16T20:00:00+00:00",
+    ]

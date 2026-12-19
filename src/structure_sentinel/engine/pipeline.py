@@ -56,7 +56,10 @@ from structure_sentinel.models.market import FundamentalAnchor
 from structure_sentinel.services.anchor import evaluate_anchor, gamma_regime
 from structure_sentinel.services.event_pricing import classify_event_pricing
 from structure_sentinel.services.fuel_structure import analyze_fuel
-from structure_sentinel.services.funding_flow import classify_flow
+from structure_sentinel.services.funding_flow import (
+    classify_capital_flow,
+    classify_flow,
+)
 from structure_sentinel.services.gates import quality_gate
 from structure_sentinel.services.odds import assess_odds
 from structure_sentinel.services.thresholds import DEFAULT_THRESHOLDS, Thresholds
@@ -106,10 +109,11 @@ def run_pipeline(
         thresholds,
         gamma_regime=gamma_regime(inp.market.price, _flip_level(inp)),
     )
+    # 卡 8-14：L4 按「数据是否存在」分流（funding 优先，其次 capital；不按品种分支）
     flow = (
         classify_flow(inp.market.funding, thresholds)
         if inp.market.funding is not None
-        else None
+        else classify_capital_flow(inp.capital)
     )
     # 卡 7-3：L3.6 脆弱性状态——只影响敞口乘数，不产生方向/早退（L3 之后、L5 之前）
     fragility = evaluate_fragility(inp.fragility, thresholds)

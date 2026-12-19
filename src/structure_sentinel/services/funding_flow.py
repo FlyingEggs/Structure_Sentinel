@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from structure_sentinel.models.analysis import FlowLabel, FlowVerdict
+from structure_sentinel.models.contracts import CapitalFlow
 from structure_sentinel.models.market import FundingFlowSnapshot
 from structure_sentinel.services.thresholds import DEFAULT_THRESHOLDS, Thresholds
 
@@ -66,6 +67,24 @@ def classify_flow(
     if inputs is None:
         return _degraded(funding)
     return _classify(funding, inputs, thresholds)
+
+
+def classify_capital_flow(capital: CapitalFlow | None) -> FlowVerdict | None:
+    """非衍生品口径的 L4 输入（卡 8-14）：只出「缺项 + 已有事实」，不判还债/建仓。
+
+    股票/金属/商品没有资金费率、爆仓占比、合约 CVD 与 ETF 连续净流入天数 ⇒ 恒出
+    ``conflict`` 且 ``degraded=True``（不触发 review 告警）；``capital`` 为 ``None``
+    或全默认（= 没数据）时返回 ``None`` —— 缺数据不造结论。
+    """
+    if capital is None or capital == CapitalFlow():
+        return None
+    reasons = [
+        "缺 资金费率、空单爆仓占比、合约 CVD、ETF 连续净流入天数，"
+        "无法判定是还债还是建仓（非衍生品品种不提供这些指标）。",
+    ]
+    reasons.extend(f"已有数据：{fact}。" for fact in _capital_facts(capital))
+    reasons.append("请人工复核，不要用单一指标给上涨定性。")
+    return FlowVerdict(label="conflict", reasons=tuple(reasons), degraded=True)
 
 
 def _decode(funding: FundingFlowSnapshot) -> _Inputs | None:
@@ -178,7 +197,7 @@ def _degraded(funding: FundingFlowSnapshot) -> FlowVerdict:
     ]
     reasons.extend(_available_facts(funding))
     reasons.append("请人工复核，不要用单一指标给上涨定性。")
-    return FlowVerdict(label="conflict", reasons=tuple(reasons))
+    return FlowVerdict(label="conflict", reasons=tuple(reasons), degraded=True)
 
 
 def _available_facts(funding: FundingFlowSnapshot) -> tuple[str, ...]:
@@ -213,4 +232,16 @@ def _extra_raw(funding: FundingFlowSnapshot) -> tuple[str, ...]:
         facts.append(f"多空账户比 {funding.long_short_ratio:.2f}")
     if funding.taker_buy_sell_ratio is not None:
         facts.append(f"taker 买卖比 {funding.taker_buy_sell_ratio:.2f}")
+    return tuple(facts)
+
+
+def _capital_facts(capital: CapitalFlow) -> tuple[str, ...]:
+    """非衍生品口径能拿到的「已有数据」（只列非 None 字段，缺失不写 0）。"""
+    facts: list[str] = []
+    if capital.etf_flow is not None:
+        facts.append(f"ETF 净流入 {capital.etf_flow:,.0f} 美元")
+    if capital.put_call_ratio is not None:
+        facts.append(f"Put/Call {capital.put_call_ratio:.2f}")
+    if capital.gex_flip_level is not None:
+        facts.append(f"Gamma flip ${capital.gex_flip_level:,.2f}")
     return tuple(facts)

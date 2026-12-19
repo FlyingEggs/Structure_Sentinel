@@ -28,7 +28,8 @@ from structure_sentinel.app import (
     render_text as render_decision_text,
 )
 from structure_sentinel.services import DataSourceError, SnapshotValidationError
-from structure_sentinel.services.adapters import available_instruments
+from structure_sentinel.services.adapters import available_instruments, get_params
+from structure_sentinel.services.decision import CRYPTO_ASSET_CLASS
 from structure_sentinel.services.panel import build_panel, render_json, render_text
 from structure_sentinel.services.pipeline import collect_snapshot
 from structure_sentinel.services.snapshot_io import (
@@ -51,7 +52,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     """解析参数，按模式渲染面板或决策；返回约定退出码。"""
     args = _build_parser().parse_args(argv)
     api_key = os.environ.get(API_KEY_ENV)
-    if args.source == "live" and not api_key:
+    if (
+        args.source == "live"
+        and not api_key
+        and get_params(args.instrument).asset_class == CRYPTO_ASSET_CLASS
+    ):
         _write_error(f"缺少环境变量 {API_KEY_ENV}，无法使用 --source live")
         return EXIT_INPUT_ERROR
     refusal = _preflight(args)
@@ -140,13 +145,16 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--snapshot",
         default=str(DEFAULT_SNAPSHOT),
-        help=f"快照 JSON 路径（默认 {DEFAULT_SNAPSHOT}）",
+        help=f"快照 JSON 路径（默认 {DEFAULT_SNAPSHOT}）；file 回放与加密 live 使用",
     )
     parser.add_argument(
         "--source",
         choices=("file", "live"),
         default="file",
-        help="数据来源：file 回放快照文件；live 用 CoinGlass 实时行情覆盖结构数据",
+        help=(
+            "数据来源：file 回放快照文件；live 用适配器实时数据"
+            "（加密需 COINGLASS key，非加密不混基准快照）"
+        ),
     )
     parser.add_argument(
         "--out",

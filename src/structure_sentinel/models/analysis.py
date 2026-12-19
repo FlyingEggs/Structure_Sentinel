@@ -79,10 +79,15 @@ class AnchorVerdict:
 
 @dataclass(frozen=True, slots=True)
 class FlowVerdict:
-    """第三步结论：这波涨是还债还是建仓。"""
+    """第三步结论：这波涨是还债还是建仓。
+
+    卡 8-14：``degraded=True`` 表示「缺数据降级」而非「指标互相矛盾」——
+    两者的 ``label`` 都是 ``conflict``，但只有真矛盾才该发 review 告警。
+    """
 
     label: FlowLabel
     reasons: tuple[str, ...]
+    degraded: bool = False
 
 
 @dataclass(frozen=True, slots=True)

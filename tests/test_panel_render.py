@@ -339,6 +339,15 @@ def test_render_json_is_exact(golden: Panel) -> None:
     assert text.startswith('{\n  "as_of":')  # indent=2：首层缩进两格
 
 
+def test_render_json_carries_flow_degraded_flag(golden: Panel) -> None:
+    """卡 8-14：flow 对象必须带 degraded（缺数据降级 vs 真矛盾，下游脚本据此分辨）。"""
+    payload = json.loads(render_json(golden))
+
+    assert payload["flow"]["degraded"] is False
+    stripped = json.loads(render_json(replace(golden, flow=None)))
+    assert stripped["flow"] is None
+
+
 def test_render_text_structure(golden: Panel) -> None:
     """文本渲染：首行格式、空行分隔、五节顺序、免责区、无 CR。"""
     text = render_text(golden)

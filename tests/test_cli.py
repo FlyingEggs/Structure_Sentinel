@@ -110,7 +110,7 @@ def test_cli_live_without_api_key_returns_two(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """没有 API key 时 live 模式必须直接拒绝，不能悄悄退回离线数据。"""
+    """没有 API key 时加密 live 必须直接拒绝，不能悄悄退回离线数据（默认品种 btc）。"""
     monkeypatch.delenv("COINGLASS_API_KEY", raising=False)
 
     code = main(["--snapshot", str(sample_snapshot_path), "--source", "live"])
@@ -119,6 +119,76 @@ def test_cli_live_without_api_key_returns_two(
     assert capsys.readouterr().err == (
         "缺少环境变量 COINGLASS_API_KEY，无法使用 --source live\n"
     )
+
+
+def test_cli_live_without_key_allows_non_crypto_plan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """卡 8-12：非加密 live（nvda）不需要 COINGLASS key，--plan 直接放行。"""
+    captured: list[DecisionRequest] = []
+
+    def _spy(request: DecisionRequest) -> DecisionView:
+        captured.append(request)
+        return _view()
+
+    monkeypatch.setattr(cli, "run_decision", _spy)
+    monkeypatch.delenv(cli.API_KEY_ENV, raising=False)
+
+    code = main(["--plan", "--instrument", "nvda", "--source", "live"])
+
+    assert code == EXIT_OK
+    assert captured == [
+        DecisionRequest(
+            snapshot_path=DEFAULT_SNAPSHOT,
+            source="live",
+            instrument="nvda",
+            api_key=None,
+        )
+    ]
+
+
+def test_cli_live_without_key_still_requires_key_for_eth_plan(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """加密品种（eth）走 live 仍必须有 COINGLASS key（文案与退出码不变）。"""
+    monkeypatch.delenv(cli.API_KEY_ENV, raising=False)
+
+    code = main(["--plan", "--instrument", "eth", "--source", "live"])
+
+    assert code == EXIT_INPUT_ERROR
+    assert capsys.readouterr().err == (
+        "缺少环境变量 COINGLASS_API_KEY，无法使用 --source live\n"
+    )
+
+
+def test_cli_live_without_key_allows_non_crypto_panel(
+    sample_snapshot_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """面板 live 非加密不要求 key：collect_snapshot 收到 api_key=None 且正常渲染。"""
+    calls: list[dict[str, object]] = []
+    snapshot = load_snapshot(sample_snapshot_path)
+
+    def _spy(**kwargs: object) -> object:
+        calls.append(dict(kwargs))
+        return snapshot
+
+    monkeypatch.setattr(cli, "collect_snapshot", _spy)
+    monkeypatch.delenv(cli.API_KEY_ENV, raising=False)
+
+    code = main(["--instrument", "nvda", "--source", "live"])
+
+    assert code == EXIT_OK
+    assert calls == [
+        {
+            "snapshot_path": DEFAULT_SNAPSHOT,
+            "source": "live",
+            "api_key": None,
+            "instrument": "nvda",
+        }
+    ]
+    assert capsys.readouterr().out
 
 
 def test_cli_out_writes_replayable_snapshot(
@@ -297,7 +367,7 @@ def test_parser_contract_is_exact() -> None:
             "default": str(DEFAULT_SNAPSHOT),
             "choices": None,
             "metavar": None,
-            "help": f"快照 JSON 路径（默认 {DEFAULT_SNAPSHOT}）",
+            "help": f"快照 JSON 路径（默认 {DEFAULT_SNAPSHOT}）；file 回放与加密 live 使用",
         },
         {
             "flag": "--source",
@@ -306,7 +376,10 @@ def test_parser_contract_is_exact() -> None:
             "default": "file",
             "choices": ("file", "live"),
             "metavar": None,
-            "help": "数据来源：file 回放快照文件；live 用 CoinGlass 实时行情覆盖结构数据",
+            "help": (
+                "数据来源：file 回放快照文件；live 用适配器实时数据"
+                "（加密需 COINGLASS key，非加密不混基准快照）"
+            ),
         },
         {
             "flag": "--out",

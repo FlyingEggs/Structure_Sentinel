@@ -16,6 +16,7 @@ import pytest
 from structure_sentinel.models.contracts import TradePlan
 from structure_sentinel.models.market import LiquidationZone, ZoneSide
 from structure_sentinel.services.adapters import btc as btc_adapter
+from structure_sentinel.services.adapters import us_stock as us_stock_adapter
 from structure_sentinel.services.sources import DataSourceError
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
@@ -116,6 +117,9 @@ def offline_market_data(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(btc_adapter, "_futures_client", _offline_futures)
     monkeypatch.setattr(btc_adapter, "_fred_client", _offline_fred)
     monkeypatch.setattr(btc_adapter, "_fred_key", _offline_key)
+    # 卡 8-13：us_stock 也接 FRED（macro/events）——同样离线打桩，断言期不触网
+    monkeypatch.setattr(us_stock_adapter, "_fred_client", _offline_fred)
+    monkeypatch.setattr(us_stock_adapter, "_fred_key", _offline_key)
 
 
 def _offline_key() -> None:
