@@ -2,7 +2,7 @@
 # 证据 · card-8-18-card-evidence-ci-timeout
 
 - card: docs/task-cards/card-8-18-card-evidence-ci-timeout.md
-- card_sha256: 622a18a13a95127bd2d4a02fd27605892fa1f0ad7be7de759997c936befb5ed2
+- card_sha256: 6bf19cb4b9f73865bf655fc9fc77ecc4acdfdfeae5e8f85083e89218b155ca1c
 - tool_version: 1
 - result: pass
 
@@ -13,7 +13,7 @@
 | 3 | `src/**` 与依赖零改动 | `git diff --quiet -- src/ pyproject.toml uv.lock` | 0 | pass | e3b0c44298fc1c14 |
 | 4 | 注册表仍 18 | `uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())==18, a()"` | 0 | pass | e3b0c44298fc1c14 |
 | 5 | Lint 0 error | `uv run ruff check .` | 0 | pass | f0d0b1081d9d3ebb |
-| 6 | 格式检查通过 | `uv run ruff format --check .` | 0 | pass | 5e0c8597cc3879e6 |
+| 6 | 格式检查通过 | `uv run ruff format --check .` | 0 | pass | 5aed5f758c3bb8f4 |
 | 7 | 类型检查通过 | `uv run mypy .` | 0 | pass | 6bfaebd961be6d54 |
 | 8 | 分层契约 0 broken | `uv run lint-imports` | 0 | pass | 8b161b7c7197344b |
 | 9 | 全量测试通过（分支覆盖 ≥97%） | `uv run pytest -q` | 0 | pass | 9ee9203ef08eee18 |
@@ -46,8 +46,8 @@
 
 ### 6. 格式检查通过
 - exit: 0
-- sha256: 5e0c8597cc3879e6a1b68400f9ff2540433db6e547857d8f1021655fe20e6472
-- 346 files already formatted
+- sha256: 5aed5f758c3bb8f4c748f054358ab8889113075c9bc3660596923946724bcfbb
+- 347 files already formatted
 
 ### 7. 类型检查通过
 - exit: 0

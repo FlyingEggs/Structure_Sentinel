@@ -110,9 +110,20 @@ cards=52 run_item_calls=196 unique=196 codes={0}
 - `ruff check .` → All checks passed；`ruff format --check .` → 345 files already formatted；
   `mypy .` → Success: no issues found in 214 source files；`lint-imports` → 11 kept, 0 broken；
 - `card_check --all --strict --evidence-only` → rc=0（52 张 ✅ 卡 / 豁免卡全部合规，本卡证据随提交纳入）；
-- CI 时间估算：12-17 实测 221 条 check = 7m00s（≈1.9 s/条）→ 去重后 196 条 ≈ 6–7 分钟，job 上限 30 分钟有余量。
+- CI 实测（见 7.6）：去重后 196 条 check 用 **2m08s**（09:37:32Z → 09:39:40Z），job 上限 30 分钟余量充足。
 
 ### 7.5 备注
 
 - 变异：无批次（本卡不改 `src/`；`scripts/` 不在 mutmut 范围内）；
 - 首轮 `ruff format .` 重排 1 个文件（换行），无逻辑变更。
+
+### 7.6 CI 实测（提交 `dd2b1be`，run `50471655664`）
+
+| job | 结论 | 时间（UTC） |
+|---|---|---|
+| `quality-gate / quality-gate` | SUCCESS | 09:37:25Z → 09:38:11Z |
+| `card-evidence / card-evidence` | **SUCCESS** | 09:37:25Z → 09:39:42Z（step `Check cards (strict)` **09:37:32Z → 09:39:40Z = 2m08s**） |
+| `pr-review` | SUCCESS | 09:37:26Z → 09:37:39Z |
+
+对照：同一 step 改动前（423 条 check）在 run `50445772958` 撞 10 分钟被 cancel；
+12-17 的 221 条已用 7m00s。→ **2m08s / 196 条**（≈0.65 s/条），10 分钟限制本可满足，超时上调到 30 分钟是余量。
