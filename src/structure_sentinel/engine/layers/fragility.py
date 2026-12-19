@@ -16,6 +16,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from structure_sentinel.models.contracts import FragilityResult
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.models.market import (
@@ -71,17 +73,37 @@ def evaluate_fragility(
         compression is not None and crowding is not None and deviation is not None
     )
     if compressed and crowded:
-        return _graded(HIGH_FRAGILE, COMPRESSION_AND_CROWDING, assessed)
-    if (compressed or crowded) and deviated:
-        return _graded(FRAGILE_TENSION, TENSION, assessed)
-    if snapshot.decay != "NONE":
-        return FragilityResult(
+        base = _graded(HIGH_FRAGILE, COMPRESSION_AND_CROWDING, assessed)
+    elif (compressed or crowded) and deviated:
+        base = _graded(FRAGILE_TENSION, TENSION, assessed)
+    elif snapshot.decay != "NONE":
+        base = FragilityResult(
             label=FRAGILE_DECAY,
             position_multiplier=thresholds.fragility_decay_multiplier,
             assessed=assessed,
             reason=POSITION_DECAY,
         )
-    return _graded(STABLE, OK, assessed)
+    else:
+        base = _graded(STABLE, OK, assessed)
+    return _apply_spiral(base, snapshot.spiral_trigger is True, thresholds)
+
+
+def _apply_spiral(
+    result: FragilityResult, spiral: bool, thresholds: Thresholds
+) -> FragilityResult:
+    """螺旋触发（卡 8-7）只缩敞口：标签不变、只乘 ``spiral_position_multiplier``（默认 1.0）。
+
+    未触发时原样返回 —— 保证默认阈值下结果与卡 8-6 逐字段一致。
+    """
+    if not spiral:
+        return result
+    return replace(
+        result,
+        position_multiplier=(
+            result.position_multiplier * thresholds.spiral_position_multiplier
+        ),
+        spiral=True,
+    )
 
 
 def _graded(label: str, reason: str, assessed: bool) -> FragilityResult:

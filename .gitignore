@@ -43,3 +43,17 @@ coverage.json
 # 重跑：uv run python scripts/fetch_history.py --symbol BTCUSDT --interval 1h \
 #         --start 2022-12-01 --end 2026-12-16 --out data/history/btc_1h.csv
 data/history/*.csv
+
+# ---- IV 滚动历史（卡 8-15）----
+# 运行时落盘：us_stock 每次 live 运行把 CBOE iv30 追加到 <SYMBOL>.jsonl（gitignore；不随仓库分发）
+data/history/iv/
+
+# ---- ETF 份额快照（卡 8-17）----
+# 运行时落盘：scripts/snapshot_etf_shares.py 写 <TICKER>.jsonl（估算份额 + 日度净流入；不入库）
+data/history/etf_shares/
+
+# ---- 扫描轮询状态（卡 8-3 / 卡 8-4）----
+# `scripts/scan_spot_market.py --state data/scan_watch.json` 的落盘文件：运行时状态，不入库
+data/scan_watch.json
+# `scripts/scan_us_market.py --state data/scan_watch_us.json` 的落盘文件
+data/scan_watch_us.json

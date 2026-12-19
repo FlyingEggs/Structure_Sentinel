@@ -367,7 +367,92 @@ BATCHES: dict[str, Batch] = {
             "tests/test_engine_pipeline.py",
         ),
     ),
-    # 卡 7-6：L8 之后的赚赔比（R:R）闸门
+    # 卡 8-4：美股数据源（东财排名/日线 + 腾讯日线备选；扫描脚本不在变异范围）
+    "batch30": Batch(
+        sources=(
+            f"{SRC}/services/sources/eastmoney_us.py",
+            f"{SRC}/services/sources/tencent_us.py",
+        ),
+        tests=(
+            "tests/test_sources_eastmoney_us.py",
+            "tests/test_sources_tencent_us.py",
+            "tests/test_scan_us_market.py",
+        ),
+    ),
+    # 卡 8-5：SEC 官方校验源 + 新浪美股日线第三源（扫描脚本与 http 端口不进批次，只保新模块）
+    "batch31": Batch(
+        sources=(
+            f"{SRC}/services/sources/sec_edgar.py",
+            f"{SRC}/services/sources/sina_us.py",
+        ),
+        tests=(
+            "tests/test_sources_sec_edgar.py",
+            "tests/test_sources_sina_us.py",
+            "tests/test_scan_us_market.py",
+            "tests/test_http_transport.py",
+        ),
+    ),
+    # 卡 8-6：燃料形态契约（models 仅追加字段；可变异的是 L3 形态汇总纯函数）
+    "batch32": Batch(
+        sources=(f"{SRC}/services/fuel_structure.py",),
+        tests=(
+            "tests/test_fuel_structure.py",
+            "tests/test_fuel_type_contract.py",
+            "tests/test_engine_pipeline.py",
+            "tests/test_snapshot_io.py",
+            "tests/test_snapshot_io_rejects.py",
+        ),
+    ),
+    # 卡 8-7：L3 形态解读 + L3.5 锚定 + L3.6 螺旋（默认中性；跨 L3/L5/L3.6/流水线一起收口）
+    "batch33": Batch(
+        sources=(
+            f"{SRC}/services/anchor.py",
+            f"{SRC}/services/odds.py",
+            f"{SRC}/services/fuel_structure.py",
+            f"{SRC}/engine/layers/fragility.py",
+            f"{SRC}/engine/pipeline.py",
+        ),
+        tests=(
+            "tests/test_anchor.py",
+            "tests/test_odds.py",
+            "tests/test_fuel_structure.py",
+            "tests/test_engine_fragility.py",
+            "tests/test_engine_pipeline.py",
+        ),
+    ),
+    # 卡 8-9：GEX 真源（CBOE 延迟期权链）：URL/请求头/窗口/墙/份额/名义/翻转/比率全在 gex.py
+    "batch34": Batch(
+        sources=(f"{SRC}/services/sources/gex.py",),
+        tests=(
+            "tests/test_sources_gex.py",
+            "tests/test_sources_clients.py",
+            "tests/test_adapters_us_stock.py",
+        ),
+    ),
+    # 卡 8-11：UsStockAdapter 日线 bars（三源 auto 降级）+ ETF 可选降级
+    "batch35": Batch(
+        sources=(f"{SRC}/services/adapters/us_stock.py",),
+        tests=("tests/test_adapters_us_stock.py",),
+    ),
+    # 卡 8-12：非加密 live 入口（按 asset_class 分流不混基准快照 + CLI key 按品种校验）
+    "batch36": Batch(
+        sources=(
+            f"{SRC}/api/cli.py",
+            f"{SRC}/services/decision.py",
+            f"{SRC}/services/pipeline.py",
+        ),
+        tests=(
+            "tests/test_cli.py",
+            "tests/test_decision.py",
+            "tests/test_pipeline.py",
+        ),
+    ),
+    # 卡 8-13：UsStockAdapter 数据补齐（fragility / macro / events）
+    "batch37": Batch(
+        sources=(f"{SRC}/services/adapters/us_stock.py",),
+        tests=("tests/test_adapters_us_stock.py",),
+    ),
+    # 卡 7-6：L8 之后的赚赔率（R:R）闸门
     # 测试集必须覆盖 pipeline 调用的每一层（漏掉谁，谁的断言就不在选中范围里 → 假幸存）：
     # 首次跑时只因少了 fragility/fuel/trend/market_state 四个文件，_fragility_label 的 9 个
     # 变异体全部"幸存"（其实 tests/test_engine_fragility.py 里有精确断言）。
@@ -380,6 +465,79 @@ BATCHES: dict[str, Batch] = {
             "tests/test_engine_trend.py",
             "tests/test_engine_market_state.py",
             "tests/test_backtest_calibration.py",
+        ),
+    ),
+    # 卡 8-14：L4 capital 分流 + degraded 区分（funding_flow / odds / pipeline）
+    # 测试集 = batch26 的 pipeline 覆盖 ∪ funding_flow/odds/panel 断言（漏文件 → 假幸存）
+    "batch38": Batch(
+        sources=(
+            f"{SRC}/services/funding_flow.py",
+            f"{SRC}/services/odds.py",
+            f"{SRC}/engine/pipeline.py",
+        ),
+        tests=(
+            "tests/test_engine_pipeline.py",
+            "tests/test_engine_fragility.py",
+            "tests/test_fuel_structure.py",
+            "tests/test_engine_trend.py",
+            "tests/test_engine_market_state.py",
+            "tests/test_backtest_calibration.py",
+            "tests/test_funding_flow.py",
+            "tests/test_odds.py",
+            "tests/test_panel_render.py",
+        ),
+    ),
+    # 卡 8-15：IV 分位（iv_history 纯函数/落盘 + gex iv30 + us_stock iv_percentile）
+    "batch39": Batch(
+        sources=(
+            f"{SRC}/services/iv_history.py",
+            f"{SRC}/services/sources/gex.py",
+            f"{SRC}/services/adapters/us_stock.py",
+        ),
+        tests=(
+            "tests/test_iv_history.py",
+            "tests/test_sources_gex.py",
+            "tests/test_sources_clients.py",
+            "tests/test_adapters_us_stock.py",
+        ),
+    ),
+    # 卡 8-15b：IV 历史回填（DoltHub 客户端 + iv_backfill 纯函数）
+    "batch41": Batch(
+        sources=(
+            f"{SRC}/services/sources/dolthub.py",
+            f"{SRC}/services/iv_backfill.py",
+        ),
+        tests=(
+            "tests/test_sources_dolthub.py",
+            "tests/test_iv_backfill.py",
+            "tests/test_backfill_iv_history_cli.py",
+        ),
+    ),
+    # 卡 8-16：FINRA 卖空量（http 文本口 + finra 解析/客户端 + us_stock 接线）
+    "batch40": Batch(
+        sources=(
+            f"{SRC}/services/sources/http.py",
+            f"{SRC}/services/sources/finra.py",
+            f"{SRC}/services/adapters/us_stock.py",
+        ),
+        tests=(
+            "tests/test_sources_finra.py",
+            "tests/test_sources_clients.py",
+            "tests/test_http_transport.py",
+            "tests/test_adapters_us_stock.py",
+            "tests/test_mirror_finra_short_volume.py",
+        ),
+    ),
+    # 卡 8-17：ETF 份额快照（stockanalysis 解析 + etf_shares 落盘/净流入）
+    "batch42": Batch(
+        sources=(
+            f"{SRC}/services/sources/stockanalysis.py",
+            f"{SRC}/services/etf_shares.py",
+        ),
+        tests=(
+            "tests/test_sources_stockanalysis.py",
+            "tests/test_etf_shares.py",
+            "tests/test_snapshot_etf_shares_cli.py",
         ),
     ),
 }

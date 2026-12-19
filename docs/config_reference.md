@@ -194,6 +194,9 @@ uv run python -m structure_sentinel.api --plan --fail-on-reject --snapshot data/
 ```
 
 > `--out` 仅面板模式支持：计划模式不落盘快照，传了会直接返回退出码 2（不静默忽略）。
+>
+> **卡 8-12**：`--source live` 对**非加密品种**（如美股 `nvda`）不需要 `COINGLASS_API_KEY`，也**不读基准快照**
+> （`event/scenarios` 为空是如实结果，不会把默认 BTC 快照的事件/情景串进来）；加密 live 仍用基准快照保留人工事件/情景。
 
 ### 11.1 输出字段（`DecisionView`）
 
@@ -229,8 +232,9 @@ uv run python -m structure_sentinel.api --plan --fail-on-reject --snapshot data/
 
 - `--live-trading` 一律拒绝（实盘属卡 4-10，需二次批准）；
 - file 模式只支持加密品种（`btc`/`eth`）：其他品种的合约约束需 live 报价派生；
-- live 模式下 `bars` 走 Binance 公共域、`macro`/`events` 需 `FRED_API_KEY`；
+- live 模式下（加密）`bars` 走 Binance 公共域、`macro`/`events` 需 `FRED_API_KEY`；
   任一源不可用只让对应字段降级为空，`data_gaps` 会明说，不会假装通过。
+- 非加密 live（美股/金属/商品）直接使用适配器的实时数据（美股：GEX + 日线，ETF 占位降级为 `None`），不读基准快照、不要求 `COINGLASS_API_KEY`。
 
 ### 11.5 live 数据源与环境变量（卡 7-1）
 
@@ -241,6 +245,8 @@ uv run python -m structure_sentinel.api --plan --fail-on-reject --snapshot data/
 | 宏观序列 | `DTWEXBGS` / `DGS10` / `DFII10` | 广义美元指数 / 10Y 名义 / 10Y 实际（**`DTWEXBGS` 不是 ICE 的 DXY**，量级不同，勿混用） |
 | 事件日历 | FRED `release/dates`（`release_id` 10=CPI、50=NFP、101=FOMC）+ OPEX 算法 | 每月第 3 个周五 20:00 UTC 为期权到期，纯算法生成 |
 | `FRED_API_KEY` | 环境变量 | **只从环境读**，缺失时 `macro` 与 `events` 降级为空并在 `data_gaps` 显式列出；**禁止**写进仓库/日志/fixture |
+| `IV_HISTORY_DIR` | 环境变量（缺省 `data/history/iv`） | 卡 8-15：IV 滚动历史 JSONL 目录（`<SYMBOL>.jsonl`，gitignore；测试打桩到临时目录） |
+| `FINRA_MIRROR_URL` | 环境变量（缺省 `raw.githubusercontent.com/…/data/finra/finra/short_volume/latest.json`） | 卡 8-16：FINRA 卖空量镜像地址（GitHub Actions 每日推到 `data/finra` 分支；`us_stock` 只读不写；失败 → `short_volume_ratio=None`） |
 
 ### 11.6 L4 资金面（卡 7-2）
 
@@ -260,5 +266,24 @@ uv run python -m structure_sentinel.api --plan --fail-on-reject --snapshot data/
 > 免费源全线失败时：`market.funding` 退回快照里的值（付费源可能已提供）；
 > 快照也没有 → `data_gaps` 报 `capital`，且 L4 输出 `conflict`（附"缺 X"说明）。
 
+> 卡 8-14：引擎 L4 已按**数据是否存在**分流——`market.funding` 非空走 `classify_flow`；否则 `EngineInput.capital`
+> 非空走 `classify_capital_flow`（只出「缺项 + 已有事实」，恒 `conflict` 且 `degraded=True`）；
+> `degraded=True` 的 `conflict` **不再发** 「资金流向指标互相矛盾」review 告警（那是真矛盾 `degraded=False` 才发的）。
+
 > FRED 只给日期不给时刻，窗口时刻按发布惯例补齐：CPI/NFP `13:30Z`（30 分钟），FOMC `19:00Z`（60 分钟）。
 > 这三行是**口径常量**（`services/sources/calendar.py` 的 `DEFAULT_TIMES_UTC`），不是观测值。
+
+> 卡 8-15（IV 分位）：`us_stock` 用 CBOE 链的 `data.iv30`（30 天 IV，**百分点** —— 50.497 表示 50.5%）
+> 写入滚动历史 `data/history/iv/<SYMBOL>.jsonl`，并把「当日值在**当日之前**历史中的**严格小于**分位」
+> 填进 `CapitalFlow.iv_percentile`（0–100）；样本 `< MIN_SAMPLES`（20）→ `None`；IO / 坏行 → warning + `None`。
+> 只做数据填充，**不参与任何判定**（`capital` 里引擎只读 `gex_flip_level` 的现状不变）。
+
+> 卡 8-15b（IV 冷启动回填，离线命令）：
+> `uv run python scripts/backfill_iv_history.py --symbol NVDA --days 30`
+> —— 逐日窄查询 DoltHub `post-no-preference/options`（区间查询会 `context deadline exceeded`），取「到期 20–45 天、
+> `|delta−0.5|` 最小」的 call 的 `vol×100`（**近似口径** `dolthub_atm30_approx`，与 CBOE `iv30` 有约 +10% 系统偏差，
+> 只用于冷启动）→ 只补**缺失日**写入同一 `data/history/iv/<SYMBOL>.jsonl`（已有 live 值不覆盖）。
+
+> 卡 8-17（ETF 份额快照，日频命令）：`uv run python scripts/snapshot_etf_shares.py --tickers SPY,QQQ,IVV`
+> → 写 `data/history/etf_shares/<TICKER>.jsonl`（gitignore）；`shares_est = assets_usd ÷ price`（**估算**，非官方份额）、
+> `flow_usd_est = Δshares_est × price`；只服务 ETF 级，**不接 `us_stock`**。

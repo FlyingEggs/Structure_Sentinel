@@ -31,6 +31,7 @@ from structure_sentinel.engine.layers.position import size_position
 from structure_sentinel.engine.layers.tail_risk import evaluate_tail_risk
 from structure_sentinel.engine.layers.trend import evaluate_trend
 from structure_sentinel.models.analysis import (
+    AnchorStatus,
     FuelStructure,
     OddsInputs,
     OddsView,
@@ -51,9 +52,14 @@ from structure_sentinel.models.contracts import (
     TradeState,
     TrendResult,
 )
+from structure_sentinel.models.market import FundamentalAnchor
+from structure_sentinel.services.anchor import evaluate_anchor, gamma_regime
 from structure_sentinel.services.event_pricing import classify_event_pricing
 from structure_sentinel.services.fuel_structure import analyze_fuel
-from structure_sentinel.services.funding_flow import classify_flow
+from structure_sentinel.services.funding_flow import (
+    classify_capital_flow,
+    classify_flow,
+)
 from structure_sentinel.services.gates import quality_gate
 from structure_sentinel.services.odds import assess_odds
 from structure_sentinel.services.thresholds import DEFAULT_THRESHOLDS, Thresholds
@@ -97,11 +103,17 @@ def run_pipeline(
     if precheck is not None:
         return _blocked(precheck, symbol=symbol, timestamp=timestamp)
 
-    fuel = analyze_fuel(inp.market.zones, inp.market.price, thresholds)
+    fuel = analyze_fuel(
+        inp.market.zones,
+        inp.market.price,
+        thresholds,
+        gamma_regime=gamma_regime(inp.market.price, _flip_level(inp)),
+    )
+    # 卡 8-14：L4 按「数据是否存在」分流（funding 优先，其次 capital；不按品种分支）
     flow = (
         classify_flow(inp.market.funding, thresholds)
         if inp.market.funding is not None
-        else None
+        else classify_capital_flow(inp.capital)
     )
     # 卡 7-3：L3.6 脆弱性状态——只影响敞口乘数，不产生方向/早退（L3 之后、L5 之前）
     fragility = evaluate_fragility(inp.fragility, thresholds)
@@ -117,10 +129,18 @@ def run_pipeline(
         thresholds,
     )
 
-    resolved = _resolve_direction(fuel, odds, thresholds, trend.allowed_directions)
+    resolved = _resolve_direction(
+        fuel,
+        odds,
+        thresholds,
+        trend.allowed_directions,
+        anchor=inp.fundamental_anchor,
+    )
     if isinstance(resolved, str):
         return _blocked(resolved, symbol=symbol, timestamp=timestamp)
     direction, odds_ratio = resolved
+    # 卡 8-7：L3.5 锚定校验——只影响 L5 门槛与 L7 仓位乘数，不做方向否决
+    anchor_verdict = evaluate_anchor(direction, inp.fundamental_anchor, thresholds)
 
     confirmation = evaluate_confirmation(inp.bars, inp.market.price, thresholds)
     if not confirmation.confirmed:
@@ -168,8 +188,9 @@ def run_pipeline(
         constraints=inp.constraints,
     )
     tail_multiplier = tail.position_multiplier if tail is not None else 1.0
+    anchor_factor = _anchor_position_factor(anchor_verdict.status, thresholds)
     multiplier = max(
-        tail_multiplier * fragility.position_multiplier,
+        tail_multiplier * fragility.position_multiplier * anchor_factor,
         thresholds.min_position_multiplier,
     )
     plan = TradePlan(
@@ -191,6 +212,7 @@ def run_pipeline(
             "layer_0_5_state": _state_label(state),
             "layer_2_event": event.kind if event is not None else "NO_EVENT",
             "layer_3_fuel": odds.asymmetry,
+            "layer_3_5_anchor": anchor_verdict.status,
             "layer_3_6_fragility": _fragility_label(fragility),
             "layer_4_capital": flow.label if flow is not None else "NO_FLOW",
             "layer_5_odds": f"{odds_ratio:.3f}",
@@ -208,11 +230,38 @@ def run_pipeline(
     return _with_portfolio(plan, inp.portfolio)
 
 
+def _flip_level(inp: EngineInput) -> float | None:
+    """Gamma flip 价位（`CapitalFlow.gex_flip_level`）；缺资金上下文/缺该字段 → ``None``。"""
+    if inp.capital is None:
+        return None
+    return inp.capital.gex_flip_level
+
+
+def _anchor_odds_factor(
+    direction: Direction,
+    anchor: FundamentalAnchor | None,
+    thresholds: Thresholds,
+) -> float:
+    """锚定冲突（CONFLICT）才抬赔率门槛（卡 8-7）；`UNKNOWN`/`ALIGNED` → 1.0（默认中性）。"""
+    if evaluate_anchor(direction, anchor, thresholds).status == "CONFLICT":
+        return thresholds.anchor_conflict_odds_multiplier
+    return 1.0
+
+
+def _anchor_position_factor(status: AnchorStatus, thresholds: Thresholds) -> float:
+    """锚定冲突（CONFLICT）才降仓位（卡 8-7）；其余状态 → 1.0（默认中性）。"""
+    if status == "CONFLICT":
+        return thresholds.anchor_conflict_position_multiplier
+    return 1.0
+
+
 def _resolve_direction(
     fuel: FuelStructure,
     odds: OddsView,
     thresholds: Thresholds,
     allowed: tuple[Direction, ...],
+    *,
+    anchor: FundamentalAnchor | None = None,
 ) -> tuple[Direction, float] | str:
     """方向与赔率：任一步不成立就返回早退原因（字符串），避免流水线里堆 return。"""
     direction = DIRECTION_BY_ASYMMETRY.get(odds.asymmetry)
@@ -227,7 +276,10 @@ def _resolve_direction(
         return "L5_ODDS_UNAVAILABLE"
 
     odds_ratio = ratio if direction == "LONG" else 1.0 / ratio
-    if odds_ratio < thresholds.odds_threshold:
+    effective = thresholds.odds_threshold * _anchor_odds_factor(
+        direction, anchor, thresholds
+    )
+    if odds_ratio < effective:
         return "L5_ODDS_BELOW_THRESHOLD"
     return direction, odds_ratio
 
@@ -320,10 +372,12 @@ def _state_label(state: MarketState | None) -> str:
 
 
 def _fragility_label(fragility: FragilityResult) -> str:
-    """reasoning 里的 L3.6 标签：整体缺输入写 SKIPPED，证据不全标 PARTIAL。"""
+    """reasoning 里的 L3.6 标签：整体缺输入写 SKIPPED，证据不全标 PARTIAL，螺旋触发标 SPIRAL。"""
     if fragility.reason == NO_INPUT:
         return "SKIPPED|NO_INPUT"
     suffix = "" if fragility.assessed else "|PARTIAL"
+    if fragility.spiral:
+        suffix = f"{suffix}|SPIRAL"
     return f"{fragility.label} x{fragility.position_multiplier:.2f}{suffix}"
 
 

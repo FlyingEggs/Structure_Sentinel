@@ -83,6 +83,31 @@ def test_scan_covers_services_and_engine() -> None:
     assert "runner.py" in names  # backtest
 
 
+# —— 卡 8-6：燃料相关模块只能按「燃料形态」分支，不能按 asset_class / 品种名分支 ——
+FUEL_SCOPE: tuple[Path, ...] = (
+    *sorted((ENGINE_DIR / "layers").glob("*.py")),
+    PACKAGE_ROOT / "services" / "anchor.py",
+    PACKAGE_ROOT / "services" / "fuel_structure.py",
+)
+# 定向禁词：不能把 asset_class 加进全局 INSTRUMENT_TOKENS ——
+# `services/decision.py::data_gaps` 本来就带 asset_class 参数名
+FUEL_BRANCH_TOKENS = ("asset_class", *INSTRUMENT_TOKENS)
+
+
+def test_fuel_modules_have_no_asset_class_branch() -> None:
+    """L3 燃料层不得按资产类别/品种名分支（只能按 fuel_type 形态分支）。"""
+    names = {path.name for path in FUEL_SCOPE}
+    assert "fuel_structure.py" in names  # 自检：确实扫到了 L3 模块
+    offenders = []
+    for path in FUEL_SCOPE:
+        text = path.read_text(encoding="utf-8")
+        leaked = [token for token in FUEL_BRANCH_TOKENS if token in text]
+        if leaked:
+            offenders.append(f"{path.name}: {leaked}")
+
+    assert offenders == []
+
+
 OUTER_LAYER_IMPORTS = (
     "services.adapters",
     "services.sources",

@@ -11,6 +11,7 @@ import pytest
 from structure_sentinel.engine.layers.market_state import ADX_PERIOD
 from structure_sentinel.engine.pipeline import (
     _exit_gate,
+    _flip_level,
     _resolve_direction,
     _reward_risk,
     run_pipeline,
@@ -19,6 +20,7 @@ from structure_sentinel.models.analysis import FuelStructure, OddsView
 from structure_sentinel.models.contracts import (
     DEFAULT_CONSTRAINTS,
     DEFAULT_QUALITY,
+    CapitalFlow,
     DataQuality,
     EngineInput,
     EventWindow,
@@ -34,6 +36,7 @@ from structure_sentinel.models.contracts import (
 from structure_sentinel.models.market import (
     EventPricing,
     FragilityInput,
+    FundamentalAnchor,
     FundingFlowSnapshot,
     LiquidationZone,
     MarketSnapshot,
@@ -119,6 +122,60 @@ def test_active_path_produces_trade_plan() -> None:
     assert plan.leverage == pytest.approx(1.0)
     assert plan.max_holding_deadline is not None
     assert plan.max_holding_deadline.startswith("2025-12-15")
+
+
+# —— 卡 8-6：新契约字段在流水线里是惰性的（零行为变更） ————————————————————————
+
+
+def test_fuel_type_tags_do_not_change_the_plan() -> None:
+    """给全部 zone 标上 GAMMA_HEDGE：8-6 不消费它，TradePlan 必须与基线逐字段相等。"""
+    baseline = run_pipeline(_input(), BTC_PARAMS, DEFAULT_THRESHOLDS)
+    tagged = tuple(replace(zone, fuel_type="GAMMA_HEDGE") for zone in SHORT_BIAS_ZONES)
+
+    assert (
+        run_pipeline(_input(zones=tagged), BTC_PARAMS, DEFAULT_THRESHOLDS) == baseline
+    )
+
+
+def test_fundamental_anchor_does_not_change_numbers_at_default_thresholds() -> None:
+    """填满基本面锚（8-7 默认倍率 1.0）：除审计标签外，TradePlan 与基线逐字段相等。"""
+    baseline = run_pipeline(_input(), BTC_PARAMS, DEFAULT_THRESHOLDS)
+    anchored = replace(
+        _input(),
+        fundamental_anchor=FundamentalAnchor(
+            valuation_percentile=72.0,
+            earnings_revision_direction="DOWN",
+            analyst_target_dispersion=0.35,
+            cash_flow_visibility="LOW",
+        ),
+    )
+
+    with_anchor = run_pipeline(anchored, BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert replace(with_anchor, reasoning={}) == replace(baseline, reasoning={})
+    assert with_anchor.reasoning["layer_3_5_anchor"] == "ALIGNED"
+    assert baseline.reasoning["layer_3_5_anchor"] == "UNKNOWN"
+
+
+def test_spiral_trigger_does_not_change_numbers_at_default_thresholds() -> None:
+    """螺旋触发（默认倍率 1.0）：除 `|SPIRAL` 审计标签外，TradePlan 与基线逐字段相等。"""
+    benign = FragilityInput(
+        compression_percentile=50.0,
+        crowding_percentile=50.0,
+        deviation_percentile=50.0,
+    )
+    baseline = run_pipeline(
+        replace(_input(), fragility=benign), BTC_PARAMS, DEFAULT_THRESHOLDS
+    )
+    with_spiral = run_pipeline(
+        replace(_input(), fragility=replace(benign, spiral_trigger=True)),
+        BTC_PARAMS,
+        DEFAULT_THRESHOLDS,
+    )
+
+    assert replace(with_spiral, reasoning={}) == replace(baseline, reasoning={})
+    assert with_spiral.reasoning["layer_3_6_fragility"] == "STABLE x1.00|SPIRAL"
+    assert baseline.reasoning["layer_3_6_fragility"] == "STABLE x1.00"
 
 
 def test_reasoning_covers_each_active_layer() -> None:
@@ -450,6 +507,55 @@ def test_l4_uses_passed_thresholds() -> None:
         run_pipeline(base, BTC_PARAMS, squeezed).reasoning["layer_4_capital"]
         == "conflict"
     )
+
+
+def test_l4_reads_capital_when_funding_is_absent() -> None:
+    """卡 8-14：没有 funding 时 L4 用 capital（conflict + degraded）⇒ 不发 review 告警。"""
+    plan = run_pipeline(
+        replace(_input(), capital=CapitalFlow(put_call_ratio=0.63)),
+        BTC_PARAMS,
+        DEFAULT_THRESHOLDS,
+    )
+
+    assert plan.reasoning["layer_4_capital"] == "conflict"
+    assert plan.reasoning["layer_5_alerts"] == "0"
+
+
+def test_l4_prefers_funding_over_capital() -> None:
+    """funding 非空时 capital 不介入：标签仍由 funding 决定（完整五项 → accumulation）。"""
+    funding = FundingFlowSnapshot(
+        funding_rate=0.0001,
+        short_liquidation_share=0.20,
+        cvd=5_000_000.0,
+        etf_net_flow_usd=200_000_000.0,
+        etf_net_flow_positive_days=2,
+    )
+    inp = replace(
+        _input(),
+        market=replace(_input().market, funding=funding),
+        capital=CapitalFlow(put_call_ratio=0.63),
+    )
+
+    assert (
+        run_pipeline(inp, BTC_PARAMS, DEFAULT_THRESHOLDS).reasoning["layer_4_capital"]
+        == "accumulation"
+    )
+
+
+def test_true_conflict_still_raises_flow_alert() -> None:
+    """真矛盾（五项齐全但不一致）仍发 flow_conflict 告警（告警数 1），降级才不发。"""
+    funding = FundingFlowSnapshot(
+        funding_rate=0.0001,
+        short_liquidation_share=0.20,
+        cvd=5_000_000.0,
+        etf_net_flow_usd=200_000_000.0,
+        etf_net_flow_positive_days=1,
+    )
+    inp = replace(_input(), market=replace(_input().market, funding=funding))
+    plan = run_pipeline(inp, BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.reasoning["layer_4_capital"] == "conflict"
+    assert plan.reasoning["layer_5_alerts"] == "1"
 
 
 def test_l5_uses_passed_thresholds() -> None:
@@ -785,3 +891,190 @@ def test_atr_stop_falls_back_on_short_bars_and_says_so() -> None:
     assert plan.decision == "TRADE"
     assert plan.stop_loss == pytest.approx(102.0)
     assert plan.reasoning["layer_8_exit"] == "stop=102.00|ATR_FALLBACK"
+
+
+# —— 卡 8-7：L3.5 锚定 / Gamma regime / L3.6 螺旋的接线（默认中性） ————————————————
+
+
+def test_anchor_is_unknown_by_default_in_reasoning() -> None:
+    """不给基本面锚 → reasoning 的 L3.5 是 UNKNOWN（审计可见，不改任何数值）。"""
+    plan = run_pipeline(_input(), BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.reasoning["layer_3_5_anchor"] == "UNKNOWN"
+    assert plan.decision == "TRADE"
+
+
+def test_anchor_aligned_and_conflict_reasoning() -> None:
+    """做空方向：贵（偏空）→ ALIGNED；便宜（偏多）→ CONFLICT。"""
+    short_bias = _input()
+    aligned = replace(
+        short_bias, fundamental_anchor=FundamentalAnchor(valuation_percentile=95.0)
+    )
+    conflict = replace(
+        short_bias, fundamental_anchor=FundamentalAnchor(valuation_percentile=5.0)
+    )
+
+    aligned_plan = run_pipeline(aligned, BTC_PARAMS, DEFAULT_THRESHOLDS)
+    conflict_plan = run_pipeline(conflict, BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert aligned_plan.direction == "SHORT"
+    assert aligned_plan.reasoning["layer_3_5_anchor"] == "ALIGNED"
+    assert conflict_plan.reasoning["layer_3_5_anchor"] == "CONFLICT"
+    assert conflict_plan.decision == "TRADE"
+    assert conflict_plan.position_size_pct == pytest.approx(0.10)
+
+
+def test_anchor_conflict_raises_odds_threshold_only_when_configured() -> None:
+    """CONFLICT 且配置 >1.0 倍率时才抬门槛：1.6 的赔率在 1.5×1.5=2.25 下被拒。"""
+    fuel = replace(EMPTY_FUEL, asymmetry_ratio=1.6)
+    conflict = FundamentalAnchor(valuation_percentile=95.0)
+    strict = replace(DEFAULT_THRESHOLDS, anchor_conflict_odds_multiplier=1.5)
+
+    assert _resolve_direction(
+        fuel, UP_HEAVY_ODDS, DEFAULT_THRESHOLDS, ("LONG",), anchor=conflict
+    ) == ("LONG", 1.6)
+    assert (
+        _resolve_direction(fuel, UP_HEAVY_ODDS, strict, ("LONG",), anchor=conflict)
+        == "L5_ODDS_BELOW_THRESHOLD"
+    )
+
+
+def test_anchor_aligned_keeps_threshold_even_when_configured() -> None:
+    """ALIGNED 不受冲突倍率影响（倍率只作用于 CONFLICT）。"""
+    fuel = replace(EMPTY_FUEL, asymmetry_ratio=1.6)
+    aligned = FundamentalAnchor(valuation_percentile=5.0)
+    strict = replace(DEFAULT_THRESHOLDS, anchor_conflict_odds_multiplier=1.5)
+
+    assert _resolve_direction(
+        fuel, UP_HEAVY_ODDS, strict, ("LONG",), anchor=aligned
+    ) == ("LONG", 1.6)
+
+
+def test_anchor_conflict_scales_position_only_when_configured() -> None:
+    """CONFLICT 时按 `anchor_conflict_position_multiplier` 降仓（默认 1.0 不变）。"""
+    conflict = replace(
+        _input(), fundamental_anchor=FundamentalAnchor(valuation_percentile=5.0)
+    )
+    tightened = replace(DEFAULT_THRESHOLDS, anchor_conflict_position_multiplier=0.5)
+
+    default_plan = run_pipeline(conflict, BTC_PARAMS, DEFAULT_THRESHOLDS)
+    scaled_plan = run_pipeline(conflict, BTC_PARAMS, tightened)
+
+    assert default_plan.position_size_pct == pytest.approx(0.10)
+    assert scaled_plan.position_size_pct == pytest.approx(0.05)
+    assert scaled_plan.decision == "TRADE"
+
+
+def test_spiral_trigger_scales_position_from_thresholds() -> None:
+    """螺旋 + `spiral_position_multiplier=0.5`：按比例缩仓，决策仍是 TRADE（只降仓）。"""
+    spiral = FragilityInput(
+        compression_percentile=50.0,
+        crowding_percentile=50.0,
+        deviation_percentile=50.0,
+        spiral_trigger=True,
+    )
+    tightened = replace(DEFAULT_THRESHOLDS, spiral_position_multiplier=0.5)
+
+    scaled = run_pipeline(replace(_input(), fragility=spiral), BTC_PARAMS, tightened)
+
+    assert scaled.decision == "TRADE"
+    assert scaled.reasoning["layer_3_6_fragility"] == "STABLE x0.50|SPIRAL"
+    assert scaled.position_size_pct == pytest.approx(0.05)
+
+
+def test_flip_level_reads_capital_or_none() -> None:
+    """gamma flip 只来自 `CapitalFlow.gex_flip_level`；缺资金上下文 → None。"""
+    assert _flip_level(_input()) is None
+    assert _flip_level(
+        replace(_input(), capital=CapitalFlow(gex_flip_level=90.0))
+    ) == pytest.approx(90.0)
+
+
+def test_positive_gamma_wall_factor_turns_direction_from_capital() -> None:
+    """capital.gex_flip_level 推导 POSITIVE（price>flip）→ 上方 GAMMA_HEDGE 墙被压制 → 翻为 SHORT。"""
+    zones = tuple(replace(zone, fuel_type="GAMMA_HEDGE") for zone in LONG_BIAS_ZONES)
+    inp = replace(_input(zones=zones), capital=CapitalFlow(gex_flip_level=90.0))
+    suppressed = replace(DEFAULT_THRESHOLDS, gamma_positive_wall_factor=0.1)
+
+    baseline = run_pipeline(inp, BTC_PARAMS, DEFAULT_THRESHOLDS)
+    flipped = run_pipeline(inp, BTC_PARAMS, suppressed)
+
+    assert baseline.direction == "LONG"
+    assert flipped.direction == "SHORT"
+    assert flipped.decision == "TRADE"
+
+
+def test_anchor_conflict_blocks_trade_through_pipeline() -> None:
+    """流水线必须把 anchor 传进 `_resolve_direction`：冲突 + 3.0 倍率把 4.0 的赔率挡在 4.5 门外。"""
+    inp = replace(
+        _input(), fundamental_anchor=FundamentalAnchor(valuation_percentile=5.0)
+    )
+    strict = replace(DEFAULT_THRESHOLDS, anchor_conflict_odds_multiplier=3.0)
+
+    assert run_pipeline(inp, BTC_PARAMS, DEFAULT_THRESHOLDS).decision == "TRADE"
+    blocked = run_pipeline(inp, BTC_PARAMS, strict)
+
+    assert blocked.decision == "NO_TRADE"
+    assert blocked.no_trade_reason == "L5_ODDS_BELOW_THRESHOLD"
+    assert blocked.reasoning == {}
+
+
+def test_anchor_verdict_uses_passed_thresholds() -> None:
+    """L3.5 的估值边界吃传入 thresholds：便宜线压到 1 后分位 5 不再算便宜 → UNKNOWN。"""
+    inp = replace(
+        _input(), fundamental_anchor=FundamentalAnchor(valuation_percentile=5.0)
+    )
+    tight = replace(DEFAULT_THRESHOLDS, anchor_valuation_cheap_below=1.0)
+
+    default_plan = run_pipeline(inp, BTC_PARAMS, DEFAULT_THRESHOLDS)
+    tight_plan = run_pipeline(inp, BTC_PARAMS, tight)
+
+    assert default_plan.reasoning["layer_3_5_anchor"] == "CONFLICT"
+    assert tight_plan.reasoning["layer_3_5_anchor"] == "UNKNOWN"
+
+
+def test_anchor_odds_factor_uses_passed_thresholds() -> None:
+    """`_anchor_odds_factor` 必须把 thresholds 透传给 evaluate_anchor：边界收紧后不再判冲突。"""
+    odds = replace(UP_HEAVY_ODDS, asymmetry="down_side_heavy")
+    fuel = replace(EMPTY_FUEL, asymmetry_ratio=0.625)
+    anchor = FundamentalAnchor(valuation_percentile=5.0)
+    thresholds = replace(
+        DEFAULT_THRESHOLDS,
+        anchor_valuation_cheap_below=1.0,
+        anchor_conflict_odds_multiplier=3.0,
+    )
+
+    resolved = _resolve_direction(fuel, odds, thresholds, ("SHORT",), anchor=anchor)
+
+    assert isinstance(resolved, tuple)
+    assert resolved[0] == "SHORT"
+    assert resolved[1] == pytest.approx(1.6)
+
+
+def test_exit_target_uses_passed_thresholds() -> None:
+    """L8 目标吃传入 thresholds：`min_reward_risk=6` 时下方 10% 燃料区不达标 → 按 6R 合成 88。"""
+    strict = replace(DEFAULT_THRESHOLDS, min_reward_risk=6.0)
+
+    plan = run_pipeline(_input(), BTC_PARAMS, strict)
+
+    assert plan.decision == "TRADE"
+    assert plan.take_profit == pytest.approx(88.0)
+    assert plan.reasoning["layer_8_exit"].startswith("stop=102.00|FIXED")
+
+
+def test_precheck_trend_uses_passed_thresholds() -> None:
+    """`_precheck` 的宏观自检也吃 thresholds：双禁 → L0_TREND_BLOCKS；放宽利率线后只剩方向被禁。"""
+    macro = MacroState(
+        dxy=99.0,
+        dxy_change_pct=0.7,
+        us10y_yield=4.6,
+        policy_stance="DOVISH",
+        weekly_trend="UP",
+    )
+    relaxed = replace(DEFAULT_THRESHOLDS, us10y_above=5.0)
+
+    blocked = run_pipeline(_input(macro=macro), BTC_PARAMS, DEFAULT_THRESHOLDS)
+    passed = run_pipeline(_input(macro=macro), BTC_PARAMS, relaxed)
+
+    assert blocked.no_trade_reason == "L0_TREND_BLOCKS"
+    assert passed.no_trade_reason == "L0_DIRECTION_NOT_ALLOWED"

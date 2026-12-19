@@ -48,9 +48,10 @@
 | L0.5 | 市场状态 | 🟢 全自动 | ADX(14)、ATR%、HH/HL 结构、波动分位 | — | 新增 `engine/layers/market_state.py` |
 | L1 | 时间框架 | ⚪ 配置 | — | 全部（INTRADAY/SWING/TREND） | `InstrumentParams.timeframe` |
 | L2 | 事件定价 | 🟡 半自动 | 隐含概率分档判定 | 预期差方向、措辞解读 | 现有 `services/event_pricing.py`（薄封装） |
-| L3 | 燃料结构 | 🟢 全自动（只读标准字段） | 体量/距离/消耗/集中度计算 | 燃料质量最终裁定 | 现有 `services/fuel_structure.py` + adapter 供数 |
-| L3.6 | 脆弱性状态 | 🟢 全自动（只给乘数，卡 7-3） | 压缩/拥挤/偏离分位 + 持仓衰减 → 标签与敞口乘数；**不做方向否决** | 阈值与乘数校准 | 新增 `engine/layers/fragility.py`（输入 `EngineInput.fragility`，缺输入 `SKIPPED\|NO_INPUT`）；加密侧由 `services/fragility_metrics.py` + 适配器填 compression/crowding（卡 7-4） |
-| L4 | 资金验证 | 🟢 全自动 | 费率/基差/CVD/OI/ETF/席位 规则化 | — | 现有 `services/funding_flow.py` |
+| L3 | 燃料结构 | 🟢 全自动（只读标准字段） | 体量/距离/消耗/集中度计算；卡 8-6 `fuel_type` 形态 + 卡 8-7 `gamma_regime` 反转标记（默认中性） | 燃料质量最终裁定 | 现有 `services/fuel_structure.py` + adapter 供数（`gamma_regime` 由 `CapitalFlow.gex_flip_level` 推导） |
+| L3.5 | 基本面锚定 | 🟡 半自动（卡 8-7，默认关闭） | 燃料方向 vs 估值分位/盈利修正 → `ALIGNED/CONFLICT/UNKNOWN`；`CONFLICT` 才抬 L5 门槛、降 L7 仓位（默认倍率 1.0），**不做方向否决** | 锚数据来源与校准 | 新增 `services/anchor.py`（`evaluate_anchor` + `gamma_regime`；`EngineInput.fundamental_anchor`，缺项 `UNKNOWN`） |
+| L3.6 | 脆弱性状态 | 🟢 全自动（只给乘数，卡 7-3） | 压缩/拥挤/偏离分位 + 持仓衰减 → 标签与敞口乘数；**不做方向否决** | 阈值与乘数校准 | 新增 `engine/layers/fragility.py`（输入 `EngineInput.fragility`，缺输入 `SKIPPED\|NO_INPUT`）；加密侧由 `services/fragility_metrics.py` + 适配器填 compression/crowding（卡 7-4）；美股由 100 根日线填 `compression_percentile`（`bars:bbw`，卡 8-13） |
+| L4 | 资金验证 | 🟢 全自动 | 费率/基差/CVD/OI/ETF/席位 规则化；卡 8-14 `funding`/`capital` 按数据存在与否分流（非衍生品恒 `conflict` + `degraded=True`，不发「矛盾」告警） | — | 现有 `services/funding_flow.py`（`classify_flow` + 卡 8-14 `classify_capital_flow`） |
 | L5 | 概率赔率 | 🟡 半自动 | 赔率计算 + 门槛判断 | 概率先验/人工覆盖 | 现有 `services/odds.py` + `services/scenarios.py` |
 | L6 | 确认信号 | 🟢 全自动 | 放量收回、回踩不破、量价配合 | 第一根针 vs 第二波边界 | 新增 `engine/layers/confirmation.py` |
 | L7 | 仓位管理 | 🟢 全自动 | 仓位=允许亏损÷止损距离、杠杆取 min | — | 新增 `engine/layers/position.py` |
@@ -502,6 +503,7 @@ def run_pipeline(inp: EngineInput, params: InstrumentParams, th: Thresholds) -> 
   卡 7-3（L3.6）：`fragility_compression_below=15.0`、`fragility_crowding_above=90.0`、`fragility_deviation_above=95.0`、`fragility_decay_multiplier=1.0`（1.0 = 只留标签不惩罚）、`min_position_multiplier=0.25`（L10×L3.6 合成乘数的 floor）；
   卡 7-8（移动止损）：`trail_trigger_r=0.0`（**0 = 关闭**，默认；浮盈达 `×R` 才启动跟踪）、`trail_distance_r=1.0`（启动后止损跟到「最有利价 ∓ `×R`」）——路径规则，由持有者（回测 `runner`）逐 bar 施加，**不进 `ExitPlan`/`TradePlan`**；
   卡 7-10（分批止盈）：`partial_take_profit_r=0.0`（**0 = 关闭**，默认；浮盈达 `×R` 先落袋）、`partial_fraction=0.5`（第一批比例，须在 `(0,1)` 开区间）——同样是路径规则，由 `runner` 施加；第一批的价与比例记在 `TradeOutcome.partial_price` / `partial_fraction`，`exit_price`/`exit_reason` 永远描述**剩余腿**。
+  卡 8-7（L3 形态 / L3.5 锚定 / L3.6 螺旋，**全部默认中性 = 关闭**）：`gamma_positive_wall_factor=1.0`、`gamma_negative_wall_factor=1.0`（GAMMA_HEDGE 上方墙推力密度乘数：正 Gamma <1 压制、负 Gamma >1 加速）；`anchor_valuation_cheap_below=20.0`、`anchor_valuation_expensive_above=80.0`（估值分位信号区间，0–100）；`anchor_conflict_odds_multiplier=1.0`、`anchor_conflict_position_multiplier=1.0`（`CONFLICT` 才生效）；`spiral_position_multiplier=1.0`（L3.6 螺旋只降仓）。
 - `InstrumentParams` 只放**品种风控/数据口径数字**（§7.1 全表）：杠杆、风险、仓位、止损方式、燃料阈值、周线口径、黑名单分钟数、币种、报备状态。
 - **口径冲突的裁决**：`odds_threshold` 属引擎口径（跨品种可比），不进品种配置；
   `funding_neutral_band`（还债判定）与新增 `funding_rate_bearish_below/bullish_above`（L4 打分）并存、互不替代，避免改动已清零的 L4 判定。
@@ -515,7 +517,8 @@ def run_pipeline(inp: EngineInput, params: InstrumentParams, th: Thresholds) -> 
 | Binance 公共行情 | BTC/ETH 1h K 线（`data-api.binance.vision`，**无 key**） | 实时 | 1200 req/min；失败降级为 `bars=()` | 7-1 ✅ |
 | Binance 合约（`fapi`） | 资金费率 / 持仓量 / taker 买卖差 / 多空比 | 实时 | 权重按端点；失败只让该项为 `None` | 7-2 ✅ |
 | Hyperliquid | OI | 实时 | 按 API | 后续 |
-| GEX/期权链 | 美股 Gamma | 盘中 | 按套餐 | 4-5 |
+| GEX/期权链 | 美股 Gamma + `iv30`（CBOE 延迟期权链 `cdn.cboe.com`，无 key、延迟约 15 分钟；**须浏览器 UA + Referer**） | 盘中（延迟） | 免费、合理频率；无历史期权库 —— `iv_percentile` 由本地滚动历史自算（卡 8-15，`data/history/iv/`） | 4-5、8-9 ✅、8-15 |
+| FINRA 卖空量 | 美股每日 `shortVolume / totalVolume`（GitHub Actions 镜像：`data/finra` 分支 `finra/short_volume/latest.json`） | 日频（T+1） | 免费；本机被 Cloudflare 挡 → Actions 每日拉；失败 → `short_volume_ratio=None` | 8-16 ✅ |
 | ETF 流向 | 加密/美股/黄金 | 日频 | 按 API | 后续 |
 | 东方财富 | 商品席位龙虎榜 | 日频（盘后） | 按 API | 4-6 |
 | 交易所行情 | 商品期货 | 实时 | 期货公司 | 4-6 |

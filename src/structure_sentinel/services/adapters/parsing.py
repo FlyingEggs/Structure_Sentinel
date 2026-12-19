@@ -75,11 +75,15 @@ def seat_zone(
     concentration: float | None,
     source: str,
 ) -> LiquidationZone:
-    """把"持仓/席位"翻译成引擎认的清算区（质量与来源必须带出去）。"""
+    """把"持仓/席位"翻译成引擎认的清算区（质量与来源必须带出去）。
+
+    卡 8-8：`fuel_type` 固定为 ``SEAT_SQUEEZE``（龙虎榜席位与 CFTC 净持仓同属「持仓/席位驱动」一族）。
+    """
     return LiquidationZone(
         price=price,
         notional_usd=notional_usd,
         side=side,
         quality=quality_of(concentration) if concentration is not None else "MEDIUM",
         source=source,
+        fuel_type="SEAT_SQUEEZE",
     )

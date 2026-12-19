@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from structure_sentinel.models.errors import SnapshotValidationError
-from structure_sentinel.models.market import MarketSnapshot
+from structure_sentinel.models.market import LiquidationZone, MarketSnapshot
 from structure_sentinel.services.snapshot_io import (
     dump_snapshot,
     load_snapshot,
@@ -103,3 +103,26 @@ def test_payload_keeps_empty_event_and_funding_as_null() -> None:
     assert payload["funding"] is None
     assert payload["zones"] == []
     assert payload["scenarios"] == []
+
+
+def test_dump_includes_fuel_type_and_round_trips(tmp_path: Path) -> None:
+    """卡 8-6：zone 的 fuel_type 会落到 JSON 并原样读回（往返一致，不丢形态）。"""
+    snapshot = MarketSnapshot(
+        as_of="2025-12-10T20:30:00Z",
+        price=100.0,
+        zones=(
+            LiquidationZone(
+                price=90.0,
+                notional_usd=1_000_000.0,
+                side="long",
+                fuel_type="SEAT_SQUEEZE",
+            ),
+        ),
+    )
+    target = tmp_path / "snapshot.json"
+
+    dump_snapshot(snapshot, target)
+
+    payload = json.loads(target.read_text(encoding="utf-8"))
+    assert payload["zones"][0]["fuel_type"] == "SEAT_SQUEEZE"
+    assert load_snapshot(target) == snapshot

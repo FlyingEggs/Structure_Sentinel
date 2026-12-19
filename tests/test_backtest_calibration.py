@@ -82,6 +82,10 @@ IMPOSSIBLE_VOLUME = 1e9
 # 卡 7-5 D5 的守门快照：校准**只出证据**，不得顺手改任何阈值默认值
 EXPECTED_THRESHOLD_DEFAULTS: dict[str, float] = {
     "adx_trend_threshold": 25.0,
+    "anchor_conflict_odds_multiplier": 1.0,
+    "anchor_conflict_position_multiplier": 1.0,
+    "anchor_valuation_cheap_below": 20.0,
+    "anchor_valuation_expensive_above": 80.0,
     "asymmetry_tolerance": 0.05,
     "atr_pct_max": 5.0,
     "atr_pct_min": 1.0,
@@ -100,6 +104,8 @@ EXPECTED_THRESHOLD_DEFAULTS: dict[str, float] = {
     "funding_neutral_band": 5e-05,
     "funding_rate_bearish_below": -0.01,
     "funding_rate_bullish_above": 0.01,
+    "gamma_negative_wall_factor": 1.0,
+    "gamma_positive_wall_factor": 1.0,
     "max_staleness_s": 60.0,
     "min_completeness": 0.8,
     "min_position_multiplier": 0.25,
@@ -112,6 +118,7 @@ EXPECTED_THRESHOLD_DEFAULTS: dict[str, float] = {
     "priced_probability": 0.9,
     "probability_sum_tolerance": 0.02,
     "retest_tolerance_pct": 0.3,
+    "spiral_position_multiplier": 1.0,
     "squeeze_short_liquidation_share": 0.6,
     "top_address_concentration": 0.5,
     "trail_distance_r": 1.0,

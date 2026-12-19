@@ -63,6 +63,18 @@ class Thresholds:
     fragility_deviation_above: float = 95.0
     fragility_decay_multiplier: float = 1.0
     min_position_multiplier: float = 0.25
+    # —— 卡 8-7：L3 形态解读 / L3.5 锚定 / L3.6 螺旋（全部默认中性 = 关闭）——
+    # 上方墙（GAMMA_HEDGE）推力密度乘数：正 Gamma <1 是压制；负 Gamma >1 是加速触发位
+    gamma_positive_wall_factor: float = 1.0
+    gamma_negative_wall_factor: float = 1.0
+    # L3.5 估值分位信号区间（0–100）：≤便宜线偏多、≥昂贵线偏空，中间不给信号
+    anchor_valuation_cheap_below: float = 20.0
+    anchor_valuation_expensive_above: float = 80.0
+    # 锚定冲突（CONFLICT）时的赔率门槛倍率与仓位乘数（1.0 = 不生效）
+    anchor_conflict_odds_multiplier: float = 1.0
+    anchor_conflict_position_multiplier: float = 1.0
+    # L3.6 螺旋触发时的仓位乘数（1.0 = 不惩罚；只降仓，不做方向否决）
+    spiral_position_multiplier: float = 1.0
 
 
 DEFAULT_THRESHOLDS = Thresholds()

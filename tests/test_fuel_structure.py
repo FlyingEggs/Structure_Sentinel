@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
-from structure_sentinel.models.analysis import ZoneView
+from structure_sentinel.models.analysis import GammaRegime, ZoneView
 from structure_sentinel.services.fuel_structure import (
     _asymmetry_ratio,
     _to_view,
@@ -281,3 +282,139 @@ def test_concentration_note_is_exact(make_zone: Any) -> None:
     assert [note for note in fuel.notes if "大户单一头寸" in note] == [
         "$103 的空单清算区有 78% 名义额集中于单一地址，属大户单一头寸，不是散户拥挤。"
     ]
+
+
+# —— 卡 8-6：燃料形态汇总（同形态 → 该形态；混合 / 空 → UNKNOWN） ————————————
+
+
+def test_zone_view_carries_quality_and_source(make_zone: Any) -> None:
+    """分析视图必须原样带上燃料质量与来源（审计/加权依赖；默认值不能顶替真实标注）。"""
+    zone = replace(make_zone(95.0), quality="HIGH", source="gex_put_wall")
+
+    view = _to_view(zone, PRICE)
+
+    assert view.quality == "HIGH"
+    assert view.source == "gex_put_wall"
+
+
+def test_untagged_zones_aggregate_to_unknown(make_zone: Any) -> None:
+    """未标注形态（默认值）：整体形态如实为 UNKNOWN，不是任一具体形态。"""
+    zones = (make_zone(95.0), make_zone(105.0, side="short"))
+
+    fuel = analyze_fuel(zones, price=PRICE)
+
+    assert fuel.fuel_type == "UNKNOWN"
+
+
+def test_single_kind_zones_aggregate_to_that_kind(make_zone: Any) -> None:
+    """所有未消耗区同形态 → 整体就是该形态（两侧都算）。"""
+    zones = (
+        replace(make_zone(95.0), fuel_type="FORCED_LIQUIDATION"),
+        replace(make_zone(105.0, side="short"), fuel_type="FORCED_LIQUIDATION"),
+    )
+
+    fuel = analyze_fuel(zones, price=PRICE)
+
+    assert fuel.fuel_type == "FORCED_LIQUIDATION"
+
+
+def test_mixed_kinds_aggregate_to_unknown(make_zone: Any) -> None:
+    """混合形态不取多数、不取最厚：按任一形态解读都会套错规则 ⇒ UNKNOWN。"""
+    zones = (
+        replace(make_zone(95.0, notional_usd=9_000_000_000.0), fuel_type="GAMMA_HEDGE"),
+        replace(make_zone(105.0, side="short"), fuel_type="PASSIVE_FLOW"),
+    )
+
+    fuel = analyze_fuel(zones, price=PRICE)
+
+    assert fuel.fuel_type == "UNKNOWN"
+
+
+def test_empty_zones_aggregate_to_unknown() -> None:
+    """没有清算区时整体形态 UNKNOWN（不猜形态）。"""
+    fuel = analyze_fuel((), price=PRICE)
+
+    assert fuel.fuel_type == "UNKNOWN"
+
+
+def test_consumed_zone_does_not_pollute_fuel_type(make_zone: Any) -> None:
+    """已消耗区不参与统计，也不参与形态汇总（与燃料口径一致）。"""
+    zones = (
+        replace(make_zone(95.0, consumed_ratio=1.0), fuel_type="GAMMA_HEDGE"),
+        replace(make_zone(105.0, side="short"), fuel_type="FORCED_LIQUIDATION"),
+    )
+
+    fuel = analyze_fuel(zones, price=PRICE)
+
+    assert fuel.fuel_type == "FORCED_LIQUIDATION"
+
+
+# —— 卡 8-7：Gamma regime 与「上方墙反转」标记 ————————————————————————————————
+
+
+def test_gamma_regime_defaults_to_unknown_and_not_inverted(make_zone: Any) -> None:
+    """不传 gamma_regime ⇒ UNKNOWN + 不反转（默认行为与 8-6 逐字段一致）。"""
+    zones = (make_zone(95.0), make_zone(105.0, side="short"))
+
+    fuel = analyze_fuel(zones, price=PRICE)
+
+    assert fuel.gamma_regime == "UNKNOWN"
+    assert fuel.resistance_inverted is False
+
+
+@pytest.mark.parametrize(
+    ("regime", "expected"),
+    [("NEGATIVE", True), ("POSITIVE", False), ("UNKNOWN", False)],
+)
+def test_gamma_hedge_inverts_only_in_negative_gamma(
+    make_zone: Any, regime: GammaRegime, expected: bool
+) -> None:
+    """只有 GAMMA_HEDGE + 负 Gamma 才把上方墙标成加速触发位；其余组合都不反转。"""
+    zones = (
+        replace(make_zone(95.0), fuel_type="GAMMA_HEDGE"),
+        replace(make_zone(105.0, side="short"), fuel_type="GAMMA_HEDGE"),
+    )
+
+    fuel = analyze_fuel(zones, price=PRICE, gamma_regime=regime)
+
+    assert fuel.gamma_regime == regime
+    assert fuel.resistance_inverted is expected
+
+
+def test_non_gamma_fuel_never_inverts(make_zone: Any) -> None:
+    """非 GAMMA_HEDGE（如强平燃料）即使负 Gamma 也不反转：形态决定解读规则。"""
+    zones = (
+        replace(make_zone(95.0), fuel_type="FORCED_LIQUIDATION"),
+        replace(make_zone(105.0, side="short"), fuel_type="FORCED_LIQUIDATION"),
+    )
+
+    assert (
+        analyze_fuel(zones, price=PRICE, gamma_regime="NEGATIVE").resistance_inverted
+        is False
+    )
+
+
+def test_untagged_fuel_never_inverts(make_zone: Any) -> None:
+    """未标注形态（UNKNOWN）时不做反转：没有形态就没有解读规则。"""
+    zones = (make_zone(95.0), make_zone(105.0, side="short"))
+
+    assert (
+        analyze_fuel(zones, price=PRICE, gamma_regime="NEGATIVE").resistance_inverted
+        is False
+    )
+
+
+def test_negative_gamma_does_not_flip_zone_side(make_zone: Any) -> None:
+    """反转只体现为标记，**不翻 zone.side**（否则会连带反转 L8 的 NEXT_FUEL 取区）。"""
+    zones = (
+        replace(make_zone(95.0, side="long"), fuel_type="GAMMA_HEDGE"),
+        replace(make_zone(105.0, side="short"), fuel_type="GAMMA_HEDGE"),
+    )
+
+    fuel = analyze_fuel(zones, price=PRICE, gamma_regime="NEGATIVE")
+
+    assert fuel.nearest_above is not None
+    assert fuel.nearest_above.side == "short"
+    assert fuel.nearest_below is not None
+    assert fuel.nearest_below.side == "long"
+    assert fuel.resistance_inverted is True

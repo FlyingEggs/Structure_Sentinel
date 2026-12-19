@@ -9,8 +9,10 @@ from typing import Any
 
 import pytest
 
+from structure_sentinel.models.contracts import EngineInput
 from structure_sentinel.models.market import MarketSnapshot
 from structure_sentinel.services import SnapshotValidationError
+from structure_sentinel.services.adapters import get_params
 from structure_sentinel.services.pipeline import _fetch_live, collect_snapshot
 from structure_sentinel.services.snapshot_io import load_snapshot
 from structure_sentinel.services.sources import DataSourceError
@@ -145,3 +147,36 @@ def test_unknown_instrument_raises_even_in_file_mode(
         collect_snapshot(snapshot_path=sample_snapshot_path, instrument="xau")
 
     assert error.value.field == "instrument"
+
+
+class _StockLiveAdapter:
+    """非加密（US_STOCK）live 桩：只暴露 params 与 live.market。"""
+
+    params = get_params("nvda")
+
+    def __init__(self, live: MarketSnapshot) -> None:
+        self._live = live
+
+    def fetch_engine_input(self) -> EngineInput:
+        return EngineInput(market=self._live)
+
+
+def test_non_crypto_live_returns_adapter_market_without_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """卡 8-12：非加密 live 直接返回适配器 market，不读/不 merge 基准快照。"""
+    live = MarketSnapshot(as_of="2026-12-18T13:50:48+00:00", price=135.79)
+    monkeypatch.setattr(
+        "structure_sentinel.services.pipeline.adapter_for",
+        lambda *args, **kwargs: _StockLiveAdapter(live),
+    )
+
+    collected = collect_snapshot(
+        snapshot_path=tmp_path / "missing-snapshot.json",
+        source="live",
+        instrument="nvda",
+    )
+
+    assert collected == live
+    assert collected.event is None
+    assert collected.scenarios == ()

@@ -12,6 +12,7 @@ from dataclasses import asdict
 from structure_sentinel.models.analysis import (
     Asymmetry,
     FlowLabel,
+    FuelStructure,
     OddsInputs,
     Panel,
     PricingKind,
@@ -20,6 +21,7 @@ from structure_sentinel.models.analysis import (
 )
 from structure_sentinel.models.market import (
     FUEL_SOURCE_VOLUME_PROFILE,
+    FuelType,
     MarketSnapshot,
     ScenarioLabel,
 )
@@ -57,6 +59,14 @@ _ASYM_TEXT: dict[Asymmetry, str] = {
     "down_side_heavy": "下行空间更近（下方多单清算区更近/更厚）",
     "symmetric": "基本对称",
     "unknown": "未知（缺少单侧燃料结构）",
+}
+# 卡 8-8：燃料形态的中性中文（禁词表：buy/sell/开仓/平仓/加仓/减仓/止损/止盈/做多/做空 一律不出现）
+_FUEL_TYPE_TEXT: dict[FuelType, str] = {
+    "UNKNOWN": "未标注",
+    "FORCED_LIQUIDATION": "强平清算（被动强平单）",
+    "GAMMA_HEDGE": "做市商 Gamma 对冲（GEX 墙）",
+    "SEAT_SQUEEZE": "席位/持仓驱动",
+    "PASSIVE_FLOW": "被动资金流（指数/ETF 再平衡）",
 }
 
 
@@ -154,6 +164,7 @@ def _fuel_lines(panel: Panel) -> list[str]:
     above_title, below_title = _fuel_titles(fuel.nearest_above, fuel.nearest_below)
     lines = [
         "【② 燃料结构】",
+        _fuel_type_line(fuel),
         _nearest_line(above_title, fuel.nearest_above),
         _nearest_line(below_title, fuel.nearest_below),
         f"  - 未消耗燃料合计：上方 ${fuel.unconsumed_above_usd:,.0f} / "
@@ -176,6 +187,17 @@ def _nearest_line(title: str, view: ZoneView | None) -> str:
         f"  - {title} ${view.price:,.0f}（距离 {view.distance_pct:.2f}%），"
         f"剩余燃料 ${view.remaining_usd:,.0f}"
     )
+
+
+def _fuel_type_line(fuel: FuelStructure) -> str:
+    """燃料形态行（卡 8-8）：中性中文；gamma regime / 反转标记仅在非默认时追加。"""
+    details: list[str] = []
+    if fuel.gamma_regime != "UNKNOWN":
+        details.append(f"gamma_regime={fuel.gamma_regime}")
+    if fuel.resistance_inverted:
+        details.append("上方墙按加速触发位解读")
+    suffix = f"（{'，'.join(details)}）" if details else ""
+    return f"  - 燃料形态：{_FUEL_TYPE_TEXT[fuel.fuel_type]}{suffix}"
 
 
 def _flow_lines(panel: Panel) -> list[str]:

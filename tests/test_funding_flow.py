@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import pytest
 
+from structure_sentinel.models.contracts import CapitalFlow
 from structure_sentinel.models.market import FundingFlowSnapshot
 from structure_sentinel.services.funding_flow import (
     SUSTAINED_INFLOW_DAYS,
+    classify_capital_flow,
     classify_flow,
 )
 
@@ -379,3 +381,76 @@ def test_no_fact_is_rendered_when_absent(facts: dict[str, object]) -> None:
 
     facts_lines = [r for r in verdict.reasons if r.startswith("已有数据：")]
     assert len(facts_lines) == len(facts)
+
+
+# —— 卡 8-14：degraded 标记 + 非衍生品口径（classify_capital_flow） ——————————
+
+
+def test_degraded_verdict_is_flagged() -> None:
+    """缺数据降级的 conflict 必须带 degraded=True（不能与「真矛盾」混为一谈）。"""
+    verdict = classify_flow(FundingFlowSnapshot(funding_rate=0.0001))
+
+    assert verdict.label == "conflict"
+    assert verdict.degraded is True
+
+
+@pytest.mark.parametrize(
+    ("funding", "label"),
+    [
+        (_funding(-0.0035, 0.67, -12_000_000.0, -350_000_000.0), "repayment"),
+        (_funding(0.0001, 0.20, 5_000_000.0, 200_000_000.0, 2), "accumulation"),
+        (_funding(0.0001, 0.20, 5_000_000.0, 200_000_000.0, 1), "conflict"),
+    ],
+)
+def test_classified_verdicts_are_not_degraded(
+    funding: FundingFlowSnapshot, label: str
+) -> None:
+    """五项齐全的判定（含真矛盾）都不是降级：degraded 恒 False。"""
+    verdict = classify_flow(funding)
+
+    assert verdict.label == label
+    assert verdict.degraded is False
+
+
+@pytest.mark.parametrize("capital", [None, CapitalFlow()])
+def test_capital_flow_without_data_is_none(capital: CapitalFlow | None) -> None:
+    """没 capital 或缺数据（全默认）→ None：不给空输入造结论。"""
+    assert classify_capital_flow(capital) is None
+
+
+def test_capital_flow_lists_all_available_facts() -> None:
+    """三个字段都有 → 缺项 + 三条事实 + 人工复核，逐字相等且恒为 conflict/degraded。"""
+    verdict = classify_capital_flow(
+        CapitalFlow(etf_flow=-40_800_000.0, put_call_ratio=0.628, gex_flip_level=132.5)
+    )
+
+    assert verdict is not None
+    assert verdict.label == "conflict"
+    assert verdict.degraded is True
+    assert verdict.reasons == (
+        "缺 资金费率、空单爆仓占比、合约 CVD、ETF 连续净流入天数，"
+        "无法判定是还债还是建仓（非衍生品品种不提供这些指标）。",
+        "已有数据：ETF 净流入 -40,800,000 美元。",
+        "已有数据：Put/Call 0.63。",
+        "已有数据：Gamma flip $132.50。",
+        "请人工复核，不要用单一指标给上涨定性。",
+    )
+
+
+@pytest.mark.parametrize(
+    ("capital", "expected"),
+    [
+        (CapitalFlow(etf_flow=1_234_568.0), "已有数据：ETF 净流入 1,234,568 美元。"),
+        (CapitalFlow(put_call_ratio=0.5), "已有数据：Put/Call 0.50。"),
+        (CapitalFlow(gex_flip_level=90.0), "已有数据：Gamma flip $90.00。"),
+    ],
+)
+def test_capital_flow_lists_only_present_facts(
+    capital: CapitalFlow, expected: str
+) -> None:
+    """只列非 None 的字段：没数据的项不出现「已有数据」行（不写 0）。"""
+    verdict = classify_capital_flow(capital)
+
+    assert verdict is not None
+    facts = [reason for reason in verdict.reasons if reason.startswith("已有数据：")]
+    assert facts == [expected]

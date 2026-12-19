@@ -16,6 +16,7 @@ from structure_sentinel.models.market import (
     FragilityInput,
     FuelQuality,
     FuelSource,
+    FundamentalAnchor,
     MarketSnapshot,
 )
 
@@ -187,6 +188,9 @@ class CapitalFlow:
     put_call_ratio: float | None = None
     gex_flip_level: float | None = None
     iv_percentile: float | None = None
+    # 卡 8-16：FINRA 每日卖空量占比（short/total）与其交易日（镜像来源；缺 → None）
+    short_volume_ratio: float | None = None
+    short_volume_date: str | None = None
     roll_yield: float | None = None
     term_structure: TermStructure | None = None
     seat_net_long_change: float | None = None
@@ -288,6 +292,8 @@ class FragilityResult:
     position_multiplier: float
     assessed: bool
     reason: str
+    # 卡 8-7：流动性/保证金螺旋触发器命中（缺省 False = 没测或未触发；只影响敞口乘数）
+    spiral: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -530,3 +536,5 @@ class EngineInput:
     capital: CapitalFlow | None = None
     portfolio: PortfolioContext | None = None
     fragility: FragilityInput | None = None
+    # 卡 8-6：基本面锚（缺项 = None = 不判；8-7 的锚定校验才消费，本卡零行为变更）
+    fundamental_anchor: FundamentalAnchor | None = None

@@ -120,6 +120,21 @@ class _LiveAdapter(_StubAdapter):
         )
 
 
+class _StockLiveAdapter(_StubAdapter):
+    """非加密（US_STOCK）live 桩：返回带标记的 EngineInput，与任何基准快照无关。"""
+
+    params = get_params("nvda")
+
+    def __init__(self) -> None:
+        self.result = EngineInput(
+            market=MarketSnapshot(as_of="live-as-of", price=135.79),
+            capital=CapitalFlow(etf_flow=None, put_call_ratio=0.6095),
+        )
+
+    def fetch_engine_input(self) -> EngineInput:
+        return self.result
+
+
 def test_data_gaps_lists_every_missing_input(sample_snapshot_path: Path) -> None:
     """file 模式只填 market/constraints/quality：其余四项如实上报。
 
@@ -842,6 +857,33 @@ def test_live_mode_forwards_dependencies_to_adapter(
     )
 
     assert calls == [(("btc",), {"api_key": None, "transport": None, "clock": utc_now})]
+
+
+def test_non_crypto_live_returns_adapter_input_without_reading_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """卡 8-12：非加密 live 直接返回适配器 EngineInput，不读/不混基准快照。"""
+    adapter = _StockLiveAdapter()
+
+    def _boom(**kwargs: object) -> MarketSnapshot:
+        raise AssertionError("非加密 live 不应调用 collect_snapshot 读基准快照")
+
+    monkeypatch.setattr(
+        "structure_sentinel.services.decision.adapter_for",
+        lambda *args, **kwargs: adapter,
+    )
+    monkeypatch.setattr("structure_sentinel.services.decision.collect_snapshot", _boom)
+
+    result = build_engine_input(
+        snapshot_path=tmp_path / "no-such-snapshot.json",
+        source="live",
+        instrument="nvda",
+    )
+
+    assert result is adapter.result
+    assert result.market.event is None
+    assert result.market.price == pytest.approx(135.79)
+    assert result.capital == CapitalFlow(etf_flow=None, put_call_ratio=0.6095)
 
 
 @pytest.mark.parametrize("source", ["file", "live"])

@@ -19,9 +19,11 @@ from structure_sentinel.models.analysis import (
     ZoneView,
 )
 from structure_sentinel.models.market import ZoneSide
+from structure_sentinel.services.anchor import upside_wall_factor
 from structure_sentinel.services.thresholds import DEFAULT_THRESHOLDS, Thresholds
 
 PERCENT_SCALE = 100.0
+NEUTRAL_FACTOR = 1.0
 
 _SIDE_TEXT: dict[ZoneSide, str] = {"long": "多单", "short": "空单"}
 _FLOW_TEXT: dict[FlowLabel, str] = {
@@ -46,7 +48,12 @@ def assess_odds(
     alerts = _zone_alerts(inputs.fuel, inputs.price, thresholds) + _flow_alerts(inputs)
 
     return OddsView(
-        asymmetry=_asymmetry(up_side, down_side, thresholds),
+        asymmetry=_asymmetry(
+            up_side,
+            down_side,
+            thresholds,
+            up_factor=_above_factor(inputs.fuel, thresholds),
+        ),
         up_side_distance_pct=None if up_side is None else up_side.distance_pct,
         down_side_distance_pct=None if down_side is None else down_side.distance_pct,
         alerts=alerts,
@@ -54,13 +61,22 @@ def assess_odds(
     )
 
 
+def _above_factor(fuel: FuelStructure, thresholds: Thresholds) -> float:
+    """上方墙推力密度乘数（卡 8-7）：委托 `anchor.upside_wall_factor`，与 L3 的比值同口径。"""
+    return upside_wall_factor(fuel.fuel_type, fuel.gamma_regime, thresholds)
+
+
 def _asymmetry(
-    up_side: ZoneView | None, down_side: ZoneView | None, thresholds: Thresholds
+    up_side: ZoneView | None,
+    down_side: ZoneView | None,
+    thresholds: Thresholds,
+    *,
+    up_factor: float = NEUTRAL_FACTOR,
 ) -> Asymmetry:
     if up_side is None or down_side is None:
         return "unknown"
 
-    up_density = _thrust_density(up_side)
+    up_density = _thrust_density(up_side) * up_factor
     down_density = _thrust_density(down_side)
     if up_density == 0.0 and down_density == 0.0:
         return "unknown"
@@ -106,7 +122,8 @@ def _window_alert(
 
 def _flow_alerts(inputs: OddsInputs) -> tuple[ObservationAlert, ...]:
     flow = inputs.flow
-    if flow is None:
+    if flow is None or flow.degraded:
+        # 卡 8-14：缺数据降级（degraded）不是「互相矛盾」——不打扰人工复核
         return ()
     if flow.label == "conflict":
         return (
