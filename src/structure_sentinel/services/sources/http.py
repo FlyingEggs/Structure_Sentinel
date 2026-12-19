@@ -65,6 +65,24 @@ class HttpTextTransport(Protocol):
         ...
 
 
+class HttpBytesTransport(Protocol):
+    """允许返回**二进制**的端口（卡 9-9）。
+
+    为什么再开一个端口：``data.binance.vision`` 的 futures metrics 归档是 ``.zip``（含 CSV），
+    既不是 JSON 也不是文本；同样按先例拆独立 Protocol，不动存量替身。
+    """
+
+    def get_bytes(
+        self,
+        url: str,
+        *,
+        params: Mapping[str, str],
+        headers: Mapping[str, str],
+    ) -> bytes:
+        """GET 指定地址并返回响应体字节。"""
+        ...
+
+
 class HttpxTransport:
     """基于 httpx 的实现；客户端可注入，便于用 MockTransport 做离线测试。"""
 
@@ -109,6 +127,16 @@ class HttpxTransport:
     ) -> str:
         """返回响应文本（卡 8-16）；传输层错误同样收敛成 ``DataSourceError``。"""
         return self._get_response(url, params=params, headers=headers).text
+
+    def get_bytes(
+        self,
+        url: str,
+        *,
+        params: Mapping[str, str],
+        headers: Mapping[str, str],
+    ) -> bytes:
+        """返回响应体字节（卡 9-9，zip 等二进制）；错误同样收敛成 ``DataSourceError``。"""
+        return self._get_response(url, params=params, headers=headers).content
 
     def _get_response(
         self,

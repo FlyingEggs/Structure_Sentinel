@@ -14,7 +14,7 @@ import logging
 import os
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TypeVar
 
 from structure_sentinel.models.contracts import (
@@ -32,6 +32,7 @@ from structure_sentinel.models.contracts import (
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.models.market import (
     FUEL_SOURCE_VOLUME_PROFILE,
+    DecaySide,
     FragilityInput,
     FundingFlowSnapshot,
     LiquidationZone,
@@ -54,6 +55,11 @@ from structure_sentinel.services.sources.binance_futures import (
 )
 from structure_sentinel.services.sources.binance_futures import (
     change_pct as _futures_change_pct,
+)
+from structure_sentinel.services.sources.binance_metrics import (
+    DECAY_DAYS,
+    BinanceMetricsClient,
+    decay_side,
 )
 from structure_sentinel.services.sources.calendar import FredCalendar
 from structure_sentinel.services.sources.coinglass import (
@@ -290,6 +296,7 @@ class CryptoAdapter:
             compression_percentile=compression,
             crowding_percentile=crowding,
             deviation_percentile=deviation,
+            decay=self._decay(),
             data_source="+".join(sources),
         )
 
@@ -301,6 +308,26 @@ class CryptoAdapter:
             _LOGGER.warning("多空比历史不可用，L3.6 crowding 留空：%s", exc)
             return None
         return percentile_rank(history)
+
+    def _decay(self) -> DecaySide:
+        """L3.6 decay（卡 9-9）：近 ``DECAY_DAYS`` 日 top-trader 多空比（官方 metrics 归档）的方向。
+
+        取不到任一天 → ``NONE``（不拿两天硬拼）；数据源不可达只告警不阻断。
+        """
+        today = self._clock().date()
+        ratios: list[float] = []
+        try:
+            client = _metrics_client()
+            for offset in range(DECAY_DAYS, 0, -1):
+                day = today - timedelta(days=offset)
+                points = client.fetch_day(self._params.symbol, day)
+                if not points:
+                    raise DataSourceError(f"metrics {day.isoformat()} 没有数据点")
+                ratios.append(points[-1].top_trader_long_short_ratio)
+        except DataSourceError as exc:
+            _LOGGER.warning("metrics 归档不可用，L3.6 decay 留 NONE：%s", exc)
+            return "NONE"
+        return decay_side(ratios)
 
     def _zones(
         self, snapshot: MarketSnapshot, bars: tuple[PriceBar, ...]
@@ -400,6 +427,11 @@ def _binance_client() -> BinanceClient:
 def _futures_client() -> BinanceFuturesClient:
     """合约资金面客户端工厂（测试在此打桩，避免真网络）。"""
     return BinanceFuturesClient()
+
+
+def _metrics_client() -> BinanceMetricsClient:
+    """futures metrics 归档客户端工厂（卡 9-9；测试在此打桩，避免真网络）。"""
+    return BinanceMetricsClient(HttpxTransport())
 
 
 T = TypeVar("T")

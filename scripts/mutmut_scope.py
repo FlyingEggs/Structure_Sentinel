@@ -559,6 +559,14 @@ BATCHES: dict[str, Batch] = {
         sources=(f"{SRC}/services/fragility_metrics.py",),
         tests=("tests/test_fragility_metrics.py",),
     ),
+    # 卡 9-9：Binance futures metrics 归档（data.binance.vision）→ decay 真源
+    "batch45": Batch(
+        sources=(f"{SRC}/services/sources/binance_metrics.py",),
+        tests=(
+            "tests/test_sources_binance_metrics.py",
+            "tests/test_adapters_market_data.py",
+        ),
+    ),
 }
 
 
