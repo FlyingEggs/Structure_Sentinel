@@ -10,15 +10,18 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import is_dataclass
+from dataclasses import is_dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
 from structure_sentinel.models.contracts import (
     DataQuality,
     EngineInput,
+    PortfolioContext,
+    PortfolioState,
 )
 from structure_sentinel.models.errors import SnapshotValidationError
+from structure_sentinel.services import state_store
 from structure_sentinel.services.adapters import adapter_for
 from structure_sentinel.services.adapters.btc import CRYPTO_CONSTRAINTS
 from structure_sentinel.services.pipeline import collect_snapshot
@@ -58,7 +61,7 @@ def gap_layers(gaps: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(f"{gap}({_GAP_LAYERS[gap]} 未生效)" for gap in gaps)
 
 
-def build_engine_input(  # noqa: PLR0913  # reason: 公开入口，3 个注入依赖 + 3 个业务参数，与 collect_snapshot 同形
+def build_engine_input(  # noqa: PLR0913  # reason: 公开入口，3 个注入依赖 + 4 个业务参数，与 collect_snapshot 同形
     *,
     snapshot_path: Path,
     source: SourceMode = "file",
@@ -66,11 +69,16 @@ def build_engine_input(  # noqa: PLR0913  # reason: 公开入口，3 个注入�
     api_key: str | None = None,
     transport: HttpTransport | None = None,
     clock: Callable[[], datetime] | None = None,
+    state_dir: Path | None = None,
 ) -> EngineInput:
     """装配引擎输入：live 用适配器的完整输入，file 只填 market + 静态约束。
 
     file 模式对非加密品种直接报错：它们的合约约束由 live 报价派生，
     离线没有合法来源，硬造等于伪造。
+
+    卡 8-19：三条返回路径都会注入 ``PortfolioContext``（L11 组合层输入）——
+    参数读仓库 ``data/portfolio.json``，状态读 ``state_dir/portfolio.json``
+    （``state_dir`` 缺省 = 空态，不读文件）。适配器自带 ``portfolio`` 时保留（D3）。
     """
     if source == "file":
         if instrument not in FILE_MODE_INSTRUMENTS:
@@ -79,10 +87,13 @@ def build_engine_input(  # noqa: PLR0913  # reason: 公开入口，3 个注入�
                 f"file 模式仅支持 {'/'.join(FILE_MODE_INSTRUMENTS)}："
                 "该品种的合约约束需 live 报价派生",
             )
-        return EngineInput(
-            market=collect_snapshot(snapshot_path=snapshot_path, source="file"),
-            constraints=CRYPTO_CONSTRAINTS,
-            quality=DataQuality(sources=("snapshot",)),
+        return _with_portfolio(
+            EngineInput(
+                market=collect_snapshot(snapshot_path=snapshot_path, source="file"),
+                constraints=CRYPTO_CONSTRAINTS,
+                quality=DataQuality(sources=("snapshot",)),
+            ),
+            state_dir,
         )
     adapter = adapter_for(
         instrument, api_key=api_key, transport=transport, clock=clock or utc_now
@@ -90,20 +101,45 @@ def build_engine_input(  # noqa: PLR0913  # reason: 公开入口，3 个注入�
     live = adapter.fetch_engine_input()
     if adapter.params.asset_class != CRYPTO_ASSET_CLASS:
         # 卡 8-12：非加密 live 不借用别的品种的基准快照（默认基准快照属于加密品种，会串 event/scenarios）
-        return live
+        return _with_portfolio(live, state_dir)
     base = collect_snapshot(snapshot_path=snapshot_path, source="file")
-    return EngineInput(
-        market=merge_live(base, live.market),
-        macro=live.macro,
-        state=live.state,
-        constraints=live.constraints,
-        quality=live.quality,
-        bars=live.bars,
-        events=live.events,
-        capital=live.capital,
-        portfolio=live.portfolio,
-        fragility=live.fragility,
+    return _with_portfolio(
+        EngineInput(
+            market=merge_live(base, live.market),
+            macro=live.macro,
+            state=live.state,
+            constraints=live.constraints,
+            quality=live.quality,
+            bars=live.bars,
+            events=live.events,
+            capital=live.capital,
+            portfolio=live.portfolio,
+            fragility=live.fragility,
+        ),
+        state_dir,
     )
+
+
+def _with_portfolio(engine_input: EngineInput, state_dir: Path | None) -> EngineInput:
+    """注入组合层输入（卡 8-19）：适配器自带 ``portfolio`` 时保留其值（D3），否则补默认上下文。"""
+    if engine_input.portfolio is not None:
+        return engine_input
+    return replace(engine_input, portfolio=_portfolio_context(state_dir))
+
+
+def _portfolio_context(state_dir: Path | None) -> PortfolioContext:
+    """L11 的输入：参数读 ``data/portfolio.json``（D1），状态读 ``<state_dir>/portfolio.json``（D2）。
+
+    ``state_dir is None`` → 空态 ``PortfolioState()``（不读文件）；
+    参数文件缺失/坏 JSON 由 ``load_portfolio_params`` 抛结构化错误（不静默回落默认值）。
+    """
+    params = state_store.load_portfolio_params(state_store.DEFAULT_PORTFOLIO_PARAMS)
+    state = (
+        state_store.load_portfolio_state(state_dir)
+        if state_dir is not None
+        else PortfolioState()
+    )
+    return PortfolioContext(params=params, state=state)
 
 
 def data_gaps(

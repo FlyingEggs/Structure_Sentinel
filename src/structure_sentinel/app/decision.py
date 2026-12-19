@@ -80,6 +80,7 @@ def run_decision(request: DecisionRequest) -> DecisionView:
         api_key=request.api_key,
         transport=request.transport,
         clock=request.clock,
+        state_dir=request.state_dir,
     )
     gaps = data_gaps(engine_input, asset_class=adapter.params.asset_class)
     state = _load_state(request.state_dir, request.instrument)

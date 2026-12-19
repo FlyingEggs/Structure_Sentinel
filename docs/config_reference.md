@@ -161,7 +161,11 @@
 - 组合层**只缩不放**：`scale ∈ [0, 1]`，永远不会因为"组合优化"而加杠杆；
 - 拒绝 = 该计划变为 `decision="NO_TRADE"` + `no_trade_reason`（不是把仓位写成 0）；
 - 多个约束同时命中时取**最严者**（`min` 链），原因常量按固定优先级报告；
-- 未注入 `EngineInput.portfolio` 时整层跳过，`reasoning["layer_11_portfolio"] == "SKIPPED"`。
+- 未注入 `EngineInput.portfolio` 时整层跳过，`reasoning["layer_11_portfolio"] == "SKIPPED"`；
+- **卡 8-19 起已接线**：`services/decision.py::build_engine_input` 的**三条返回路径**（file / 加密 live 合并 / 非加密 live）
+  都会注入 `PortfolioContext`——参数读本文件（`state_store.DEFAULT_PORTFOLIO_PARAMS` → `load_portfolio_params`），
+  状态读 `<state_dir>/portfolio.json`（`state_dir` 来自 CLI `--data-dir`，缺省 = 空态不读文件）；
+  **适配器自带 `portfolio`（非 `None`）时保留其值**，不覆盖。
 
 ### 10.3 状态文件 `data/state/portfolio.json`
 
@@ -171,6 +175,8 @@
 
 读写入口：`state_store.load_portfolio_state(data_dir)` / `save_portfolio_state(data_dir, state)`；
 文件缺失 = 空态，坏数据一律结构化报错（含字段路径）。
+卡 8-19 起 `build_engine_input` 会调用 `load_portfolio_state(state_dir)`（`state_dir` 来自 `DecisionRequest.state_dir`，
+即 CLI `--data-dir`）；回测（`services/backtest_inputs.py`）**不注入**组合上下文（D5）。
 
 ---
 
