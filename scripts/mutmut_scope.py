@@ -554,6 +554,11 @@ BATCHES: dict[str, Batch] = {
             "tests/test_decision.py",
         ),
     ),
+    # 卡 9-8：L3.6 deviation（bars 自给 z 分位）—— 只测 fragility_metrics（新函数所在文件）
+    "batch44": Batch(
+        sources=(f"{SRC}/services/fragility_metrics.py",),
+        tests=("tests/test_fragility_metrics.py",),
+    ),
 }
 
 

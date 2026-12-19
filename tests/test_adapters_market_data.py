@@ -803,7 +803,8 @@ def test_fragility_filled_from_bars_and_long_short_history(
     assert engine_input.fragility == FragilityInput(
         compression_percentile=0.0,
         crowding_percentile=100.0,
-        data_source="bars:bbw+futures:long_short",
+        deviation_percentile=95.0,
+        data_source="bars:bbw+bars:deviation+futures:long_short",
     )
     assert futures.history_symbols == ["BTCUSDT"]
     assert evaluate_fragility(engine_input.fragility).label == HIGH_FRAGILE
@@ -839,7 +840,8 @@ def test_fragility_keeps_only_available_source(
     assert engine_input.fragility == FragilityInput(
         compression_percentile=0.0,
         crowding_percentile=None,
-        data_source="bars:bbw",
+        deviation_percentile=95.0,
+        data_source="bars:bbw+bars:deviation",
     )
     assert "多空比历史不可用，L3.6 crowding 留空：boom.long_short_history" in [
         record.getMessage() for record in caplog.records

@@ -69,3 +69,29 @@ def compression_percentile(
     """
     widths = bollinger_bandwidth(bars, period=period)
     return percentile_rank(widths)
+
+
+def deviation_percentile(
+    bars: Sequence[PriceBar],
+    *,
+    period: int = BBW_PERIOD,
+) -> float | None:
+    """最近一根的「偏离度」分位（0–100，卡 9-8）：``|close − 均值| / σ`` 的滚动分位。
+
+    与 BBW 同窗口、同 σ（总体标准差）：**分位越高 = 越偏离均线**；
+    σ == 0（全平窗口）记 ``0.0``（不是 NaN）；样本不足 → ``None``；收盘价非正 → 报错。
+    """
+    closes = [bar.close for bar in bars]
+    if any(close <= 0.0 for close in closes):
+        raise SnapshotValidationError(
+            f"{WHERE}.bars", "收盘价必须为正，否则偏离度无意义"
+        )
+    if period < 1 or len(closes) < period:
+        return None
+    scores: list[float] = []
+    for index in range(period - 1, len(closes)):
+        window = closes[index - period + 1 : index + 1]
+        average = statistics.fmean(window)
+        sigma = statistics.pstdev(window)
+        scores.append(0.0 if sigma == 0.0 else abs(closes[index] - average) / sigma)
+    return percentile_rank(scores)
