@@ -487,6 +487,20 @@ BATCHES: dict[str, Batch] = {
             "tests/test_panel_render.py",
         ),
     ),
+    # 卡 8-15：IV 分位（iv_history 纯函数/落盘 + gex iv30 + us_stock iv_percentile）
+    "batch39": Batch(
+        sources=(
+            f"{SRC}/services/iv_history.py",
+            f"{SRC}/services/sources/gex.py",
+            f"{SRC}/services/adapters/us_stock.py",
+        ),
+        tests=(
+            "tests/test_iv_history.py",
+            "tests/test_sources_gex.py",
+            "tests/test_sources_clients.py",
+            "tests/test_adapters_us_stock.py",
+        ),
+    ),
 }
 
 

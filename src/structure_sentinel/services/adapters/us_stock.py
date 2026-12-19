@@ -17,6 +17,7 @@ import logging
 import os
 from collections.abc import Callable, Mapping
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, cast
 
 from structure_sentinel.models.contracts import (
@@ -42,6 +43,7 @@ from structure_sentinel.models.market import (
     ZoneSide,
 )
 from structure_sentinel.services.fragility_metrics import compression_percentile
+from structure_sentinel.services.iv_history import record_and_percentile
 from structure_sentinel.services.sources import DataSourceError
 from structure_sentinel.services.sources.calendar import (
     BACKFILL_DAYS,
@@ -81,6 +83,10 @@ US10Y_SERIES = "DGS10"
 REAL_YIELD_SERIES = "DFII10"
 PERCENT = 100.0
 FRAGILITY_SOURCE_BARS = "bars:bbw"
+# 卡 8-15：IV 滚动历史落在本地（gitignore）；env 只覆盖目录（测试另用打桩）
+IV_HISTORY_DIR_ENV = "IV_HISTORY_DIR"
+IV_HISTORY_DIR = "data/history/iv"
+IV_HISTORY_SUFFIX = ".jsonl"
 
 PRE_MARKET = "PRE_MARKET"
 REGULAR = "REGULAR"
@@ -186,7 +192,7 @@ class UsStockAdapter:
                 price=price,
                 zones=_zones_of(gex),
             ),
-            capital=_capital_of(gex, etf_flow),
+            capital=_capital_of(gex, etf_flow, self._iv_percentile(gex)),
             constraints=US_CONSTRAINTS,
             quality=DataQuality(
                 sources=DATA_SOURCES, staleness_seconds=0.0, completeness=COMPLETE
@@ -295,6 +301,21 @@ class UsStockAdapter:
             compression_percentile=compression, data_source=FRAGILITY_SOURCE_BARS
         )
 
+    def _iv_percentile(self, gex: Mapping[str, Any]) -> float | None:
+        """IV 分位（卡 8-15）：CBOE ``iv30`` 记入滚动历史后取分位；缺数 / IO 失败 → ``None``。"""
+        iv30 = gex.get("iv30")
+        if isinstance(iv30, bool) or not isinstance(iv30, (int, float)):
+            return None
+        try:
+            return record_and_percentile(
+                _iv_history_path(self._params.symbol),
+                day=self._clock().date().isoformat(),
+                iv30=float(iv30),
+            )
+        except (OSError, ValueError) as exc:
+            _LOGGER.warning("IV 滚动历史不可用，iv_percentile 置 None：%s", exc)
+            return None
+
     def _calendar_windows(self) -> tuple[EventWindow, ...]:
         """FRED 日历 + OPEX（卡 8-13）：缺 key 或日历失败 → 只保留 OPEX 纯算法窗口。"""
         now = self._clock()
@@ -390,16 +411,19 @@ def _quality_of(share: float) -> FuelQuality:
     return "LOW"
 
 
-def _capital_of(gex: Mapping[str, Any], etf_flow: float | None) -> CapitalFlow:
-    """资金字段来自 GEX（Put/Call + Gamma flip）与 ETF 净流入（卡 8-11：可缺 → ``None``）。
+def _capital_of(
+    gex: Mapping[str, Any], etf_flow: float | None, iv_percentile: float | None = None
+) -> CapitalFlow:
+    """资金字段来自 GEX（Put/Call + Gamma flip）、ETF 净流入与 IV 分位（卡 8-15）。
 
-    ``iv_percentile`` / ``net_buy_ratio`` / ``volume_change_pct`` 不填：CBOE 真源不提供
-    （卡 8-9 起 GEX 归一化输出也没有这三项）⇒ 保持 dataclass 默认 ``None``。
+    ``iv_percentile`` 由 ``us_stock`` 用本地滚动历史自算（卡 8-15）；``net_buy_ratio`` /
+    ``volume_change_pct`` 真源不提供 ⇒ 保持 dataclass 默认 ``None``。
     """
     return CapitalFlow(
         etf_flow=etf_flow,
         put_call_ratio=_optional_number(gex, "put_call_ratio", "gex"),
         gex_flip_level=_optional_number(gex, "gamma_flip", "gex"),
+        iv_percentile=iv_percentile,
     )
 
 
@@ -466,6 +490,13 @@ def _fred_key() -> str | None:
     """FRED key 只从环境变量读；缺失时 L0/L10 降级，不报错（测试在此打桩）。"""
     value = os.environ.get(FRED_API_KEY_ENV)
     return value or None
+
+
+def _iv_history_path(symbol: str) -> Path:
+    """IV 滚动历史路径（卡 8-15）：``IV_HISTORY_DIR`` 可覆盖目录；测试在此打桩。"""
+    return Path(os.environ.get(IV_HISTORY_DIR_ENV, IV_HISTORY_DIR)) / (
+        f"{symbol.upper()}{IV_HISTORY_SUFFIX}"
+    )
 
 
 def _fred_client(transport: HttpTransport) -> FredClient:

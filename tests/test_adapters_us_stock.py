@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -24,6 +26,7 @@ from structure_sentinel.services.adapters.us_stock import (
     us_params,
 )
 from structure_sentinel.services.fuel_structure import analyze_fuel
+from structure_sentinel.services.iv_history import MIN_SAMPLES
 from structure_sentinel.services.sources import DataSourceError
 
 Payloads = Callable[[str], Mapping[str, Any]]
@@ -1275,3 +1278,135 @@ def test_opex_fallback_starts_from_yesterday(
         "2025-12-19T20:00:00+00:00",
         "2026-01-16T20:00:00+00:00",
     ]
+
+
+# —— 卡 8-15：IV 分位（CBOE iv30 → 本地滚动历史） ————————————————————————
+
+
+def _seed_iv_history(path: Path, count: int) -> None:
+    """写入 count 天历史：iv30 = 0.1, 0.2, …（严格递增，便于手算分位）。"""
+    start = date(2025, 1, 1)
+    lines = [
+        json.dumps(
+            {
+                "date": (start + timedelta(days=offset)).isoformat(),
+                "iv30": round(0.1 * (offset + 1), 1),
+            }
+        )
+        for offset in range(count)
+    ]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_iv_percentile_from_rolling_history(
+    payloads: Payloads, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """20 天历史（0.1..2.0）+ fixture 的 iv30=0.58 ⇒ 严格小于 5/20 = 25.0；当日追加落盘。"""
+    monkeypatch.setenv("IV_HISTORY_DIR", str(tmp_path))
+    history = tmp_path / "NVDA.jsonl"
+    _seed_iv_history(history, MIN_SAMPLES)
+
+    capital = _adapter(payloads).fetch_engine_input().capital
+
+    assert capital is not None
+    assert capital.iv_percentile == pytest.approx(25.0)
+    rows = [
+        json.loads(line) for line in history.read_text(encoding="utf-8").splitlines()
+    ]
+    assert rows[-1] == {"date": "2025-12-10", "iv30": 0.58}
+
+
+def test_iv_percentile_is_none_below_minimum_but_still_records(
+    payloads: Payloads, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """只有 19 天历史 → 分位 None，但当日值仍要落盘（不阻止积累）。"""
+    monkeypatch.setenv("IV_HISTORY_DIR", str(tmp_path))
+    history = tmp_path / "NVDA.jsonl"
+    _seed_iv_history(history, MIN_SAMPLES - 1)
+
+    capital = _adapter(payloads).fetch_engine_input().capital
+
+    assert capital is not None
+    assert capital.iv_percentile is None
+    rows = [
+        json.loads(line) for line in history.read_text(encoding="utf-8").splitlines()
+    ]
+    assert len(rows) == MIN_SAMPLES
+    assert rows[-1] == {"date": "2025-12-10", "iv30": 0.58}
+
+
+def test_iv_percentile_degrades_when_history_is_unwritable(
+    payloads: Payloads,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """历史路径不可读（同名目录）→ None + warning，不阻断主流程。"""
+    monkeypatch.setenv("IV_HISTORY_DIR", str(tmp_path))
+    (tmp_path / "NVDA.jsonl").mkdir()
+
+    with caplog.at_level("WARNING"):
+        capital = _adapter(payloads).fetch_engine_input().capital
+
+    assert capital is not None
+    assert capital.iv_percentile is None
+    messages = [record.getMessage() for record in caplog.records]
+    assert any(
+        message.startswith("IV 滚动历史不可用，iv_percentile 置 None：")
+        and "NVDA.jsonl" in message
+        for message in messages
+    )
+
+
+def test_iv_percentile_degrades_on_corrupt_history(
+    payloads: Payloads,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """历史文件坏行 → 同样降级成 None + warning（消息必须带定位信息，不猜、不中断）。"""
+    monkeypatch.setenv("IV_HISTORY_DIR", str(tmp_path))
+    (tmp_path / "NVDA.jsonl").write_text("not json\n", encoding="utf-8")
+
+    with caplog.at_level("WARNING"):
+        capital = _adapter(payloads).fetch_engine_input().capital
+
+    assert capital is not None
+    assert capital.iv_percentile is None
+    messages = [record.getMessage() for record in caplog.records]
+    assert (
+        "IV 滚动历史不可用，iv_percentile 置 None：NVDA.jsonl:1 不是合法 JSON"
+        in messages
+    )
+
+
+@pytest.mark.parametrize("value", [None, True, "50", {}])
+def test_iv_percentile_skips_bad_iv30(
+    payloads: Payloads, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: Any
+) -> None:
+    """gex 的 iv30 不是合法数字（缺 / bool / 字符串 / 对象）→ None，且不写历史文件。"""
+    monkeypatch.setenv("IV_HISTORY_DIR", str(tmp_path))
+    adapter = _adapter(payloads)
+
+    assert adapter._iv_percentile({"iv30": value}) is None
+    assert adapter._iv_percentile({}) is None
+    assert not (tmp_path / "NVDA.jsonl").exists()
+
+
+def test_iv_history_path_uses_env_and_upper_symbol(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """历史路径 = ``$IV_HISTORY_DIR/<SYMBOL 大写>.jsonl``。"""
+    monkeypatch.setenv("IV_HISTORY_DIR", str(tmp_path))
+
+    assert us_stock_module._iv_history_path("nvda") == tmp_path / "NVDA.jsonl"
+
+
+def test_iv_history_path_defaults_to_data_history_iv(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """未设 ``IV_HISTORY_DIR`` 时缺省是仓库相对的 ``data/history/iv``。"""
+    monkeypatch.delenv("IV_HISTORY_DIR", raising=False)
+
+    expected = Path("data/history/iv") / "NVDA.jsonl"
+    assert us_stock_module._iv_history_path("nvda") == expected

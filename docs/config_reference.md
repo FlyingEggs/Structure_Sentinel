@@ -245,6 +245,7 @@ uv run python -m structure_sentinel.api --plan --fail-on-reject --snapshot data/
 | 宏观序列 | `DTWEXBGS` / `DGS10` / `DFII10` | 广义美元指数 / 10Y 名义 / 10Y 实际（**`DTWEXBGS` 不是 ICE 的 DXY**，量级不同，勿混用） |
 | 事件日历 | FRED `release/dates`（`release_id` 10=CPI、50=NFP、101=FOMC）+ OPEX 算法 | 每月第 3 个周五 20:00 UTC 为期权到期，纯算法生成 |
 | `FRED_API_KEY` | 环境变量 | **只从环境读**，缺失时 `macro` 与 `events` 降级为空并在 `data_gaps` 显式列出；**禁止**写进仓库/日志/fixture |
+| `IV_HISTORY_DIR` | 环境变量（缺省 `data/history/iv`） | 卡 8-15：IV 滚动历史 JSONL 目录（`<SYMBOL>.jsonl`，gitignore；测试打桩到临时目录） |
 
 ### 11.6 L4 资金面（卡 7-2）
 
@@ -270,3 +271,8 @@ uv run python -m structure_sentinel.api --plan --fail-on-reject --snapshot data/
 
 > FRED 只给日期不给时刻，窗口时刻按发布惯例补齐：CPI/NFP `13:30Z`（30 分钟），FOMC `19:00Z`（60 分钟）。
 > 这三行是**口径常量**（`services/sources/calendar.py` 的 `DEFAULT_TIMES_UTC`），不是观测值。
+
+> 卡 8-15（IV 分位）：`us_stock` 用 CBOE 链的 `data.iv30`（30 天 IV，**百分点** —— 50.497 表示 50.5%）
+> 写入滚动历史 `data/history/iv/<SYMBOL>.jsonl`，并把「当日值在**当日之前**历史中的**严格小于**分位」
+> 填进 `CapitalFlow.iv_percentile`（0–100）；样本 `< MIN_SAMPLES`（20）→ `None`；IO / 坏行 → warning + `None`。
+> 只做数据填充，**不参与任何判定**（`capital` 里引擎只读 `gex_flip_level` 的现状不变）。

@@ -33,6 +33,7 @@ DENY_EXACT: frozenset[str] = frozenset(
         "TRAVIS",
         "CIRCLECI",
         "JENKINS_URL",
+        "IV_HISTORY_DIR",
     }
 )
 DENY_PREFIXES: tuple[str, ...] = ("GITHUB_",)
@@ -108,7 +109,9 @@ def _offline_fred(transport: object) -> _OfflineFred:
 
 
 @pytest.fixture(autouse=True)
-def offline_market_data(monkeypatch: pytest.MonkeyPatch) -> None:
+def offline_market_data(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
     """卡 7-1：适配器默认会真取 Binance/FRED；测试一律断网。
 
     需要的用例可以再用 ``monkeypatch.setattr(btc, "_binance_client", ...)`` 覆盖回桩数据。
@@ -120,6 +123,9 @@ def offline_market_data(monkeypatch: pytest.MonkeyPatch) -> None:
     # 卡 8-13：us_stock 也接 FRED（macro/events）——同样离线打桩，断言期不触网
     monkeypatch.setattr(us_stock_adapter, "_fred_client", _offline_fred)
     monkeypatch.setattr(us_stock_adapter, "_fred_key", _offline_key)
+    # 卡 8-15：IV 滚动历史目录指向临时目录（测试绝不写仓库 data/history/iv；函数本身不打桩，
+    # 这样 `_iv_history_path` 的 env 读取分支也被覆盖）
+    monkeypatch.setenv("IV_HISTORY_DIR", str(tmp_path_factory.mktemp("iv_history")))
 
 
 def _offline_key() -> None:

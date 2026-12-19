@@ -603,3 +603,56 @@ def test_strike_scale_supports_fractional_strikes() -> None:
     result = normalize_chain(payload)
 
     assert result["levels"][0]["level"] == pytest.approx(141.5)
+
+
+# —— 卡 8-15：data.iv30（30 天 IV，百分点）——————————————————————————
+
+
+def test_missing_data_section_message_is_exact() -> None:
+    """缺 ``data`` 段：错误信息必须带 ``gex.data`` 前缀（section 名不能被丢 / 改大小写）。"""
+    with pytest.raises(DataSourceError) as error:
+        normalize_chain({"timestamp": BASE_TIMESTAMP, "data": None})
+
+    assert str(error.value) == "gex.data 必须是 JSON 对象"
+
+
+def test_iv30_is_carried_from_payload(coinglass_payloads: Payloads) -> None:
+    """fixture 的 0.58 与真网样例的 50.497（百分点）都原样带出。"""
+    fixture = normalize_chain(coinglass_payloads("gex_nvda.json"))
+    assert fixture["iv30"] == pytest.approx(0.58)
+    payload = _chain(_option(CALL_150))
+    payload["data"]["iv30"] = 50.497
+
+    assert normalize_chain(payload)["iv30"] == pytest.approx(50.497)
+
+
+def test_missing_iv30_is_none() -> None:
+    """载荷没有 iv30 → None（不拿 0 冒充「无波动」）。"""
+    assert normalize_chain(_chain(_option(CALL_150)))["iv30"] is None
+
+
+def test_zero_iv30_is_accepted() -> None:
+    """iv30 = 0.0 是合法数值（不是「缺失」）——不能因为 falsy 就被当成 None。"""
+    payload = _chain(_option(CALL_150))
+    payload["data"]["iv30"] = 0.0
+
+    assert normalize_chain(payload)["iv30"] == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("50", "gex.data.iv30 必须是数字"),
+        (True, "gex.data.iv30 必须是数字"),
+        (-0.5, "gex.data.iv30 不能为负"),
+    ],
+)
+def test_bad_iv30_is_rejected(value: Any, message: str) -> None:
+    """非数（含 bool）/ 负 iv30 必须报精确错误。"""
+    payload = _chain(_option(CALL_150))
+    payload["data"]["iv30"] = value
+
+    with pytest.raises(DataSourceError) as error:
+        normalize_chain(payload)
+
+    assert str(error.value) == message

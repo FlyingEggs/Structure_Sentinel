@@ -6,8 +6,10 @@
 
 输出沿用卡 4-5 的既有契约（消费方 ``us_stock`` 零改动）：
 ``price`` / ``levels[]``（``kind``/``level``/``notional_usd``/``open_interest_share``）/
-``gamma_flip`` / ``put_call_ratio``。真源不提供的 ``iv_percentile`` /
-``net_buy_ratio`` / ``volume_change_pct`` 不输出（消费方读为 ``None``）。
+``gamma_flip`` / ``put_call_ratio``；**卡 8-15** 追加 ``iv30``（CBOE 的 30 天隐含波动率，
+**百分点单位**：50.5 = 50.5%；缺失 → ``None``，非数/负 → 报错）。
+真源不提供的 ``iv_percentile`` / ``net_buy_ratio`` / ``volume_change_pct`` 不输出（消费方读为 ``None``）——
+``iv_percentile`` 由 ``us_stock`` 用本地滚动历史自算（卡 8-15）。
 
 口径（卡 8-9 裁决 D1/D2/D3/D6；卡 8-10 补：别名根过滤）：
 - **窗口**：到期日 ≤ 载荷 ``timestamp`` 日起 ``window_days``（默认 45）个自然日；
@@ -110,7 +112,7 @@ def normalize_chain(
     contracts = _window_contracts(options, horizon, symbol)
     if not contracts:
         raise DataSourceError(f"gex.data.options 在 {window_days} 天窗口内没有可用合约")
-    return _summary(contracts, price)
+    return _summary(contracts, price, _optional_iv(data))
 
 
 def _reference_date(payload: Mapping[str, Any]) -> date:
@@ -160,7 +162,9 @@ def _expiry_of(digits: str, where: str) -> date:
         raise DataSourceError(f"{where}.option 到期日不合法：{digits}") from error
 
 
-def _summary(contracts: tuple[ChainContract, ...], price: float) -> Mapping[str, Any]:
+def _summary(
+    contracts: tuple[ChainContract, ...], price: float, iv30: float | None
+) -> Mapping[str, Any]:
     call_oi = _side_oi(contracts, "call")
     put_oi = _side_oi(contracts, "put")
     walls = (
@@ -172,6 +176,7 @@ def _summary(contracts: tuple[ChainContract, ...], price: float) -> Mapping[str,
         "levels": [item for item in walls if item is not None],
         "gamma_flip": _gamma_flip(contracts),
         "put_call_ratio": put_oi / call_oi if call_oi > 0.0 else None,
+        "iv30": iv30,
     }
 
 
@@ -246,6 +251,18 @@ def _require_number(mapping: Mapping[str, Any], key: str, where: str) -> float:
     value = mapping.get(key)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise DataSourceError(f"{where}.{key} 必须是数字")
+    return float(value)
+
+
+def _optional_iv(data: Mapping[str, Any]) -> float | None:
+    """CBOE ``data.iv30``（30 天 IV，百分点）：缺失 → ``None``；非数 / 负 → 报错（不猜）。"""
+    value = data.get("iv30")
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise DataSourceError("gex.data.iv30 必须是数字")
+    if value < 0.0:
+        raise DataSourceError("gex.data.iv30 不能为负")
     return float(value)
 
 
