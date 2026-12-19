@@ -974,14 +974,14 @@ def _with_fred(
 
 
 def test_fragility_comes_from_bars_compression(payloads: Payloads) -> None:
-    """卡 8-13：100 根等差收盘 → BBW 逐窗收窄 → compression 分位 0.0（bars:bbw）。"""
+    """卡 8-13 / 9-8：100 根等差收盘 → compression 分位 0；偏离度分位来自同一段 bars（bars:bbw+bars:deviation）。"""
     engine_input = _adapter(payloads).fetch_engine_input()
 
     assert engine_input.fragility is not None
-    assert engine_input.fragility.data_source == "bars:bbw"
+    assert engine_input.fragility.data_source == "bars:bbw+bars:deviation"
     assert engine_input.fragility.compression_percentile == pytest.approx(0.0)
     assert engine_input.fragility.crowding_percentile is None
-    assert engine_input.fragility.deviation_percentile is None
+    assert engine_input.fragility.deviation_percentile == pytest.approx(60.0)
     assert engine_input.fragility.decay == "NONE"
 
 

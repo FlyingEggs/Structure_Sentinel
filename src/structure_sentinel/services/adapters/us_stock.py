@@ -42,7 +42,10 @@ from structure_sentinel.models.market import (
     MarketSnapshot,
     ZoneSide,
 )
-from structure_sentinel.services.fragility_metrics import compression_percentile
+from structure_sentinel.services.fragility_metrics import (
+    compression_percentile,
+    deviation_percentile,
+)
 from structure_sentinel.services.iv_history import record_and_percentile
 from structure_sentinel.services.sources import DataSourceError
 from structure_sentinel.services.sources.calendar import (
@@ -84,6 +87,7 @@ US10Y_SERIES = "DGS10"
 REAL_YIELD_SERIES = "DFII10"
 PERCENT = 100.0
 FRAGILITY_SOURCE_BARS = "bars:bbw"
+FRAGILITY_SOURCE_DEVIATION = "bars:deviation"
 # 卡 8-15：IV 滚动历史落在本地（gitignore）；env 只覆盖目录（测试另用打桩）
 IV_HISTORY_DIR_ENV = "IV_HISTORY_DIR"
 IV_HISTORY_DIR = "data/history/iv"
@@ -299,12 +303,20 @@ class UsStockAdapter:
         )
 
     def _fragility(self, bars: tuple[PriceBar, ...]) -> FragilityInput | None:
-        """L3.6 输入（卡 8-13）：bars → BBW 压缩分位；样本不足 → ``None``（不猜）。"""
+        """L3.6 输入（卡 8-13 / 9-8）：bars → BBW 压缩 + 偏离度分位；两者都算不出 → ``None``（不猜）。"""
         compression = compression_percentile(bars)
-        if compression is None:
+        deviation = deviation_percentile(bars)
+        if compression is None and deviation is None:
             return None
+        sources: list[str] = []
+        if compression is not None:
+            sources.append(FRAGILITY_SOURCE_BARS)
+        if deviation is not None:
+            sources.append(FRAGILITY_SOURCE_DEVIATION)
         return FragilityInput(
-            compression_percentile=compression, data_source=FRAGILITY_SOURCE_BARS
+            compression_percentile=compression,
+            deviation_percentile=deviation,
+            data_source="+".join(sources),
         )
 
     def _iv_percentile(self, gex: Mapping[str, Any]) -> float | None:

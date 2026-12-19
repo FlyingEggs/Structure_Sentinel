@@ -14,7 +14,7 @@ import logging
 import os
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TypeVar
 
 from structure_sentinel.models.contracts import (
@@ -32,6 +32,7 @@ from structure_sentinel.models.contracts import (
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.models.market import (
     FUEL_SOURCE_VOLUME_PROFILE,
+    DecaySide,
     FragilityInput,
     FundingFlowSnapshot,
     LiquidationZone,
@@ -44,6 +45,7 @@ from structure_sentinel.services.adapters.wiring import (
 )
 from structure_sentinel.services.fragility_metrics import (
     compression_percentile,
+    deviation_percentile,
     percentile_rank,
 )
 from structure_sentinel.services.sources import DataSourceError, MarketDataSource
@@ -53,6 +55,11 @@ from structure_sentinel.services.sources.binance_futures import (
 )
 from structure_sentinel.services.sources.binance_futures import (
     change_pct as _futures_change_pct,
+)
+from structure_sentinel.services.sources.binance_metrics import (
+    DECAY_DAYS,
+    BinanceMetricsClient,
+    decay_side,
 )
 from structure_sentinel.services.sources.calendar import FredCalendar
 from structure_sentinel.services.sources.coinglass import (
@@ -73,8 +80,9 @@ DXY_SERIES = "DTWEXBGS"
 US10Y_SERIES = "DGS10"
 REAL_YIELD_SERIES = "DFII10"
 PERCENT = 100.0
-# L3.6 输入来源标签（审计要能分清"真值"与"代理"，卡 7-4）
+# L3.6 输入来源标签（审计要能分清"真值"与"代理"，卡 7-4 / 9-8）
 FRAGILITY_SOURCE_BARS = "bars:bbw"
+FRAGILITY_SOURCE_DEVIATION = "bars:deviation"
 FRAGILITY_SOURCE_FUTURES = "futures:long_short"
 
 BTC_PARAMS = InstrumentParams(
@@ -265,24 +273,30 @@ class CryptoAdapter:
             return ()
 
     def _fragility(self, bars: tuple[PriceBar, ...]) -> FragilityInput | None:
-        """L3.6 输入（卡 7-4）：bars → compression 分位；多空比历史 → crowding 分位。
+        """L3.6 输入（卡 7-4 / 9-8）：bars → compression + deviation 分位；多空比历史 → crowding 分位。
 
-        - 两个源都拿不到 → ``None``（引擎标 ``SKIPPED|NO_INPUT``），**绝不拿 0/50 冒充分位**；
-        - ``deviation_percentile`` / ``decay`` 目前没有数据源（卡 7-3 §4.3），保持 ``None``；
+        - 三个源都拿不到 → ``None``（引擎标 ``SKIPPED|NO_INPUT``），**绝不拿 0/50 冒充分位**；
+        - ``deviation_percentile``（卡 9-8）：bars 自给代理 ``|close − SMA20| / σ20`` 的滚动分位；
+        - ``decay`` 仍没有数据源（卡 7-3 §4.3 / 9-8 实测 fapi 端点不可达），保持 ``None``；
         - ``data_source`` 只写真正填上的源，审计能区分"真值"与"代理"。
         """
         compression = compression_percentile(bars)
+        deviation = deviation_percentile(bars)
         crowding = self._crowding_percentile()
-        if compression is None and crowding is None:
+        if compression is None and deviation is None and crowding is None:
             return None
         sources: list[str] = []
         if compression is not None:
             sources.append(FRAGILITY_SOURCE_BARS)
+        if deviation is not None:
+            sources.append(FRAGILITY_SOURCE_DEVIATION)
         if crowding is not None:
             sources.append(FRAGILITY_SOURCE_FUTURES)
         return FragilityInput(
             compression_percentile=compression,
             crowding_percentile=crowding,
+            deviation_percentile=deviation,
+            decay=self._decay(),
             data_source="+".join(sources),
         )
 
@@ -294,6 +308,26 @@ class CryptoAdapter:
             _LOGGER.warning("多空比历史不可用，L3.6 crowding 留空：%s", exc)
             return None
         return percentile_rank(history)
+
+    def _decay(self) -> DecaySide:
+        """L3.6 decay（卡 9-9）：近 ``DECAY_DAYS`` 日 top-trader 多空比（官方 metrics 归档）的方向。
+
+        取不到任一天 → ``NONE``（不拿两天硬拼）；数据源不可达只告警不阻断。
+        """
+        today = self._clock().date()
+        ratios: list[float] = []
+        try:
+            client = _metrics_client()
+            for offset in range(DECAY_DAYS, 0, -1):
+                day = today - timedelta(days=offset)
+                points = client.fetch_day(self._params.symbol, day)
+                if not points:
+                    raise DataSourceError(f"metrics {day.isoformat()} 没有数据点")
+                ratios.append(points[-1].top_trader_long_short_ratio)
+        except DataSourceError as exc:
+            _LOGGER.warning("metrics 归档不可用，L3.6 decay 留 NONE：%s", exc)
+            return "NONE"
+        return decay_side(ratios)
 
     def _zones(
         self, snapshot: MarketSnapshot, bars: tuple[PriceBar, ...]
@@ -393,6 +427,11 @@ def _binance_client() -> BinanceClient:
 def _futures_client() -> BinanceFuturesClient:
     """合约资金面客户端工厂（测试在此打桩，避免真网络）。"""
     return BinanceFuturesClient()
+
+
+def _metrics_client() -> BinanceMetricsClient:
+    """futures metrics 归档客户端工厂（卡 9-9；测试在此打桩，避免真网络）。"""
+    return BinanceMetricsClient(HttpxTransport())
 
 
 T = TypeVar("T")

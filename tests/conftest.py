@@ -103,6 +103,18 @@ def _offline_futures() -> _OfflineFutures:
     return _OfflineFutures()
 
 
+class _OfflineMetrics:
+    """离线 futures metrics 归档替身（卡 9-9）：任何一天都失败 → decay 留 NONE。"""
+
+    def fetch_day(self, symbol: str, day: object) -> tuple[object, ...]:
+        raise DataSourceError(f"offline.metrics.{symbol}")
+
+
+def _offline_metrics() -> _OfflineMetrics:
+    """离线 metrics 归档客户端（卡 9-9：测试不触 data.binance.vision）。"""
+    return _OfflineMetrics()
+
+
 def _offline_fred(transport: object) -> _OfflineFred:
     """离线 FRED 客户端（断言期不触网）。"""
     return _OfflineFred()
@@ -118,6 +130,8 @@ def offline_market_data(
     """
     monkeypatch.setattr(btc_adapter, "_binance_client", _offline_binance)
     monkeypatch.setattr(btc_adapter, "_futures_client", _offline_futures)
+    # 卡 9-9：metrics 归档同样离线（否则 decay 会去 data.binance.vision）
+    monkeypatch.setattr(btc_adapter, "_metrics_client", _offline_metrics)
     monkeypatch.setattr(btc_adapter, "_fred_client", _offline_fred)
     monkeypatch.setattr(btc_adapter, "_fred_key", _offline_key)
     # 卡 8-13：us_stock 也接 FRED（macro/events）——同样离线打桩，断言期不触网

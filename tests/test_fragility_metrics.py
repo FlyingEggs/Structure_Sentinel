@@ -13,6 +13,7 @@ from structure_sentinel.services.fragility_metrics import (
     MIN_SAMPLES,
     bollinger_bandwidth,
     compression_percentile,
+    deviation_percentile,
     percentile_rank,
 )
 
@@ -126,3 +127,74 @@ def test_compression_percentile_honours_custom_period() -> None:
 
     assert compression_percentile(bars) is None
     assert compression_percentile(bars, period=5) == pytest.approx(0.0)
+
+
+# —— 卡 9-8：deviation_percentile（|close − 均值| / σ 的滚动分位） ——
+
+
+def test_deviation_percentile_flat_series_is_zero() -> None:
+    """全平序列：每个窗口 σ=0 → 偏离记 0.0（不是 NaN）→ 分位 0。"""
+    assert deviation_percentile(_bars([100.0] * 40)) == pytest.approx(0.0)
+
+
+def test_deviation_percentile_is_high_when_price_stretches() -> None:
+    """前 10 个窗口全平（z=0），最后一根跳到 110（窗口 3）→ 最新 z 严格最大 → 分位 100。"""
+    bars = _bars([100.0] * 12 + [110.0])
+
+    assert deviation_percentile(bars, period=3) == pytest.approx(100.0)
+
+
+def test_deviation_percentile_is_low_after_stretch_decays() -> None:
+    """先有一次跳空、之后连续走平 → 最新窗口 z=0（最小）→ 分位 0。"""
+    bars = _bars([100.0, 100.0, 110.0] + [100.0] * 10)
+
+    assert deviation_percentile(bars, period=3) == pytest.approx(0.0)
+
+
+def test_deviation_percentile_needs_enough_windows() -> None:
+    """25 根只够 6 个窗口（< MIN_SAMPLES）→ None，不许用 0 冒充「不偏离」。"""
+    assert deviation_percentile(_wave_bars([1.0] * 25)) is None
+
+
+def test_deviation_percentile_honours_custom_period() -> None:
+    """自定义 period 要真的传下去：25 根默认 20 期不够（None），5 期够。"""
+    bars = _wave_bars([1.0] * 25)
+
+    assert deviation_percentile(bars) is None
+    assert deviation_percentile(bars, period=5) is not None
+
+
+def test_deviation_percentile_rejects_non_positive_close() -> None:
+    """收盘价非正时偏离无意义：结构化报错，不许静默当 0。"""
+    with pytest.raises(SnapshotValidationError) as error:
+        deviation_percentile(_bars((0.0, 1.0, 2.0)), period=2)
+
+    assert error.value.field == "fragility.bars"
+    assert error.value.detail == "收盘价必须为正，否则偏离度无意义"
+
+
+def test_deviation_percentile_hand_checked_mixed_series() -> None:
+    """手算基准（period=3，12 根）：窗口边界 / σ 乘除 / 加减号任一处写错都会改掉这个分位。
+
+    12 根 → 10 个窗口（正好 = MIN_SAMPLES）；正确实现 = 88.888…%（8/9）。
+    """
+    bars = _bars([17.0, 3.0, 40.0, 1.0, 2.0, 2.0, 17.0, 1.0, 5.0, 1.0, 2.0, 40.0])
+
+    assert deviation_percentile(bars, period=3) == pytest.approx(
+        88.8888888889, abs=1e-6
+    )
+
+
+def test_deviation_percentile_accepts_sub_dollar_prices() -> None:
+    """正数但 < 1 的价格合法（阈值必须是 `<= 0`，不能误伤亚 1 美元标的）。"""
+    assert deviation_percentile(_bars([0.5] * 40)) == pytest.approx(0.0)
+
+
+def test_deviation_percentile_rejects_zero_period() -> None:
+    """period=0 必须直接 None（不能滑进 `range(-1, n)` 去算）。"""
+    assert deviation_percentile(_bars([1.0] * 40), period=0) is None
+
+
+def test_deviation_percentile_period_one_is_legal() -> None:
+    """period=1 合法：每个窗口只有 1 根 → σ=0 → 偏离 0 → 分位 0（不能被 `<=1` 吞成 None）。"""
+    assert deviation_percentile(_bars([1.0] * 10), period=1) == pytest.approx(0.0)

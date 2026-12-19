@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -803,7 +804,8 @@ def test_fragility_filled_from_bars_and_long_short_history(
     assert engine_input.fragility == FragilityInput(
         compression_percentile=0.0,
         crowding_percentile=100.0,
-        data_source="bars:bbw+futures:long_short",
+        deviation_percentile=95.0,
+        data_source="bars:bbw+bars:deviation+futures:long_short",
     )
     assert futures.history_symbols == ["BTCUSDT"]
     assert evaluate_fragility(engine_input.fragility).label == HIGH_FRAGILE
@@ -839,7 +841,8 @@ def test_fragility_keeps_only_available_source(
     assert engine_input.fragility == FragilityInput(
         compression_percentile=0.0,
         crowding_percentile=None,
-        data_source="bars:bbw",
+        deviation_percentile=95.0,
+        data_source="bars:bbw+bars:deviation",
     )
     assert "多空比历史不可用，L3.6 crowding 留空：boom.long_short_history" in [
         record.getMessage() for record in caplog.records
@@ -859,6 +862,100 @@ def test_fragility_crowding_only_when_bars_unavailable(
         crowding_percentile=100.0,
         data_source="futures:long_short",
     )
+
+
+# —— 卡 9-9：decay 来自 data.binance.vision futures metrics 归档 ——
+
+
+class _Metrics:
+    """metrics 客户端替身：按日期返回 top-trader 多空比（一次一点）。"""
+
+    def __init__(
+        self, ratios: list[float], *, boom: bool = False, empty: bool = False
+    ) -> None:
+        self._ratios = list(ratios)
+        self._boom = boom
+        self._empty = empty
+        self.days: list[str] = []
+
+    def fetch_day(self, symbol: str, day: Any) -> tuple[Any, ...]:
+        self.days.append(day.isoformat())
+        if self._boom:
+            raise DataSourceError("boom.metrics")
+        if self._empty:
+            return ()
+        return (SimpleNamespace(top_trader_long_short_ratio=self._ratios.pop(0)),)
+
+
+def test_decay_long_when_top_trader_ratio_falls(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """近 3 日 top-trader 多空比逐日下降 → decay=LONG（多头持仓在衰减）。"""
+    metrics = _Metrics([2.5, 2.0, 1.5])
+    monkeypatch.setattr(btc_module, "_metrics_client", lambda: metrics)
+    monkeypatch.setattr(btc_module, "_binance_client", _Binance)
+
+    fragility = _adapter(sample_snapshot_path).fetch_engine_input().fragility
+
+    assert fragility is not None
+    assert fragility.decay == "LONG"
+    assert metrics.days == ["2026-12-07", "2026-12-08", "2026-12-09"]
+
+
+def test_decay_short_when_top_trader_ratio_rises(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """逐日上升 → decay=SHORT（空头持仓在衰减）。"""
+    metrics = _Metrics([1.0, 1.5, 2.0])
+    monkeypatch.setattr(btc_module, "_metrics_client", lambda: metrics)
+    monkeypatch.setattr(btc_module, "_binance_client", _Binance)
+
+    fragility = _adapter(sample_snapshot_path).fetch_engine_input().fragility
+
+    assert fragility is not None
+    assert fragility.decay == "SHORT"
+
+
+def test_decay_none_when_ratio_not_monotonic(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """非单调（1 → 3 → 2）→ decay=NONE（不硬猜方向）。"""
+    metrics = _Metrics([1.0, 3.0, 2.0])
+    monkeypatch.setattr(btc_module, "_metrics_client", lambda: metrics)
+    monkeypatch.setattr(btc_module, "_binance_client", _Binance)
+
+    fragility = _adapter(sample_snapshot_path).fetch_engine_input().fragility
+
+    assert fragility is not None
+    assert fragility.decay == "NONE"
+
+
+def test_decay_none_when_metrics_unavailable(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """归档不可达（网络/404）→ decay=NONE + 告警，不阻断其它字段。"""
+    metrics = _Metrics([2.5, 2.0, 1.5], boom=True)
+    monkeypatch.setattr(btc_module, "_metrics_client", lambda: metrics)
+    monkeypatch.setattr(btc_module, "_binance_client", _Binance)
+
+    fragility = _adapter(sample_snapshot_path).fetch_engine_input().fragility
+
+    assert fragility is not None
+    assert fragility.decay == "NONE"
+
+
+def test_decay_none_when_a_day_is_empty(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """某一天没有数据点 → 不拿两天硬拼，decay=NONE。"""
+    metrics = _Metrics([2.5, 2.0, 1.5], empty=True)
+    monkeypatch.setattr(btc_module, "_metrics_client", lambda: metrics)
+    monkeypatch.setattr(btc_module, "_binance_client", _Binance)
+
+    fragility = _adapter(sample_snapshot_path).fetch_engine_input().fragility
+
+    assert fragility is not None
+    assert fragility.decay == "NONE"
 
 
 # —— 卡 7-2 Phase 2：L3 燃料来源开关（默认 snapshot 不变，代理自报来源）——
