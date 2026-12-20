@@ -600,6 +600,11 @@ BATCHES: dict[str, Batch] = {
         sources=(f"{SRC}/services/commodity_universe.py",),
         tests=("tests/test_services_commodity_universe.py",),
     ),
+    # 卡 9-20：商品季节性统计（月收益 / 月份效应 / 渲染的纯函数层）
+    "batch52": Batch(
+        sources=(f"{SRC}/services/seasonality.py",),
+        tests=("tests/test_services_seasonality.py",),
+    ),
 }
 
 
