@@ -632,6 +632,11 @@ BATCHES: dict[str, Batch] = {
             "tests/test_roll_yield.py",
         ),
     ),
+    # 卡 9-25：商品供给端（东财库存 RPT_FUTU_POSITIONCODE / RPT_FUTU_STOCKDATA）
+    "batch56": Batch(
+        sources=(f"{SRC}/services/sources/eastmoney_inventory.py",),
+        tests=("tests/test_sources_eastmoney_inventory.py",),
+    ),
 }
 
 
