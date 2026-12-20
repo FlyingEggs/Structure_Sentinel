@@ -1,6 +1,6 @@
 # 卡 9-16 · GitHub Actions 可达性探测（美国 runner 能不能取到各类数据源）
 
-- **状态**：🚧 进行中（2026-12-20；本机基线已跑通，等 push 触发 `net-probe.yml` 回填 §7.3 的 runner 结论）
+- **状态**：✅ 已完成（2026-12-20；runner 上 **8/9 通**（唯一失败 = 东财 kline，与 8-4 同因、有腾讯/新浪兜底）；FRED Secrets 在 runner 生效；`tests/test_probe_sources.py` 17 passed；全量 3048 passed / 99.61%；详见 §7.3）
 - **前置**：9-12（runner 探测先例：Nasdaq 超时 / Yahoo 429 / stockanalysis 200）、8-16（runner 取数 → 孤儿分支先例）
 - **预估**：0.5d
 
@@ -63,16 +63,16 @@ runner 上 `api.nasdaq.com` 超时（curl rc=28，9-12）、Yahoo 429、stockana
 
 ## 5. 验收标准 (Acceptance Criteria)
 
-- [ ] 探测脚本单测通过 <!-- check: uv run pytest tests/test_probe_sources.py -q --no-cov -->
-- [ ] 脚本 `--help` 可用 <!-- check: uv run python scripts/probe_sources.py --help -->
-- [ ] `src/**` 与依赖零改动 <!-- check: git diff --quiet -- src/ pyproject.toml uv.lock -->
-- [ ] workflow 含 push/dispatch/孤儿分支/secret 关键项 <!-- check: uv run python -c "import pathlib,sys; t=pathlib.Path('.github/workflows/net-probe.yml').read_text(encoding='utf-8'); need=('push:','workflow_dispatch','data/probe','secrets.FRED_API_KEY','contents: write'); sys.exit(0 if all(k in t for k in need) else 1)" -->
-- [ ] Lint 0 error <!-- check: uv run ruff check . -->
-- [ ] 格式检查通过 <!-- check: uv run ruff format --check . -->
-- [ ] 类型检查通过 <!-- check: uv run mypy . -->
-- [ ] 分层契约 0 broken <!-- check: uv run lint-imports -->
-- [ ] 全量测试通过（分支覆盖 ≥97%） <!-- check: uv run pytest -q -->
-- [ ] 9 项探测结论写入本卡 §7 <!-- check: uv run python -c "import pathlib,sys; t=pathlib.Path('docs/task-cards/card-9-16-github-actions-net-probe.md').read_text(encoding='utf-8'); need=('eastmoney_rank','eastmoney_kline','tencent_us','sina_us','sina_futures','cboe_gex','binance_vision','coinlore','fred'); sys.exit(0 if all(k in t for k in need) and 'runner' in t else 1)" -->
+- [x] 探测脚本单测通过 <!-- check: uv run pytest tests/test_probe_sources.py -q --no-cov -->
+- [x] 脚本 `--help` 可用 <!-- check: uv run python scripts/probe_sources.py --help -->
+- [x] `src/**` 与依赖零改动 <!-- check: git diff --quiet -- src/ pyproject.toml uv.lock -->
+- [x] workflow 含 push/dispatch/孤儿分支/secret 关键项 <!-- check: uv run python -c "import pathlib,sys; t=pathlib.Path('.github/workflows/net-probe.yml').read_text(encoding='utf-8'); need=('push:','workflow_dispatch','data/probe','secrets.FRED_API_KEY','contents: write'); sys.exit(0 if all(k in t for k in need) else 1)" -->
+- [x] Lint 0 error <!-- check: uv run ruff check . -->
+- [x] 格式检查通过 <!-- check: uv run ruff format --check . -->
+- [x] 类型检查通过 <!-- check: uv run mypy . -->
+- [x] 分层契约 0 broken <!-- check: uv run lint-imports -->
+- [x] 全量测试通过（分支覆盖 ≥97%） <!-- check: uv run pytest -q -->
+- [x] 9 项探测结论写入本卡 §7 <!-- check: uv run python -c "import pathlib,sys; t=pathlib.Path('docs/task-cards/card-9-16-github-actions-net-probe.md').read_text(encoding='utf-8'); need=('eastmoney_rank','eastmoney_kline','tencent_us','sina_us','sina_futures','cboe_gex','binance_vision','coinlore','fred'); sys.exit(0 if all(k in t for k in need) and 'runner' in t else 1)" -->
 
 > 本卡无 `src/` 新模块 ⇒ 不设 mutmut 批次（按仓库惯例，脚本层不做变异；逻辑由单测覆盖）。
 
@@ -107,6 +107,20 @@ runner 上 `api.nasdaq.com` 超时（curl rc=28，9-12）、Yahoo 429、stockana
 | coinlore | 200 | 37 KB |
 | fred | `skipped` | `note=no FRED_API_KEY`（本机未设；仓库 Secrets 已设，待 runner 实测） |
 
-### 7.3 runner 结论（待 push 后回填）
+### 7.3 runner 结论（2026-12-20T04:28:58Z，run `50580919137` / job `156073689011`，产物在 `data/probe:probe/latest.json`）
 
-（`push` 触发 `net-probe.yml` 后，从 `data/probe` 分支 `probe/latest.json` 回填 9 项 status；据此决定卡 9-18 的定时清单。）
+| key | status | elapsed_ms | bytes | 备注（runner，ubuntu-latest / 美国） |
+|---|---|---|---|---|
+| eastmoney_rank | 200 | 2141 | 169 | 东财榜单可通 |
+| eastmoney_kline | `ERR:RemoteProtocolError` | 774 | 0 | 与 8-4 已知一致（kline IP 级断连）；8-11 的 auto 链有腾讯/新浪兜底，不阻断 |
+| tencent_us | 200 | 2873 | 1699 | 美股日线第二源可通 |
+| sina_us | 200 | 1501 | 945723 | 美股日线第三源可通 |
+| sina_futures | 200 | 1339 | 522669 | RB0 全历史 JSONP 可通 |
+| cboe_gex | 200 | 596 | 2459509 | 期权链可通（带 UA/Referer） |
+| binance_vision | 200 | 453 | 368 | 加密日线可通 |
+| coinlore | 200 | 458 | 37066 | 加密市值榜可通 |
+| fred | 200 | 279 | 372 | **Secrets 的 `FRED_API_KEY` 在 runner 生效**（本机基线里是 `skipped`） |
+
+**结论**：runner 上 **8/9 通**（唯一失败 = 东财 kline，与本机同因、已有兜底）⇒ **GitHub Actions 可以承载每日全品种日报**；
+卡 9-18 维持全量 `--instruments`（18 个），不剔除任何资产类；`data/probe` 孤儿分支已建立（`probe/latest.json` 可读）。
+
