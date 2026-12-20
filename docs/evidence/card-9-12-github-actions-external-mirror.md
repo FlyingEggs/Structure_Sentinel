@@ -2,7 +2,7 @@
 # 证据 · card-9-12-github-actions-external-mirror
 
 - card: docs/task-cards/card-9-12-github-actions-external-mirror.md
-- card_sha256: a8445566e8c8c9e30f023f13918c9180e28b6234e689030e1e7e8acb72917cc4
+- card_sha256: c8cc50f4283d0c6e197b494395053c114d39032c7bf79fcf5c2b29f0c87cb21d
 - tool_version: 1
 - result: pass
 
@@ -12,7 +12,7 @@
 | 2 | `src/` 与依赖零改动 | `git diff --quiet -- src/ pyproject.toml uv.lock` | 0 | pass | e3b0c44298fc1c14 |
 | 3 | 注册表仍 18 | `uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())==18, a()"` | 0 | pass | e3b0c44298fc1c14 |
 | 4 | Lint 0 error | `uv run ruff check .` | 0 | pass | f0d0b1081d9d3ebb |
-| 5 | 格式检查通过 | `uv run ruff format --check .` | 0 | pass | c5a25d1996ebc92c |
+| 5 | 格式检查通过 | `uv run ruff format --check .` | 0 | pass | 10d89997d36881ad |
 | 6 | 类型检查通过 | `uv run mypy .` | 0 | pass | e6f8035b1f20d7fb |
 | 7 | 分层契约 0 broken | `uv run lint-imports` | 0 | pass | 8b161b7c7197344b |
 | 8 | 全量测试通过 | `uv run pytest -q` | 0 | pass | 9ee9203ef08eee18 |
@@ -38,8 +38,8 @@
 
 ### 5. 格式检查通过
 - exit: 0
-- sha256: c5a25d1996ebc92c0a97a520f667580f8c882f30f1b488a135adb450a3e02eb1
-- 373 files already formatted
+- sha256: 10d89997d36881ad0f820e878ae6d9ce059c03b190ee4926b77c443399fbb134
+- 374 files already formatted
 
 ### 6. 类型检查通过
 - exit: 0

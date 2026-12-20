@@ -1,6 +1,6 @@
 # 卡 9-12 · GitHub Actions 代取外网源（Nasdaq API 探测 + `data/nasdaq` 镜像分支）
 
-- **状态**：🚧 进行中（2026-12-19，已批准）
+- **状态**：✅ 已完成（2026-12-20）｜**曲线结论（负面）**：GitHub runner 上 `api.nasdaq.com` 4 端点全部 curl rc=28 超时（DNS 正常、Akamai 不回）、Yahoo chart **429**、`stockanalysis` **200**（172KB）→ runner **也**拿不到 Nasdaq/Yahoo；数据分支 `data/nasdaq` 与工作流已留作重测
 - **前置**：8-16（FINRA 镜像工作流先例：runner 取数 → 孤儿数据分支 → 本机读 raw）
 - **预估**：0.5d（只加工作流 + 卡；**零 `src/` 改动**）
 
@@ -68,4 +68,38 @@
 
 ## 7. 修订记录与验收数据（实现期）
 
-（实施时填写）
+### 7.1 工作流与迭代（4 个 run）
+
+| run | commit | 改动 | 结果 |
+|---|---|---|---|
+| `50561088079` | `3aba410` | 首版：16 端点（Nasdaq 13 + Yahoo 1 + 其它） | **success**（`|| echo 000` 叠加 + stderr 丢弃 → manifest 全是 `000000`，看不出原因） |
+| `50561257040` | `7a11aa0` | 记录 rc/stderr + 加 dns/getent + yahoo chart + stockanalysis | **failure**：runner 的 `bash -e` 吞掉失败 → 第一个 curl `exit 92`（HTTP/2 stream error）即中止 |
+| `50561423368` | `cae45fe` | `set +e` + `--http1.1` + max-time 40 | **cancelled**（16 端点 × 40s 超时撞 15min job timeout；被下一次 push 的并发组取消） |
+| `50561853419` | `d657cf7` | 收窄：Nasdaq 4（screener + NVDA×3）+ yahoo chart + stockanalysis；`--max-time 12` | **success**（见 7.2 最终 manifest） |
+
+### 7.2 最终读数（run `50561853419`，`data/nasdaq` 分支的 `mirror/nasdaq/manifest.tsv`）
+
+| 端点 | HTTP | curl rc | 字节 |
+|---|---|---|---|
+| `api.nasdaq.com/api/screener/stocks?...` | 000 | **28**（12s 超时，0 字节） | 0 |
+| `api.nasdaq.com/api/analyst/NVDA/targetprice` | 000 | 28 | 0 |
+| `api.nasdaq.com/api/analyst/NVDA/earnings-forecast` | 000 | 28 | 0 |
+| `api.nasdaq.com/api/quote/NVDA/summary?assetclass=stocks` | 000 | 28 | 0 |
+| `query1.finance.yahoo.com/v8/finance/chart/NVDA?...` | **429** | 0 | 19 |
+| `stockanalysis.com/stocks/nvda/forecast/` | **200** | 0 | 172,602 |
+
+- `dns_api_nasdaq.txt`：`api.nasdaq.com` → **Akamai**（`e6982.dsca.akamaiedge.net` / `api.nasdaq.com.edgekey.net`）→ **DNS 正常**，是 Akamai 边缘对 GitHub runner（Azure IP）不回包（`curl: (28) Operation timed out ... 0 bytes received`）；
+- Yahoo 对 runner 直接 **429**（数据中心 IP 限流）；
+- 唯一 200 的 `stockanalysis` 本机也能拿到 → **曲线没有带来新增可达性**。
+
+### 7.3 结论
+
+1. **GitHub Actions 这条曲线对 Nasdaq / Yahoo 不成立**（Akamai 超时 / 429，不是地区问题也不只是本机问题）；
+2. 之前给 `FundamentalAnchor` 找源的路线里，只有 **Alpha Vantage（免费 key，`EARNINGS_ESTIMATES` 本机已 200）+ SEC `companyfacts`（本机 200）+ stockanalysis 页面（本机/runner 都 200）** 还可行；
+3. 工作流与 `data/nasdaq` 分支保留：日后可换路径（如 `www.nasdaq.com/api/...`）或换时段重测；不影响 `main`（孤儿分支、不触发 CI）。
+
+### 7.4 验证数据
+
+- `card_check --card docs/task-cards/card-9-12-github-actions-external-mirror.md --strict --write-evidence`：**8/8 PASS**；
+- 仅新增/修改 `.github/workflows/nasdaq-mirror.yml` + 本卡 + README + 证据；`src/`、`pyproject.toml`、`uv.lock` 零改动；
+- pre-commit 钩子通过（证据新鲜度）；PR #31 仍 OPEN（本卡提交进同一分支）。
