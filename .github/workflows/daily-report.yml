@@ -1,0 +1,75 @@
+name: Daily watchlist report
+
+# 为什么存在（卡 9-18）：每天自动跑全品种十层日报（卡 9-17 的 scripts/watchlist_report.py），
+# 产物推到孤儿分支 `data/reports`（不进 main、不触发 CI）。
+#
+# - 时间：23:30 UTC（= 北京 07:30）—— 美股 21:00 UTC 收盘后、商品夜盘 23:00 CST 已收、加密 7×24；
+# - 密钥只走 Settings → Secrets：FRED_API_KEY / COINGLASS_API_KEY（缺了脚本自己降级，job 不因缺 key 失败）；
+# - 产物：reports/daily-<YYYY-MM-DD>.md + reports/daily-<YYYY-MM-DD>.json（历史文件保留）；
+# - schedule / workflow_dispatch 只在默认分支生效（8-16 先例）；分支自测靠 push（限本文件，9-12 同款）。
+on:
+  schedule:
+    - cron: "30 23 * * *" # 每日 23:30 UTC（北京 07:30）
+  workflow_dispatch: {}
+  push:
+    paths:
+      - ".github/workflows/daily-report.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-report
+  cancel-in-progress: true
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --all-extras --dev
+
+      - name: Build daily watchlist report
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          COINGLASS_API_KEY: ${{ secrets.COINGLASS_API_KEY }}
+        run: |
+          set -euo pipefail
+          DAY="$(date -u +%F)"
+          mkdir -p /tmp/reports
+          uv run python scripts/watchlist_report.py \
+            --out "/tmp/reports/daily-${DAY}.md" \
+            --out-json "/tmp/reports/daily-${DAY}.json"
+
+      - name: Publish to data/reports branch
+        run: |
+          set -euo pipefail
+          git config user.email "actions@github.com"
+          git config user.name "github-actions"
+          git fetch origin data/reports:refs/remotes/origin/data/reports 2>/dev/null || true
+          git checkout --orphan data-reports-publish
+          git rm -rf --cached . >/dev/null
+          if git cat-file -e origin/data/reports:reports 2>/dev/null; then
+            git checkout origin/data/reports -- reports
+          fi
+          mkdir -p reports
+          cp /tmp/reports/daily-*.md /tmp/reports/daily-*.json reports/
+          git add -f reports
+          git commit -m "chore(data): daily watchlist report $(date -u +%F)"
+          git push --force origin HEAD:data/reports

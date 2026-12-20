@@ -102,6 +102,7 @@ def run_decision(request: DecisionRequest) -> DecisionView:
         as_of=executable.timestamp,
         symbol=executable.symbol,
         decision=executable.decision,
+        direction=executable.direction,
         no_trade_reason=executable.no_trade_reason,
         entry_price=executable.entry_price,
         stop_loss=executable.stop_loss,

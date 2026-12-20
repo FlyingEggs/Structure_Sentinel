@@ -1,0 +1,321 @@
+"""实时监控守护 + 邮件 SMTP 提醒（卡 9-22，本机常驻进程）。
+
+用法::
+
+    uv run python scripts/monitor.py --once --no-mail          # 冒烟：一轮、只打印事件
+    uv run python scripts/monitor.py --interval 180            # 常驻：每 3 分钟一轮
+    uv run python scripts/monitor.py --once --cooldown-minutes 120
+
+口径（卡 9-22）：
+
+- 每轮用**子进程**跑 `scripts/watchlist_report.py --out-json <state>/latest.json`（9-17 的现成产物），
+  读 JSON → ``tier_alerts`` 判定跃迁 → 有事件就发一封邮件 → 原子写 ``monitor_state.json`` → sleep；
+- 只有 tier 跃迁到 ``TRADE`` / ``NEED_CONFIRM`` 且不在冷却期才提醒；``WAIT``/``NO_TRADE``/``ERROR`` 只更新状态；
+- SMTP 只从环境变量读（``SMTP_HOST`` / ``SMTP_PORT`` / ``SMTP_USER`` / ``SMTP_PASSWORD`` / ``SMTP_FROM`` / ``MAIL_TO``）；
+  ``--no-mail`` 时不读也不连；**日志/异常永不打印密码**；
+- 发信失败：**不更新 last_alert_at**（下轮重试，不丢事件）；单轮失败不退出循环。
+- 退出码：``0`` 正常（--once / --max-rounds 跑完或 Ctrl+C 中断）/ ``1`` 全部轮失败 / ``2`` 参数或配置非法。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import smtplib
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from email.message import EmailMessage
+from pathlib import Path
+
+from structure_sentinel.models.errors import SnapshotValidationError
+from structure_sentinel.services.alerting import (
+    AlertEvent,
+    dump_state,
+    parse_rows,
+    parse_state,
+    render_email,
+    tier_alerts,
+    updated_state,
+)
+from structure_sentinel.services.sources.coinglass import utc_now
+
+LOGGER = logging.getLogger(__name__)
+ROOT = Path(__file__).resolve().parents[1]
+WATCHLIST_SCRIPT = ROOT / "scripts" / "watchlist_report.py"
+STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+
+EXIT_OK = 0
+EXIT_ALL_FAILED = 1
+EXIT_INPUT_ERROR = 2
+
+DEFAULT_INTERVAL_S = 180.0
+DEFAULT_COOLDOWN_MIN = 120
+DEFAULT_STATE_DIR = Path("data") / "state"
+STATE_FILE = "monitor_state.json"
+REPORT_FILE = "latest.json"
+REPORT_TIMEOUT_S = 600.0
+SMTP_TIMEOUT_S = 30.0
+DEFAULT_SMTP_PORT = 465
+
+SMTP_HOST_ENV = "SMTP_HOST"
+SMTP_PORT_ENV = "SMTP_PORT"
+SMTP_USER_ENV = "SMTP_USER"
+SMTP_PASSWORD_ENV = "SMTP_PASSWORD"
+SMTP_FROM_ENV = "SMTP_FROM"
+MAIL_TO_ENV = "MAIL_TO"
+
+ReportRunner = Callable[[Sequence[str] | None, Path], tuple[int, str]]
+Sender = Callable[["SmtpConfig", str, str], None]
+
+
+@dataclass(frozen=True, slots=True)
+class SmtpConfig:
+    """SMTP 发送配置（全部来自环境变量；密码只留在内存里）。"""
+
+    host: str
+    port: int
+    user: str
+    password: str
+    sender: str
+    recipients: tuple[str, ...]
+
+
+class ConfigError(Exception):
+    """SMTP 环境变量缺失 / 非法（文案不含任何密码）。"""
+
+
+def smtp_config(env: Mapping[str, str]) -> SmtpConfig:
+    """从环境变量装配 SMTP 配置；缺项/坏端口 → ``ConfigError``（不打印值）。"""
+    host = (env.get(SMTP_HOST_ENV) or "").strip()
+    user = (env.get(SMTP_USER_ENV) or "").strip()
+    password = env.get(SMTP_PASSWORD_ENV) or ""
+    raw_to = env.get(MAIL_TO_ENV) or ""
+    recipients = tuple(part.strip() for part in raw_to.split(",") if part.strip())
+    missing = [
+        name
+        for name, value in (
+            (SMTP_HOST_ENV, host),
+            (SMTP_USER_ENV, user),
+            (SMTP_PASSWORD_ENV, password.strip()),
+            (MAIL_TO_ENV, ",".join(recipients)),
+        )
+        if not value
+    ]
+    if missing:
+        raise ConfigError("缺少环境变量：" + "、".join(missing))
+    try:
+        port = int((env.get(SMTP_PORT_ENV) or str(DEFAULT_SMTP_PORT)).strip())
+    except ValueError:
+        raise ConfigError(f"{SMTP_PORT_ENV} 必须是整数") from None
+    sender = (env.get(SMTP_FROM_ENV) or user).strip()
+    return SmtpConfig(
+        host=host,
+        port=port,
+        user=user,
+        password=password,
+        sender=sender,
+        recipients=recipients,
+    )
+
+
+def send_mail(config: SmtpConfig, subject: str, body: str) -> None:
+    """SMTP_SSL + 登录 + 发送（同步；失败向上抛，由调用方决定是否记录）。"""
+    message = EmailMessage()
+    message["Subject"] = subject
+    message["From"] = config.sender
+    message["To"] = ", ".join(config.recipients)
+    message.set_content(body)
+    with smtplib.SMTP_SSL(config.host, config.port, timeout=SMTP_TIMEOUT_S) as server:
+        server.login(config.user, config.password)
+        server.send_message(message)
+
+
+def run_report(instruments: Sequence[str] | None, out_path: Path) -> tuple[int, str]:
+    """子进程跑 9-17 日报（``--out-json``），返回 (退出码, stderr 摘要)。"""
+    command = [sys.executable, str(WATCHLIST_SCRIPT), "--out-json", str(out_path)]
+    if instruments:
+        command.extend(["--instruments", ",".join(instruments)])
+    completed = subprocess.run(
+        command,
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=REPORT_TIMEOUT_S,
+        check=False,
+    )
+    return completed.returncode, (completed.stderr or "")[-200:]
+
+
+def _read_state(path: Path) -> tuple[dict[str, str], dict[str, str]]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return {}, {}
+    tiers, last = parse_state(text)
+    return tiers, last
+
+
+def _write_state(path: Path, tiers: Mapping[str, str], last: Mapping[str, str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(dump_state(tiers, last) + "\n", encoding="utf-8", newline="\n")
+    tmp.replace(path)
+
+
+def run_cycle(  # noqa: PLR0913  # reason: 一轮监控的业务输入 + 3 个可注入依赖（run/send/clock），便于单测逐项替身
+    *,
+    state_dir: Path,
+    instruments: Sequence[str] | None,
+    cooldown_minutes: int,
+    config: SmtpConfig | None,
+    run: ReportRunner = run_report,
+    send: Sender = send_mail,
+    clock: Callable[[], datetime] = utc_now,
+) -> tuple[tuple[AlertEvent, ...], bool]:
+    """跑一轮：日报子进程 → 解析 → 判定跃迁 →（可选）发信 → 写状态。
+
+    返回 ``(事件, 本轮成功?)``；发信失败时事件**不写入** ``last_alert_at``（下轮重试）。
+    """
+    report_path = state_dir / REPORT_FILE
+    state_path = state_dir / STATE_FILE
+    code, tail = run(instruments, report_path)
+    if code != 0:
+        LOGGER.warning("watchlist_report 退出码 %s：%s", code, tail)
+        return (), False
+    try:
+        payload = json.loads(report_path.read_text(encoding="utf-8"))
+        rows = parse_rows(payload)
+    except (OSError, ValueError, SnapshotValidationError) as exc:
+        LOGGER.warning("日报输出不可用：%s", type(exc).__name__)
+        return (), False
+    prev_tiers, prev_last = _read_state(state_path)
+    now = clock()
+    events = tier_alerts(
+        prev_tiers,
+        rows,
+        now=now,
+        cooldown_minutes=cooldown_minutes,
+        last_alert_at=prev_last,
+    )
+    delivered: tuple[AlertEvent, ...] = ()
+    pending: tuple[AlertEvent, ...] = ()
+    if events:
+        subject, body = render_email(events, generated_at=now.strftime(STAMP_FORMAT))
+        if config is None:
+            sys.stdout.write(f"[no-mail] {subject}\n")
+            delivered = events
+        else:
+            try:
+                send(config, subject, body)
+            except (OSError, smtplib.SMTPException) as exc:
+                LOGGER.warning(
+                    "邮件发送失败（%s）——事件保留，下轮重试", type(exc).__name__
+                )
+                pending = events
+            else:
+                delivered = events
+    tiers, last = updated_state(
+        prev_tiers,
+        rows,
+        delivered,
+        now=now,
+        last_alert_at=prev_last,
+        pending=pending,
+    )
+    _write_state(state_path, tiers, last)
+    return events, True
+
+
+def _parse(argv: Sequence[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="实时监控守护 + 邮件 SMTP 提醒（卡 9-22）"
+    )
+    parser.add_argument(
+        "--interval", type=float, default=DEFAULT_INTERVAL_S, help="轮询间隔秒"
+    )
+    parser.add_argument(
+        "--cooldown-minutes", type=int, default=DEFAULT_COOLDOWN_MIN, dest="cooldown"
+    )
+    parser.add_argument(
+        "--state-dir", type=Path, default=DEFAULT_STATE_DIR, dest="state_dir"
+    )
+    parser.add_argument("--instruments", help="逗号分隔的品种子集（缺省=注册表全部）")
+    parser.add_argument("--once", action="store_true", help="只跑一轮")
+    parser.add_argument("--max-rounds", type=int, default=0, dest="max_rounds")
+    parser.add_argument("--no-mail", action="store_true", dest="no_mail")
+    return parser.parse_args(argv)
+
+
+def _validate(args: argparse.Namespace) -> str | None:
+    if args.interval <= 0.0:
+        return "--interval 必须 > 0"
+    if args.cooldown < 0:
+        return "--cooldown-minutes 不能为负"
+    if args.max_rounds < 0:
+        return "--max-rounds 不能为负"
+    return None
+
+
+def main(  # noqa: PLR0913  # reason: 公开入口 + 4 个可注入依赖（run/send/clock/sleep/env），便于单测逐项替身
+    argv: Sequence[str] | None = None,
+    *,
+    run: ReportRunner = run_report,
+    send: Sender = send_mail,
+    clock: Callable[[], datetime] = utc_now,
+    sleep: Callable[[float], None] = time.sleep,
+    env: Mapping[str, str] = os.environ,
+) -> int:
+    """常驻监控循环；退出码见模块 docstring。"""
+    args = _parse(sys.argv[1:] if argv is None else argv)
+    refusal = _validate(args)
+    if refusal is not None:
+        sys.stderr.write(refusal + "\n")
+        return EXIT_INPUT_ERROR
+    instruments: tuple[str, ...] | None = None
+    if args.instruments is not None:
+        instruments = tuple(
+            part.strip() for part in args.instruments.split(",") if part.strip()
+        )
+        if not instruments:
+            sys.stderr.write("--instruments 不能为空\n")
+            return EXIT_INPUT_ERROR
+    config: SmtpConfig | None = None
+    if not args.no_mail:
+        try:
+            config = smtp_config(env)
+        except ConfigError as exc:
+            sys.stderr.write(f"{exc}\n")
+            return EXIT_INPUT_ERROR
+    rounds = 0
+    any_ok = False
+    try:
+        while True:
+            _, ok = run_cycle(
+                state_dir=args.state_dir,
+                instruments=instruments,
+                cooldown_minutes=args.cooldown,
+                config=config,
+                run=run,
+                send=send,
+                clock=clock,
+            )
+            rounds += 1
+            any_ok = any_ok or ok
+            if args.once or (args.max_rounds and rounds >= args.max_rounds):
+                break
+            sleep(args.interval)
+    except KeyboardInterrupt:
+        LOGGER.info("收到中断，退出监控")
+    return EXIT_OK if any_ok else EXIT_ALL_FAILED
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -585,6 +585,58 @@ BATCHES: dict[str, Batch] = {
         sources=(f"{SRC}/services/swing_setups.py",),
         tests=("tests/test_swing_setups.py",),
     ),
+    # 卡 9-14：每日分析与策略日报（解析 / 汇总 / 波段行 / 渲染的纯函数层）
+    "batch49": Batch(
+        sources=(f"{SRC}/services/daily_report.py",),
+        tests=("tests/test_services_daily_report.py",),
+    ),
+    # 卡 9-17：全品种十层日报 v2（R:R / 分档 / 富信息渲染的纯函数层）
+    "batch50": Batch(
+        sources=(f"{SRC}/services/watchlist_report.py",),
+        tests=("tests/test_services_watchlist_report.py",),
+    ),
+    # 卡 9-19：商品期货品种池筛选（滚动均值 / 门槛 / 排序 / 渲染的纯函数层）
+    "batch51": Batch(
+        sources=(f"{SRC}/services/commodity_universe.py",),
+        tests=("tests/test_services_commodity_universe.py",),
+    ),
+    # 卡 9-20：商品季节性统计（月收益 / 月份效应 / 渲染的纯函数层）
+    "batch52": Batch(
+        sources=(f"{SRC}/services/seasonality.py",),
+        tests=("tests/test_services_seasonality.py",),
+    ),
+    # 卡 9-22：实时监控提醒（tier 跃迁 / 邮件渲染 / 状态读写的纯函数层）
+    "batch53": Batch(
+        sources=(f"{SRC}/services/alerting.py",),
+        tests=("tests/test_services_alerting.py",),
+    ),
+    # 卡 9-23：商品席位真源（新浪龙虎榜 HTML + SHFE 持仓排名 JSON → 统一 seats[]）
+    "batch54": Batch(
+        sources=(
+            f"{SRC}/services/sources/sina_positions.py",
+            f"{SRC}/services/sources/shfe.py",
+        ),
+        tests=(
+            "tests/test_sources_sina_positions.py",
+            "tests/test_sources_shfe.py",
+        ),
+    ),
+    # 卡 9-24：商品全合约（新浪 node 映射 + getHQFuturesData）与期限结构（roll_yield 纯函数）
+    "batch55": Batch(
+        sources=(
+            f"{SRC}/services/sources/sina_contracts.py",
+            f"{SRC}/services/roll_yield.py",
+        ),
+        tests=(
+            "tests/test_sources_sina_contracts.py",
+            "tests/test_roll_yield.py",
+        ),
+    ),
+    # 卡 9-25：商品供给端（东财库存 RPT_FUTU_POSITIONCODE / RPT_FUTU_STOCKDATA）
+    "batch56": Batch(
+        sources=(f"{SRC}/services/sources/eastmoney_inventory.py",),
+        tests=("tests/test_sources_eastmoney_inventory.py",),
+    ),
 }
 
 
