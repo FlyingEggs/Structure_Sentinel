@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import pytest
@@ -38,13 +40,58 @@ CONTRACT_MULTIPLIER = 10.0
 PRICE = 3450.0
 NET_LONG = 16000.0
 NET_SHORT = 8000.0
+KLINE_COUNT = 100
+KLINE_START = date(2025, 1, 2)
+KLINE_BASE = 3400.0
+KLINE_WAVE = 20.0
+KLINE_SLOPE = 0.5
+KLINE_WAVE_PERIOD = 3.0
+KLINE_BAND = 10.0
+KLINE_JSONP_PREFIX = "/*<script>location.href='//sina.com';</script>*/\nvar _RB0=("
+FRAGILITY_MAX = 100.0
+SHORT_BARS = 28
+
+
+def _kline(count: int = KLINE_COUNT, *, symbol: str = "RB0") -> str:
+    """生成 ``count`` 根新浪期货日线 JSONP（升序；收盘正弦 + 缓升，分位才有区分度）。"""
+    rows: list[dict[str, str]] = []
+    for index in range(count):
+        day = KLINE_START + timedelta(days=index)
+        close = round(
+            KLINE_BASE
+            + KLINE_WAVE * math.sin(index / KLINE_WAVE_PERIOD)
+            + index * KLINE_SLOPE,
+            3,
+        )
+        rows.append(
+            {
+                "d": day.isoformat(),
+                "o": f"{close:.3f}",
+                "h": f"{close + KLINE_BAND:.3f}",
+                "l": f"{close - KLINE_BAND:.3f}",
+                "c": f"{close:.3f}",
+                "v": str(1000 + index),
+                "p": str(200_000 + index),
+            }
+        )
+    prefix = KLINE_JSONP_PREFIX.replace("_RB0", f"_{symbol}")
+    return f"{prefix}{json.dumps(rows)});"
 
 
 class _Transport:
-    """按 URL 片段返回 fixture 的传输替身。"""
+    """按 URL 片段返回 fixture 的传输替身；``get_text`` 返回新浪期货日线 JSONP。"""
 
-    def __init__(self, payloads: Mapping[str, Mapping[str, Any]]) -> None:
+    def __init__(
+        self,
+        payloads: Mapping[str, Mapping[str, Any]],
+        *,
+        text: str = "",
+        text_error: DataSourceError | None = None,
+    ) -> None:
         self._payloads = payloads
+        self._text = text or _kline()
+        self._text_error = text_error
+        self.text_calls: list[tuple[str, dict[str, str]]] = []
 
     def get_json(
         self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
@@ -53,6 +100,14 @@ class _Transport:
             if fragment in url:
                 return payload
         raise DataSourceError(f"未预期的地址：{url}")
+
+    def get_text(
+        self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
+    ) -> str:
+        self.text_calls.append((url, dict(params)))
+        if self._text_error is not None:
+            raise self._text_error
+        return self._text
 
 
 def _payloads(
@@ -690,3 +745,81 @@ def test_clients_are_wired_with_exact_symbols_and_options(
         ("exchange-options", (3, 30.0)),
         ("exchange-symbol", "RB"),
     ]
+
+
+# —— 卡 9-13：日线 bars（新浪期货）与 L3.6 fragility ——
+
+
+def test_bars_come_from_sina_futures(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """日线走新浪期货（符号 `RB0`）：100 根，末根 close/high/low/volume 与生成器一致。"""
+    transport = _Transport(_payloads(coinglass_payloads))
+
+    bars = _adapter(transport).fetch_engine_input().bars
+
+    assert len(bars) == KLINE_COUNT
+    last_index = KLINE_COUNT - 1
+    expected_close = round(
+        KLINE_BASE
+        + KLINE_WAVE * math.sin(last_index / KLINE_WAVE_PERIOD)
+        + last_index * KLINE_SLOPE,
+        3,
+    )
+    last = bars[-1]
+    assert last.close == expected_close
+    assert last.high == expected_close + KLINE_BAND
+    assert last.low == expected_close - KLINE_BAND
+    assert last.volume == 1000 + last_index
+    assert transport.text_calls[0][1] == {"symbol": "RB0"}
+    assert (
+        "var%20_RB0=/InnerFuturesNewService.getDailyKLine" in transport.text_calls[0][0]
+    )
+
+
+def test_fragility_uses_bars_percentiles(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """L3.6：100 根日线 → BBW 压缩 + 偏离度分位；来源标 ``bars:bbw+bars:deviation``。"""
+    fragility = (
+        _adapter(_Transport(_payloads(coinglass_payloads)))
+        .fetch_engine_input()
+        .fragility
+    )
+
+    assert fragility is not None
+    assert fragility.data_source == "bars:bbw+bars:deviation"
+    assert fragility.compression_percentile is not None
+    assert fragility.deviation_percentile is not None
+    assert 0.0 <= fragility.compression_percentile <= FRAGILITY_MAX
+    assert 0.0 <= fragility.deviation_percentile <= FRAGILITY_MAX
+    assert fragility.crowding_percentile is None
+    assert fragility.decay == "NONE"
+
+
+def test_short_bars_have_bars_but_no_fragility(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """28 根日线（分位样本 9 < 10）→ bars 保留、fragility 为 ``None``（不猜）。"""
+    transport = _Transport(_payloads(coinglass_payloads), text=_kline(SHORT_BARS))
+
+    engine_input = _adapter(transport).fetch_engine_input()
+
+    assert len(engine_input.bars) == SHORT_BARS
+    assert engine_input.fragility is None
+
+
+def test_bars_failure_degrades_to_empty(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """新浪日线失败 → bars 退化为 ``()`` 且 fragility 为 ``None``（不阻断，warning 由适配器打）。"""
+    transport = _Transport(
+        _payloads(coinglass_payloads),
+        text_error=DataSourceError("fake: 新浪断连"),
+    )
+
+    engine_input = _adapter(transport).fetch_engine_input()
+
+    assert engine_input.bars == ()
+    assert engine_input.fragility is None
+    assert engine_input.market.price == pytest.approx(PRICE)

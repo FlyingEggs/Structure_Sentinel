@@ -9,14 +9,17 @@
   **节前夜盘关闭**（``is_holiday_eve`` 命中时不认夜盘）。
 - 约束：涨跌停/保证金/换月日透传交易所规则，``compliance_status="REPORT_REQUIRED"``；
   是否放行由 ``RiskGate`` 依 ``params.programmatic_report_filed`` 判定。
+- 日线（**卡 9-13**）：来自新浪期货日K（``services/sources/sina_futures.py``，零 key，符号 ``RB0``/``M0``），
+  失败降级为 ``()`` + warning；``bars`` 同时派生 L3.6 的 BBW 压缩 / 偏离度分位（``fragility``）。
 - 本适配器只做翻译，不做拦截，也不下单。
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Mapping
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from structure_sentinel.models.contracts import (
     CapitalFlow,
@@ -26,6 +29,7 @@ from structure_sentinel.models.contracts import (
     EventWindow,
     InstrumentParams,
     OrderInstruction,
+    PriceBar,
     SeatConsensus,
     SessionState,
     TermStructure,
@@ -33,7 +37,11 @@ from structure_sentinel.models.contracts import (
     TradingConstraints,
 )
 from structure_sentinel.models.errors import SnapshotValidationError
-from structure_sentinel.models.market import LiquidationZone, MarketSnapshot
+from structure_sentinel.models.market import (
+    FragilityInput,
+    LiquidationZone,
+    MarketSnapshot,
+)
 from structure_sentinel.services.adapters.parsing import (
     as_mapping,
     optional_number,
@@ -41,11 +49,22 @@ from structure_sentinel.services.adapters.parsing import (
     require_str,
     seat_zone,
 )
+from structure_sentinel.services.fragility_metrics import (
+    compression_percentile,
+    deviation_percentile,
+)
 from structure_sentinel.services.session_rules import in_trading_hours
+from structure_sentinel.services.sources import DataSourceError
 from structure_sentinel.services.sources.coinglass import utc_now
 from structure_sentinel.services.sources.eastmoney import EastmoneyClient
 from structure_sentinel.services.sources.exchange import ExchangeClient
-from structure_sentinel.services.sources.http import HttpTransport, HttpxTransport
+from structure_sentinel.services.sources.http import (
+    HttpTextTransport,
+    HttpTransport,
+    HttpxTransport,
+)
+from structure_sentinel.services.sources.sina_futures import SinaFuturesClient
+from structure_sentinel.services.thresholds import DEFAULT_THRESHOLDS
 
 SESSION_HOURS: tuple[tuple[str, str], ...] = (("01:00", "07:00"), ("13:00", "15:00"))
 SESSION_LABEL = "CN_DAY_NIGHT"
@@ -58,6 +77,11 @@ COMPLIANCE: ComplianceStatus = "REPORT_REQUIRED"
 TERM_TYPES: tuple[TermStructure, ...] = ("BACKWARDATION", "CONTANGO", "FLAT")
 CAUTION_RATIO = 0.1
 WHERE = "commodity"
+_LOGGER = logging.getLogger(__name__)
+# 卡 9-13：日线来自新浪期货（零 key）；条数 = max(bars_required, 2×确认根数)，与 btc/us_stock 同口径
+BARS_BUFFER = 2
+FRAGILITY_SOURCE_BARS = "bars:bbw"
+FRAGILITY_SOURCE_DEVIATION = "bars:deviation"
 
 # 合约乘数（每手对应的标的数量/吨数）：改这里即可，不许在适配器里散落
 CONTRACT_MULTIPLIERS: dict[str, float] = {"rebar": 10.0, "soybean_meal": 10.0}
@@ -116,13 +140,15 @@ class CommodityAdapter:
         return self._params
 
     def fetch_engine_input(self) -> EngineInput:
-        """取行情/席位/规则并翻译成引擎输入。"""
+        """取行情/席位/规则/日线并翻译成引擎输入（卡 9-13 增补日线 bars 与 L3.6 fragility）。"""
+        transport = self._transport or HttpxTransport()
         quote = self._quote()
         seats = EastmoneyClient(
-            self._transport or HttpxTransport(),
+            transport,
             attempts=ATTEMPTS,
             cache_ttl_s=CACHE_TTL_S,
         ).fetch(self._params.symbol)
+        bars = self._bars(transport)
         price = require_number(quote, "last", "exchange")
         return EngineInput(
             market=MarketSnapshot(
@@ -135,6 +161,26 @@ class CommodityAdapter:
             capital=_capital(quote=quote, seats=seats),
             constraints=self.constraints(),
             quality=_quality(quote=quote, seats=seats),
+            bars=bars,
+            fragility=_fragility(bars),
+        )
+
+    def _bars(self, transport: HttpTransport) -> tuple[PriceBar, ...]:
+        """最近日线（卡 9-13）：新浪期货日K；取不到 → ``()`` + warning（L0.5/L6 不生效但不阻断）。"""
+        needed = max(
+            self._params.bars_required,
+            BARS_BUFFER * DEFAULT_THRESHOLDS.bars_confirmation,
+        )
+        try:
+            rows = SinaFuturesClient(
+                cast(HttpTextTransport, transport)
+            ).fetch_daily_bars(self._params.symbol, needed)
+        except DataSourceError as exc:
+            _LOGGER.warning("期货日线不可用，L0.5/L6 本轮不生效：%s", exc)
+            return ()
+        return tuple(
+            PriceBar(close=row.close, volume=row.volume, high=row.high, low=row.low)
+            for row in rows
         )
 
     def session_state(self, now: datetime) -> SessionState:
@@ -305,6 +351,24 @@ def _quality(*, quote: Mapping[str, Any], seats: Mapping[str, Any]) -> DataQuali
     return DataQuality(
         sources=DATA_SOURCES,
         completeness=filled / len(DATA_SOURCES),
+    )
+
+
+def _fragility(bars: tuple[PriceBar, ...]) -> FragilityInput | None:
+    """L3.6 输入（卡 9-13）：bars → BBW 压缩 + 偏离度分位；两者都算不出 → ``None``（不猜）。"""
+    compression = compression_percentile(bars)
+    deviation = deviation_percentile(bars)
+    if compression is None and deviation is None:
+        return None
+    sources: list[str] = []
+    if compression is not None:
+        sources.append(FRAGILITY_SOURCE_BARS)
+    if deviation is not None:
+        sources.append(FRAGILITY_SOURCE_DEVIATION)
+    return FragilityInput(
+        compression_percentile=compression,
+        deviation_percentile=deviation,
+        data_source="+".join(sources),
     )
 
 

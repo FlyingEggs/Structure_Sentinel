@@ -567,6 +567,24 @@ BATCHES: dict[str, Batch] = {
             "tests/test_adapters_market_data.py",
         ),
     ),
+    # 卡 9-10：ETF 流向/份额数据集客户端（isaergun/etf-flows-data CSV）
+    "batch46": Batch(
+        sources=(f"{SRC}/services/sources/etf_flows_data.py",),
+        tests=("tests/test_sources_etf_flows_data.py",),
+    ),
+    # 卡 9-13：新浪国内商品期货日线源（JSONP 剥壳 + 行解析）→ commodity 适配器 bars
+    "batch47": Batch(
+        sources=(f"{SRC}/services/sources/sina_futures.py",),
+        tests=(
+            "tests/test_sources_sina_futures.py",
+            "tests/test_adapters_commodity.py",
+        ),
+    ),
+    # 卡 9-15：经典波段 setup 判定（趋势回调 / 唐奇安突破 / RSI2 均值回归 / 压缩突破）
+    "batch48": Batch(
+        sources=(f"{SRC}/services/swing_setups.py",),
+        tests=("tests/test_swing_setups.py",),
+    ),
 }
 
 

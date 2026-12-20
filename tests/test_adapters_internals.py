@@ -72,6 +72,15 @@ class _Transport:
                 return payload
         raise DataSourceError(f"未预期的地址：{url}")
 
+    def get_text(
+        self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
+    ) -> str:
+        """卡 9-13：商品适配器会取新浪期货日线；这里回一根就够（本文件不校验 bars）。"""
+        return (
+            'var _RB0=([{"d": "2026-01-05", "o": "1", "h": "2", '
+            '"l": "0.5", "c": "1.5", "v": "10", "p": "20"}]);'
+        )
+
 
 def _metal_adapter(load: Callable[[str], Mapping[str, Any]]) -> MetalAdapter:
     transport = _Transport(
