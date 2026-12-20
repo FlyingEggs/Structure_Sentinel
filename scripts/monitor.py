@@ -1,16 +1,21 @@
-"""实时监控守护 + 邮件 SMTP 提醒（卡 9-22，本机常驻进程）。
+"""实时监控守护 + 邮件 SMTP 提醒（卡 9-22 / 9-26，本机常驻进程）。
 
 用法::
 
     uv run python scripts/monitor.py --once --no-mail          # 冒烟：一轮、只打印事件
     uv run python scripts/monitor.py --interval 180            # 常驻：每 3 分钟一轮
     uv run python scripts/monitor.py --once --cooldown-minutes 120
+    uv run python scripts/monitor.py --digest --once --no-mail # 冒烟：十层分析邮件一轮、不发信
+    uv run python scripts/monitor.py --digest                  # 常驻：工作日 08:50 起每小时一封、0 点后停
 
-口径（卡 9-22）：
+口径（卡 9-22 / 9-26）：
 
 - 每轮用**子进程**跑 `scripts/watchlist_report.py --out-json <state>/latest.json`（9-17 的现成产物），
   读 JSON → ``tier_alerts`` 判定跃迁 → 有事件就发一封邮件 → 原子写 ``monitor_state.json`` → sleep；
 - 只有 tier 跃迁到 ``TRADE`` / ``NEED_CONFIRM`` 且不在冷却期才提醒；``WAIT``/``NO_TRADE``/``ERROR`` 只更新状态；
+- ``--digest``（卡 9-26）：改成**定时十层分析邮件** —— 工作日（UTC+8）**08:50 起每小时**（08:50…23:50，
+  0 点后与周末不发）跑一轮 9-17 日报 → **整封报告**发邮箱（不看 tier 跃迁）；
+  同一 slot 只发一次（``<state>/digest_state.json``）；发信/取数失败不记 slot，短睡 ``--interval`` 后重试；
 - SMTP 只从环境变量读（``SMTP_HOST`` / ``SMTP_PORT`` / ``SMTP_USER`` / ``SMTP_PASSWORD`` / ``SMTP_FROM`` / ``MAIL_TO``）；
   ``--no-mail`` 时不读也不连；**日志/异常永不打印密码**；
 - 发信失败：**不更新 last_alert_at**（下轮重试，不丢事件）；单轮失败不退出循环。
@@ -43,6 +48,15 @@ from structure_sentinel.services.alerting import (
     tier_alerts,
     updated_state,
 )
+from structure_sentinel.services.email_digest import (
+    dump_digest_state,
+    next_slot,
+    parse_digest_state,
+    parse_report,
+    render_digest,
+    should_fire,
+    slot_of,
+)
 from structure_sentinel.services.sources.coinglass import utc_now
 
 LOGGER = logging.getLogger(__name__)
@@ -58,6 +72,7 @@ DEFAULT_INTERVAL_S = 180.0
 DEFAULT_COOLDOWN_MIN = 120
 DEFAULT_STATE_DIR = Path("data") / "state"
 STATE_FILE = "monitor_state.json"
+DIGEST_STATE_FILE = "digest_state.json"
 REPORT_FILE = "latest.json"
 REPORT_TIMEOUT_S = 600.0
 SMTP_TIMEOUT_S = 30.0
@@ -234,9 +249,113 @@ def run_cycle(  # noqa: PLR0913  # reason: 一轮监控的业务输入 + 3 个�
     return events, True
 
 
+def run_digest_round(  # noqa: PLR0913  # reason: 一轮 digest 的业务输入 + 3 个可注入依赖（run/send/clock），便于单测逐项替身
+    *,
+    state_dir: Path,
+    instruments: Sequence[str] | None,
+    config: SmtpConfig | None,
+    run: ReportRunner = run_report,
+    send: Sender = send_mail,
+    clock: Callable[[], datetime] = utc_now,
+) -> tuple[bool, str | None]:
+    """十层分析邮件一轮：日报子进程 → 解析 → 渲染 → 发信；返回 ``(成功?, 本轮的 slot)``。
+
+    只有发送成功才返回 slot（调用方据此写 ``digest_state.json``）；取数/解析/发信失败 → ``(False, None)``。
+    """
+    report_path = state_dir / REPORT_FILE
+    code, tail = run(instruments, report_path)
+    if code != 0:
+        LOGGER.warning("watchlist_report 退出码 %s：%s", code, tail)
+        return False, None
+    try:
+        payload = json.loads(report_path.read_text(encoding="utf-8"))
+        rows = parse_report(payload)
+    except (OSError, ValueError, SnapshotValidationError) as exc:
+        LOGGER.warning("日报输出不可用：%s", type(exc).__name__)
+        return False, None
+    now = clock()
+    subject, body = render_digest(rows, now=now)
+    if config is None:
+        sys.stdout.write(f"[no-mail] {subject}\n")
+        return True, None
+    try:
+        send(config, subject, body)
+    except (OSError, smtplib.SMTPException) as exc:
+        LOGGER.warning(
+            "邮件发送失败（%s）——本轮不记 slot，稍后重试", type(exc).__name__
+        )
+        return False, None
+    slot = slot_of(now)
+    return True, (slot.isoformat() if slot is not None else None)
+
+
+def _read_last_slot(path: Path) -> str | None:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    return parse_digest_state(text)
+
+
+def _write_last_slot(path: Path, last_slot: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(dump_digest_state(last_slot) + "\n", encoding="utf-8", newline="\n")
+    tmp.replace(path)
+
+
+def _seconds_until_next_slot(now: datetime) -> float:
+    return max(0.0, (next_slot(now) - now).total_seconds())
+
+
+def _digest_main(  # noqa: PLR0913  # reason: 公开入口的参数 + 4 个可注入依赖（run/send/clock/sleep），便于单测逐项替身
+    args: argparse.Namespace,
+    *,
+    config: SmtpConfig | None,
+    instruments: Sequence[str] | None,
+    run: ReportRunner,
+    send: Sender,
+    clock: Callable[[], datetime],
+    sleep: Callable[[float], None],
+) -> int:
+    """定时模式（``--digest``）：工作日 08:50 起每小时一封十层分析；返回退出码。"""
+    state_path = args.state_dir / DIGEST_STATE_FILE
+    last_slot = _read_last_slot(state_path)
+    rounds = 0
+    any_ok = False
+    try:
+        while True:
+            now = clock()
+            if args.once or should_fire(now, last_slot):
+                ok, fired = run_digest_round(
+                    state_dir=args.state_dir,
+                    instruments=instruments,
+                    config=config,
+                    run=run,
+                    send=send,
+                    clock=clock,
+                )
+                rounds += 1
+                any_ok = any_ok or ok
+                if ok and fired is not None:
+                    last_slot = fired
+                    _write_last_slot(state_path, last_slot)
+                if args.once or (args.max_rounds and rounds >= args.max_rounds):
+                    break
+                delay = _seconds_until_next_slot(clock()) if ok else args.interval
+            else:
+                if args.max_rounds and rounds >= args.max_rounds:
+                    break
+                delay = _seconds_until_next_slot(now)
+            sleep(delay)
+    except KeyboardInterrupt:
+        LOGGER.info("收到中断，退出监控")
+    return EXIT_OK if any_ok or rounds == 0 else EXIT_ALL_FAILED
+
+
 def _parse(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="实时监控守护 + 邮件 SMTP 提醒（卡 9-22）"
+        description="实时监控守护 + 邮件 SMTP 提醒（卡 9-22 / 9-26）"
     )
     parser.add_argument(
         "--interval", type=float, default=DEFAULT_INTERVAL_S, help="轮询间隔秒"
@@ -251,6 +370,11 @@ def _parse(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--once", action="store_true", help="只跑一轮")
     parser.add_argument("--max-rounds", type=int, default=0, dest="max_rounds")
     parser.add_argument("--no-mail", action="store_true", dest="no_mail")
+    parser.add_argument(
+        "--digest",
+        action="store_true",
+        help="定时十层分析邮件（工作日 08:50 起每小时、0 点后停）",
+    )
     return parser.parse_args(argv)
 
 
@@ -294,6 +418,16 @@ def main(  # noqa: PLR0913  # reason: 公开入口 + 4 个可注入依赖（run/
         except ConfigError as exc:
             sys.stderr.write(f"{exc}\n")
             return EXIT_INPUT_ERROR
+    if args.digest:
+        return _digest_main(
+            args,
+            config=config,
+            instruments=instruments,
+            run=run,
+            send=send,
+            clock=clock,
+            sleep=sleep,
+        )
     rounds = 0
     any_ok = False
     try:

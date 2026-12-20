@@ -1,0 +1,603 @@
+"""卡 9-26：`services/email_digest.py` —— 十层分析邮件（解析 / 渲染 / 时段调度，纯函数）。"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from structure_sentinel.models.errors import SnapshotValidationError
+from structure_sentinel.services import email_digest as ed
+from structure_sentinel.services.expectancy import SetupModel
+from structure_sentinel.services.watchlist_report import WATCHLIST_NOTES, InstrumentRow
+
+CST = timezone(timedelta(hours=8))
+NOW = datetime(2026, 12, 21, 0, 50, 30, tzinfo=timezone.utc)  # 周一 08:50:30（北京）
+SLOT = "2026-12-21T08:50:00+08:00"
+ROW: dict[str, object] = {
+    "tier": "WAIT",
+    "instrument": "nvda",
+    "asset_class": "US_STOCK",
+    "symbol": "NVDA",
+    "decision": "WAIT_CONFIRMATION",
+    "direction": "LONG",
+    "no_trade_reason": "L6_NOT_CONFIRMED",
+    "entry": 140.0,
+    "stop_loss": 132.0,
+    "take_profit": 152.0,
+    "reward_risk": 1.5,
+    "risk_pct": 5.714285,
+    "reward_pct": 8.571428,
+    "position_size_pct": 0.1,
+    "leverage": 2.0,
+    "confidence": 0.62,
+    "gate_status": "APPROVE",
+    "gate_reason": "APPROVED",
+    "data_gaps": ["macro"],
+    "swing_hits": ["DONCHIAN_BREAKOUT/long"],
+    "notes": ["l2"],
+    "error": None,
+    "reasoning": {
+        "layer_0_trend": "UP",
+        "layer_5_odds": "1.842",
+        "layer_5_alerts": "0",
+    },
+    "model": {
+        "reward_risk": 1.5,
+        "breakeven_win_rate": 0.4,
+        "win_rate": 0.42,
+        "risk_probability": 0.58,
+        "expectancy_r": 0.05,
+        "expectancy_pct": 0.3,
+        "kelly_fraction": 0.02,
+    },
+}
+TRADE_ROW: dict[str, object] = {
+    **ROW,
+    "tier": "TRADE",
+    "instrument": "rebar",
+    "asset_class": "COMMODITY",
+    "symbol": "RB",
+    "decision": "TRADE",
+    "direction": "SHORT",
+    "no_trade_reason": None,
+    "entry": 3100.0,
+    "stop_loss": 3160.0,
+    "take_profit": 2980.0,
+    "reward_risk": 2.0,
+    "risk_pct": 1.935484,
+    "reward_pct": 3.870968,
+    "position_size_pct": 0.25,
+    "leverage": 1.0,
+    "confidence": 0.71,
+    "data_gaps": ["capital"],
+    "swing_hits": [],
+    "notes": ["商品期货：只认主力连续"],
+    "reasoning": {
+        "layer_0_trend": "UP|DEGRADED",
+        "layer_5_odds": "0.900",
+        "layer_11_portfolio": "scale=0.60|PORTFOLIO_TOTAL_RISK",
+    },
+    "model": {"reward_risk": 2.0},
+}
+NO_TRADE_ROW: dict[str, object] = {
+    **ROW,
+    "tier": "NO_TRADE",
+    "instrument": "btc",
+    "asset_class": "CRYPTO",
+    "symbol": "BTCUSDT",
+    "decision": "NO_TRADE",
+    "direction": "-",
+    "no_trade_reason": "趋势不确认",
+    "entry": None,
+    "stop_loss": None,
+    "take_profit": None,
+    "reward_risk": None,
+    "risk_pct": None,
+    "reward_pct": None,
+    "position_size_pct": None,
+    "leverage": None,
+    "confidence": None,
+    "data_gaps": ["macro", "events", "capital", "fragility"],
+    "swing_hits": [],
+    "notes": ["l3=volume_profile(proxy)", "capital(L4 未生效)"],
+}
+ERROR_ROW: dict[str, object] = {
+    "tier": "ERROR",
+    "instrument": "gold",
+    "asset_class": "METAL",
+    "symbol": "XAUUSD",
+    "decision": "-",
+    "direction": "-",
+    "no_trade_reason": None,
+    "entry": None,
+    "stop_loss": None,
+    "take_profit": None,
+    "reward_risk": None,
+    "risk_pct": None,
+    "reward_pct": None,
+    "position_size_pct": None,
+    "leverage": None,
+    "confidence": None,
+    "gate_status": "-",
+    "gate_reason": "-",
+    "data_gaps": [],
+    "swing_hits": [],
+    "notes": [],
+    "error": "DataSourceError: HTTP 500",
+}
+
+
+def _payload(*rows: dict[str, object]) -> dict[str, object]:
+    return {
+        "meta": {"title": "全品种十层日报 · 2026-12-21", "generated_at": "t"},
+        "instruments": list(rows),
+    }
+
+
+def _local(text: str) -> datetime:
+    return datetime.fromisoformat(text)
+
+
+# ------------------------------------------------------------------ parse_report
+
+
+def test_parse_report_maps_into_instrument_rows() -> None:
+    (row,) = ed.parse_report(_payload(ROW))
+
+    assert row == InstrumentRow(
+        instrument="nvda",
+        asset_class="US_STOCK",
+        symbol="NVDA",
+        decision="WAIT_CONFIRMATION",
+        direction="LONG",
+        no_trade_reason="L6_NOT_CONFIRMED",
+        entry=140.0,
+        stop_loss=132.0,
+        take_profit=152.0,
+        reward_risk=1.5,
+        risk_pct=5.714285,
+        reward_pct=8.571428,
+        position_size_pct=0.1,
+        leverage=2.0,
+        confidence=0.62,
+        gate_status="APPROVE",
+        gate_reason="APPROVED",
+        data_gaps=("macro",),
+        swing_hits=("DONCHIAN_BREAKOUT/long",),
+        notes=("l2",),
+        error=None,
+        reasoning=(
+            ("layer_0_trend", "UP"),
+            ("layer_5_odds", "1.842"),
+            ("layer_5_alerts", "0"),
+        ),
+        model=SetupModel(
+            reward_risk=1.5,
+            breakeven_win_rate=0.4,
+            win_rate=0.42,
+            risk_probability=0.58,
+            expectancy_r=0.05,
+            expectancy_pct=0.3,
+            kelly_fraction=0.02,
+        ),
+    )
+
+
+def test_parse_report_empty_instruments_is_empty_tuple() -> None:
+    assert ed.parse_report(_payload()) == ()
+
+
+def test_parse_report_missing_fields_use_dash_and_none() -> None:
+    (row,) = ed.parse_report(_payload({"instrument": "btc"}))
+
+    assert row == InstrumentRow(
+        instrument="btc",
+        asset_class="-",
+        symbol="-",
+        decision="-",
+        direction="-",
+        gate_status="-",
+        gate_reason="-",
+    )
+
+
+@pytest.mark.parametrize("payload", [[], "x", None, 3])
+def test_parse_report_requires_object(payload: object) -> None:
+    with pytest.raises(SnapshotValidationError) as excinfo:
+        ed.parse_report(payload)
+    assert excinfo.value.field == "email_digest.payload"
+    assert excinfo.value.detail == "十层日报必须是 JSON 对象"
+
+
+@pytest.mark.parametrize("payload", [{}, {"instruments": {}}, {"instruments": "x"}])
+def test_parse_report_requires_instruments_array(payload: dict[str, object]) -> None:
+    with pytest.raises(SnapshotValidationError) as excinfo:
+        ed.parse_report(payload)
+    assert excinfo.value.field == "email_digest.instruments"
+    assert excinfo.value.detail == "instruments 必须是数组"
+
+
+@pytest.mark.parametrize("item", [[], "row", 3, None])
+def test_parse_report_row_must_be_mapping(item: object) -> None:
+    with pytest.raises(SnapshotValidationError) as excinfo:
+        ed.parse_report({"instruments": [item]})
+    assert excinfo.value.field == "email_digest.instruments[0]"
+    assert excinfo.value.detail == "每一行必须是 JSON 对象"
+
+
+@pytest.mark.parametrize("bad", ["", "  ", 5, None])
+def test_parse_report_requires_instrument(bad: object) -> None:
+    with pytest.raises(SnapshotValidationError) as excinfo:
+        ed.parse_report(_payload({"instrument": bad}))
+    assert excinfo.value.field == "email_digest.instruments[0].instrument"
+    assert excinfo.value.detail == "instrument 必须是非空字符串"
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["asset_class", "symbol", "decision", "direction", "gate_status", "gate_reason"],
+)
+def test_parse_report_requires_text_fields(key: str) -> None:
+    with pytest.raises(SnapshotValidationError) as excinfo:
+        ed.parse_report(_payload({"instrument": "nvda", key: 5}))
+    assert excinfo.value.field == f"email_digest.instruments[0].{key}"
+    assert excinfo.value.detail == "必须是字符串或 null"
+
+
+@pytest.mark.parametrize("key", ["no_trade_reason", "error"])
+def test_parse_report_optional_text_fields(key: str) -> None:
+    with pytest.raises(SnapshotValidationError) as excinfo:
+        ed.parse_report(_payload({"instrument": "nvda", key: 5}))
+    assert excinfo.value.field == f"email_digest.instruments[0].{key}"
+    assert excinfo.value.detail == "必须是字符串或 null"
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "entry",
+        "stop_loss",
+        "take_profit",
+        "reward_risk",
+        "risk_pct",
+        "reward_pct",
+        "position_size_pct",
+        "leverage",
+        "confidence",
+    ],
+)
+@pytest.mark.parametrize("bad", ["x", True, [1]])
+def test_parse_report_requires_numbers(key: str, bad: object) -> None:
+    with pytest.raises(SnapshotValidationError) as excinfo:
+        ed.parse_report(_payload({"instrument": "nvda", key: bad}))
+    assert excinfo.value.field == f"email_digest.instruments[0].{key}"
+    assert excinfo.value.detail == "必须是数字或 null"
+
+
+@pytest.mark.parametrize("key", ["data_gaps", "swing_hits", "notes"])
+@pytest.mark.parametrize("bad", ["x", [1], {}])
+def test_parse_report_requires_text_lists(key: str, bad: object) -> None:
+    with pytest.raises(SnapshotValidationError) as excinfo:
+        ed.parse_report(_payload({"instrument": "nvda", key: bad}))
+    assert excinfo.value.field == f"email_digest.instruments[0].{key}"
+    assert excinfo.value.detail == "必须是字符串数组"
+
+
+@pytest.mark.parametrize("bad", ["x", [], 3])
+def test_parse_report_rejects_non_mapping_reasoning(bad: object) -> None:
+    with pytest.raises(SnapshotValidationError) as excinfo:
+        ed.parse_report(_payload({"instrument": "nvda", "reasoning": bad}))
+    assert excinfo.value.field == "email_digest.instruments[0].reasoning"
+    assert excinfo.value.detail == "必须是 JSON 对象或 null"
+
+
+@pytest.mark.parametrize("bad", [{"layer_0_trend": 5}, {1: "UP"}])
+def test_parse_report_rejects_non_string_reasoning_entries(
+    bad: dict[object, object],
+) -> None:
+    with pytest.raises(SnapshotValidationError) as excinfo:
+        ed.parse_report(_payload({"instrument": "nvda", "reasoning": bad}))
+    assert excinfo.value.field == "email_digest.instruments[0].reasoning"
+    assert excinfo.value.detail == "键和值都必须是字符串"
+
+
+def test_parse_report_reasoning_keeps_declared_order() -> None:
+    (row,) = ed.parse_report(
+        _payload(
+            {
+                "instrument": "nvda",
+                "reasoning": {"layer_5_odds": "1.842", "layer_0_trend": "UP"},
+            }
+        )
+    )
+
+    assert row.reasoning == (("layer_5_odds", "1.842"), ("layer_0_trend", "UP"))
+
+
+@pytest.mark.parametrize("bad", ["x", [], 3])
+def test_parse_report_rejects_non_mapping_model(bad: object) -> None:
+    with pytest.raises(SnapshotValidationError) as excinfo:
+        ed.parse_report(_payload({"instrument": "nvda", "model": bad}))
+    assert excinfo.value.field == "email_digest.instruments[0].model"
+    assert excinfo.value.detail == "必须是 JSON 对象或 null"
+
+
+@pytest.mark.parametrize("key", ["reward_risk", "win_rate", "kelly_fraction"])
+def test_parse_report_rejects_bad_model_numbers(key: str) -> None:
+    with pytest.raises(SnapshotValidationError) as excinfo:
+        ed.parse_report(_payload({"instrument": "nvda", "model": {key: "x"}}))
+    assert excinfo.value.field == f"email_digest.instruments[0].model.{key}"
+    assert excinfo.value.detail == "必须是数字或 null"
+
+
+def test_parse_report_missing_model_fields_are_none() -> None:
+    (row,) = ed.parse_report(
+        _payload({"instrument": "nvda", "model": {"reward_risk": 1.5}})
+    )
+
+    assert row.model == SetupModel(reward_risk=1.5)
+
+
+# ------------------------------------------------------------------- tier_counts
+
+
+def test_tier_counts_orders_all_five_tiers() -> None:
+    need_confirm = {**ROW, "instrument": "msft", "gate_status": "NEED_CONFIRM"}
+    rows = ed.parse_report(
+        _payload(ROW, TRADE_ROW, NO_TRADE_ROW, ERROR_ROW, need_confirm, TRADE_ROW)
+    )
+
+    assert ed.tier_counts(rows) == (
+        ("TRADE", 2),
+        ("NEED_CONFIRM", 1),
+        ("WAIT", 1),
+        ("NO_TRADE", 1),
+        ("ERROR", 1),
+    )
+
+
+def test_tier_counts_empty_rows_are_all_zero() -> None:
+    assert ed.tier_counts(()) == (
+        ("TRADE", 0),
+        ("NEED_CONFIRM", 0),
+        ("WAIT", 0),
+        ("NO_TRADE", 0),
+        ("ERROR", 0),
+    )
+
+
+# ----------------------------------------------------------------- render_digest
+
+
+def test_render_digest_subject_and_body_verbatim() -> None:
+    rows = ed.parse_report(_payload(ROW, TRADE_ROW, NO_TRADE_ROW, ERROR_ROW))
+
+    subject, body = ed.render_digest(rows, now=NOW)
+
+    assert subject == (
+        "[Structure_Sentinel] 十层分析 2026-12-21 08:50（北京）· "
+        "TRADE 1 / NEED_CONFIRM 0 / WAIT 1 / NO_TRADE 1 / ERROR 1"
+    )
+    assert body == "\n".join(
+        [
+            "Structure_Sentinel 十层分析",
+            "生成时间（UTC）：2026-12-21T00:50:30Z",
+            "生成时间（北京）：2026-12-21 08:50",
+            "",
+            "概览：TRADE 1 / NEED_CONFIRM 0 / WAIT 1 / NO_TRADE 1 / ERROR 1",
+            "",
+            "重点（TRADE / NEED_CONFIRM / WAIT）：",
+            "### nvda（US_STOCK · NVDA）· WAIT · WAIT_CONFIRMATION / LONG",
+            "- 理由：确认信号不足（等人工确认）",
+            "- 入场 140 / 止损 132 / 目标 152",
+            "- R:R 1.50（风险 5.71% · 目标 8.57%）",
+            "- 仓位 10.00% / 杠杆 2x / 置信度 0.62",
+            "- 参考模型：盈亏比 1.50 ｜ 保本胜率 40.0% ｜ 几何参考胜率 42.0% ｜ "
+            "止损概率 58.0% ｜ 期望 +0.05R ｜ 期望幅度 +0.30% ｜ "
+            "满 Kelly 2.0%（半 Kelly 1.0%）",
+            "- 闸门 APPROVE：APPROVED",
+            "- 缺失层：macro",
+            "- 波段命中：DONCHIAN_BREAKOUT/long",
+            "- 逐层：",
+            "  - L0 趋势：上升趋势",
+            "  - L0.5 市况：—（未评估）",
+            "  - L2 事件定价：—（未评估）",
+            "  - L3 燃料不对称：—（未评估）",
+            "  - L3.5 基本面锚定：—（未评估）",
+            "  - L3.6 脆弱性：—（未评估）",
+            "  - L4 资金面：—（未评估）",
+            "  - L5 赔率比：1.842 ≥ 门槛 1.5（通过）",
+            "  - L5 观察预警：观察预警 0 条",
+            "  - L6 确认信号：未通过（L6_NOT_CONFIRMED：确认信号不足（等人工确认））",
+            "  - L7 仓位：—（未评估）",
+            "  - L8 出场：—（未评估）",
+            "  - L9 纪律：—（未评估）",
+            "  - L10 尾部风险：—（未评估）",
+            "  - L11 组合：—（未评估）",
+            "- 备注：l2",
+            "",
+            "### rebar（COMMODITY · RB）· TRADE · TRADE / SHORT",
+            "- 理由：-",
+            "- 入场 3100 / 止损 3160 / 目标 2980",
+            "- R:R 2.00（风险 1.94% · 目标 3.87%）",
+            "- 仓位 25.00% / 杠杆 1x / 置信度 0.71",
+            "- 参考模型：盈亏比 2.00",
+            "- 闸门 APPROVE：APPROVED",
+            "- 缺失层：capital",
+            "- 波段命中：-",
+            "- 逐层：",
+            "  - L0 趋势：上升趋势（降级：这次没看宏观）",
+            "  - L0.5 市况：—（未评估）",
+            "  - L2 事件定价：—（未评估）",
+            "  - L3 燃料不对称：—（未评估）",
+            "  - L3.5 基本面锚定：—（未评估）",
+            "  - L3.6 脆弱性：—（未评估）",
+            "  - L4 资金面：—（未评估）",
+            "  - L5 赔率比：0.900 < 门槛 1.5（不通过）",
+            "  - L5 观察预警：—（未评估）",
+            "  - L6 确认信号：—（未评估）",
+            "  - L7 仓位：—（未评估）",
+            "  - L8 出场：—（未评估）",
+            "  - L9 纪律：—（未评估）",
+            "  - L10 尾部风险：—（未评估）",
+            "  - L11 组合：组合缩放 0.60（PORTFOLIO_TOTAL_RISK）",
+            "- 备注：商品期货：只认主力连续",
+            "",
+            "其余（NO_TRADE / ERROR）：",
+            "- btc（CRYPTO · BTCUSDT）· NO_TRADE · NO_TRADE / - · 原因 趋势不确认 · "
+            "闸门 APPROVE · 缺失层 macro, events, capital, fragility · 错误 -",
+            "- gold（METAL · XAUUSD）· ERROR · - / - · 原因 - · 闸门 - · 缺失层 - · "
+            "错误 DataSourceError: HTTP 500",
+            "",
+            "口径与免责：",
+            *(f"- {note}" for note in WATCHLIST_NOTES),
+            f"- {ed.MODEL_DISCLAIMER}",
+        ]
+    )
+
+
+def test_render_digest_marks_empty_sections() -> None:
+    _, only_rest = ed.render_digest(ed.parse_report(_payload(NO_TRADE_ROW)), now=NOW)
+    _, only_focus = ed.render_digest(ed.parse_report(_payload(TRADE_ROW)), now=NOW)
+
+    assert (
+        "重点（TRADE / NEED_CONFIRM / WAIT）：\n- （无）\n\n其余（NO_TRADE / ERROR）："
+        in (only_rest)
+    )
+    assert "其余（NO_TRADE / ERROR）：\n- （无）\n\n口径与免责：" in only_focus
+
+
+def test_render_digest_renders_dashes_for_missing_numbers() -> None:
+    """重点档里价位 / R:R / 仓位 / 杠杆 / 置信度全缺 → 全部渲染成 ``-``（不抛错、不填 0）。"""
+    empty = {
+        **ROW,
+        "instrument": "gold",
+        "entry": None,
+        "stop_loss": None,
+        "take_profit": None,
+        "reward_risk": None,
+        "risk_pct": None,
+        "reward_pct": None,
+        "position_size_pct": None,
+        "leverage": None,
+        "confidence": None,
+    }
+
+    _, body = ed.render_digest(ed.parse_report(_payload(empty)), now=NOW)
+
+    assert "- 入场 - / 止损 - / 目标 -" in body
+    assert "- R:R -（风险 - · 目标 -）" in body
+    assert "- 仓位 - / 杠杆 - / 置信度 -" in body
+
+
+def test_render_digest_converts_utc_to_beijing() -> None:
+    _, body = ed.render_digest((), now=datetime(2026, 12, 21, 16, 50, tzinfo=CST))
+
+    assert "生成时间（UTC）：2026-12-21T08:50:00Z" in body
+    assert "生成时间（北京）：2026-12-21 16:50" in body
+
+
+def test_render_digest_model_line_when_model_missing() -> None:
+    """参考模型缺失（旧日报 / 无价位）→ 明说算不出，不编数。"""
+    row = {key: value for key, value in ROW.items() if key != "model"}
+
+    _, body = ed.render_digest(ed.parse_report(_payload(row)), now=NOW)
+
+    assert "- 参考模型：-（缺价位，算不出）" in body
+
+
+# ---------------------------------------------------------------- 时段调度 / 状态
+
+
+def test_fixture_now_is_monday_slot_in_beijing() -> None:
+    """NOW = 周一 00:50:30 UTC = 周一 08:50:30 北京 → 落在 08:50 这个 slot 里。"""
+    assert ed.slot_of(NOW) == _local(SLOT)
+    assert ed.next_slot(NOW) == _local("2026-12-21T09:50:00+08:00")
+
+
+@pytest.mark.parametrize(
+    ("now", "expected"),
+    [
+        ("2026-12-21T08:50:00+08:00", "2026-12-21T08:50:00+08:00"),
+        ("2026-12-21T08:50:30+08:00", "2026-12-21T08:50:00+08:00"),
+        ("2026-12-21T08:50:59.500000+08:00", "2026-12-21T08:50:00+08:00"),
+        ("2026-12-21T09:50:59+08:00", "2026-12-21T09:50:00+08:00"),
+        ("2026-12-21T23:50:00+08:00", "2026-12-21T23:50:00+08:00"),
+        ("2026-12-25T23:50:00+08:00", "2026-12-25T23:50:00+08:00"),
+        ("2026-12-21T00:50:00+00:00", "2026-12-21T08:50:00+08:00"),
+        ("2026-12-21T08:49:59+08:00", None),
+        ("2026-12-21T07:50:00+08:00", None),
+        ("2026-12-21T00:50:00+08:00", None),
+        ("2026-12-26T10:50:00+08:00", None),
+        ("2026-12-27T10:50:00+08:00", None),
+    ],
+)
+def test_slot_of(now: str, expected: str | None) -> None:
+    result = ed.slot_of(datetime.fromisoformat(now))
+
+    assert (None if result is None else result.isoformat()) == expected
+
+
+@pytest.mark.parametrize(
+    ("now", "expected"),
+    [
+        ("2026-12-21T08:49:59+08:00", "2026-12-21T08:50:00+08:00"),
+        ("2026-12-21T08:50:00+08:00", "2026-12-21T09:50:00+08:00"),
+        ("2026-12-21T08:50:30+08:00", "2026-12-21T09:50:00+08:00"),
+        ("2026-12-21T09:20:00+08:00", "2026-12-21T09:50:00+08:00"),
+        ("2026-12-21T09:20:00.500000+08:00", "2026-12-21T09:50:00+08:00"),
+        ("2026-12-21T23:50:00+08:00", "2026-12-22T08:50:00+08:00"),
+        ("2026-12-25T23:50:00+08:00", "2026-12-28T08:50:00+08:00"),
+        ("2026-12-26T10:00:00+08:00", "2026-12-28T08:50:00+08:00"),
+        ("2026-12-27T23:59:00+08:00", "2026-12-28T08:50:00+08:00"),
+        ("2026-12-21T00:50:00+00:00", "2026-12-21T09:50:00+08:00"),
+    ],
+)
+def test_next_slot(now: str, expected: str) -> None:
+    assert ed.next_slot(datetime.fromisoformat(now)).isoformat() == expected
+
+
+@pytest.mark.parametrize(
+    ("now", "last_slot", "expected"),
+    [
+        ("2026-12-21T08:50:30+08:00", None, True),
+        ("2026-12-21T08:50:30+08:00", SLOT, False),
+        ("2026-12-21T08:50:30+08:00", "2026-12-21T07:50:00+08:00", True),
+        ("2026-12-21T08:49:00+08:00", None, False),
+        ("2026-12-21T00:50:00+08:00", None, False),
+        ("2026-12-26T10:50:00+08:00", None, False),
+    ],
+)
+def test_should_fire(now: str, last_slot: str | None, expected: bool) -> None:
+    assert ed.should_fire(datetime.fromisoformat(now), last_slot) is expected
+
+
+def test_digest_state_round_trip() -> None:
+    text = ed.dump_digest_state(SLOT)
+
+    assert json.loads(text) == {"version": 1, "last_slot": SLOT}
+    assert ed.parse_digest_state(text) == SLOT
+
+
+def test_dump_digest_state_pins_exact_text() -> None:
+    """键序（sort_keys）+ 缩进（indent=2）逐字钉死：状态文件可复现、可 diff。"""
+    assert ed.dump_digest_state(SLOT) == (
+        '{\n  "last_slot": "2026-12-21T08:50:00+08:00",\n  "version": 1\n}'
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "not json",
+        "[]",
+        '{"version": 1}',
+        '{"last_slot": 5}',
+        '{"last_slot": "  "}',
+    ],
+)
+def test_parse_digest_state_rejects_bad_text(text: str) -> None:
+    assert ed.parse_digest_state(text) is None

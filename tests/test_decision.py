@@ -276,7 +276,12 @@ def test_run_decision_uses_adjusted_plan(
 ) -> None:
     """卡 9-2：闸门给出调整副本时，视图数值必须用副本（否则展示与记账两张皮）。"""
     plan = _distinct_plan(make_trade_plan)
-    adjusted = replace(plan, position_size_pct=ADJUSTED_SIZE, leverage=1.0)
+    adjusted = replace(
+        plan,
+        position_size_pct=ADJUSTED_SIZE,
+        leverage=1.0,
+        reasoning={"layer_0_trend": "DOWN"},
+    )
     gate = GateResult(status="APPROVE", reason="RISK_CAPPED", adjusted_plan=adjusted)
     monkeypatch.setattr(app_decision, "run_pipeline", lambda *a, **k: plan)
     monkeypatch.setattr(app_decision, "evaluate_gate", lambda *a, **k: gate)
@@ -292,6 +297,28 @@ def test_run_decision_uses_adjusted_plan(
     assert view.stop_loss == STOP
     assert view.gate_status == "APPROVE"
     assert view.gate_reason == "RISK_CAPPED"
+    # 卡 9-27：逐层留痕也必须来自「可执行计划」（调整副本），不是原始计划
+    assert view.reasoning == (("layer_0_trend", "DOWN"),)
+
+
+def test_run_decision_carries_layer_reasoning(
+    sample_snapshot_path: Path, make_trade_plan: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """卡 9-27：引擎的 ``TradePlan.reasoning`` 原样进视图（有序对），供邮件逐层渲染。"""
+    plan = replace(
+        _distinct_plan(make_trade_plan),
+        reasoning={"layer_0_trend": "UP", "layer_5_odds": "1.842"},
+    )
+    gate = GateResult(status="APPROVE", reason="APPROVED", adjusted_plan=None)
+    monkeypatch.setattr(app_decision, "run_pipeline", lambda *a, **k: plan)
+    monkeypatch.setattr(app_decision, "evaluate_gate", lambda *a, **k: gate)
+    monkeypatch.setattr(app_decision, "adapter_for", lambda *a, **k: _StubAdapter())
+
+    view = run_decision(
+        DecisionRequest(snapshot_path=sample_snapshot_path, clock=lambda: FIXED_NOW)
+    )
+
+    assert view.reasoning == (("layer_0_trend", "UP"), ("layer_5_odds", "1.842"))
 
 
 def test_run_decision_reject_keeps_raw_plan_for_display(
@@ -687,6 +714,23 @@ def test_render_text_is_exact() -> None:
     assert render_text(VIEW) == expected
 
 
+def test_render_text_lists_layers_when_reasoning_present() -> None:
+    """卡 9-27：有逐层留痕时追加「逐层」行；早退层标未通过、后面的层标未评估。"""
+    view = replace(
+        VIEW,
+        reasoning=(("layer_0_trend", "UP"), ("layer_5_alerts", "0")),
+    )
+
+    text = render_text(view)
+
+    assert "逐层      : L0 趋势：上升趋势" in text
+    assert "逐层      : L5 观察预警：观察预警 0 条" in text
+    assert (
+        "逐层      : L5 赔率比：未通过（L5_ODDS_BELOW_THRESHOLD：赔率低于门槛）" in text
+    )
+    assert "逐层      : L6 确认信号：—（未评估）" in text
+
+
 def test_gap_layers_map_every_field_to_a_layer() -> None:
     """每个缺数据项都必须能映射到层号，否则「追到层」就是空话（卡 7-1 §4.4）。"""
     assert gap_layers(("macro", "state", "bars", "events", "capital")) == (
@@ -773,9 +817,11 @@ def test_render_json_is_exact() -> None:
         "data_gaps",
         "notes",
         "direction",
+        "reasoning",
     ]
     assert payload["data_gaps"] == ["macro", "bars"]
     assert payload["notes"] == ["未成交，无需记账"]
+    assert payload["reasoning"] == []
     assert render_json(VIEW).startswith('{\n  "as_of": "2025-12-10T20:30:00Z",')
 
 

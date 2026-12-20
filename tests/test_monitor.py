@@ -598,3 +598,242 @@ def test_main_uses_sys_argv_when_argv_missing(
     )
     assert code == script.EXIT_OK
     assert len(reporter.calls) == ONE
+
+
+# ----------------------------------------------------------- --digest（卡 9-26）
+
+DIGEST_NOW = datetime(
+    2026, 12, 21, 0, 50, 30, tzinfo=timezone.utc
+)  # 周一 08:50:30（北京）
+DIGEST_SLOT = "2026-12-21T08:50:00+08:00"
+NEXT_DELAY = 3570.0  # 08:50:30 → 09:50:00
+
+
+def _digest_state_path(state_dir: Path) -> Path:
+    return state_dir / script.DIGEST_STATE_FILE
+
+
+def _write_digest_state(state_dir: Path, slot: str) -> None:
+    state_dir.mkdir(parents=True, exist_ok=True)
+    _digest_state_path(state_dir).write_text(
+        script.dump_digest_state(slot), encoding="utf-8"
+    )
+
+
+def test_main_digest_once_no_mail_prints_subject(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = script.main(
+        ["--digest", "--once", "--no-mail", "--state-dir", str(tmp_path)],
+        run=_Reporter({"instruments": [_row("nvda", "TRADE")]}),
+        send=_Sender(),
+        clock=lambda: DIGEST_NOW,
+        sleep=lambda _s: None,
+        env={},
+    )
+
+    assert code == script.EXIT_OK
+    assert capsys.readouterr().out == (
+        "[no-mail] [Structure_Sentinel] 十层分析 2026-12-21 08:50（北京）· "
+        "TRADE 1 / NEED_CONFIRM 0 / WAIT 0 / NO_TRADE 0 / ERROR 0\n"
+    )
+    assert not _digest_state_path(tmp_path).exists()
+
+
+def test_main_digest_requires_smtp_env(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = script.main(
+        ["--digest", "--once", "--state-dir", str(tmp_path)],
+        run=_Reporter({"instruments": []}),
+        send=_Sender(),
+        clock=lambda: DIGEST_NOW,
+        sleep=lambda _s: None,
+        env={},
+    )
+
+    captured = capsys.readouterr()
+    assert code == script.EXIT_INPUT_ERROR
+    assert captured.out == ""
+    assert captured.err.strip() == (
+        "缺少环境变量：SMTP_HOST、SMTP_USER、SMTP_PASSWORD、MAIL_TO"
+    )
+
+
+def test_main_digest_sends_and_records_slot(tmp_path: Path) -> None:
+    sender = _Sender()
+    code = script.main(
+        ["--digest", "--once", "--state-dir", str(tmp_path)],
+        run=_Reporter({"instruments": [_row("nvda", "TRADE")]}),
+        send=sender,
+        clock=lambda: DIGEST_NOW,
+        sleep=lambda _s: None,
+        env=_env(),
+    )
+
+    assert code == script.EXIT_OK
+    ((config, subject, body),) = sender.sent
+    assert config.password == SECRET
+    assert subject == (
+        "[Structure_Sentinel] 十层分析 2026-12-21 08:50（北京）· "
+        "TRADE 1 / NEED_CONFIRM 0 / WAIT 0 / NO_TRADE 0 / ERROR 0"
+    )
+    assert "### nvda" in body
+    payload = json.loads(_digest_state_path(tmp_path).read_text(encoding="utf-8"))
+    assert payload == {"version": 1, "last_slot": DIGEST_SLOT}
+
+
+def test_main_digest_skips_slot_already_sent(tmp_path: Path) -> None:
+    _write_digest_state(tmp_path, DIGEST_SLOT)
+    reporter = _Reporter({"instruments": [_row("nvda", "TRADE")]})
+    slept: list[float] = []
+
+    def sleep_with_interrupt(seconds: float) -> None:
+        slept.append(seconds)
+        raise KeyboardInterrupt
+
+    code = script.main(
+        ["--digest", "--state-dir", str(tmp_path)],
+        run=reporter,
+        send=_Sender(),
+        clock=lambda: DIGEST_NOW,
+        sleep=sleep_with_interrupt,
+        env=_env(),
+    )
+
+    assert code == script.EXIT_OK
+    assert reporter.calls == []
+    assert slept == [NEXT_DELAY]
+
+
+def test_main_digest_sleeps_until_next_slot(tmp_path: Path) -> None:
+    reporter = _Reporter({"instruments": [_row("nvda", "TRADE")]})
+    slept: list[float] = []
+
+    def sleep_with_interrupt(seconds: float) -> None:
+        slept.append(seconds)
+        raise KeyboardInterrupt
+
+    code = script.main(
+        ["--digest", "--state-dir", str(tmp_path)],
+        run=reporter,
+        send=_Sender(),
+        clock=lambda: DIGEST_NOW,
+        sleep=sleep_with_interrupt,
+        env=_env(),
+    )
+
+    assert code == script.EXIT_OK
+    assert len(reporter.calls) == ONE
+    assert slept == [NEXT_DELAY]
+
+
+def test_run_digest_round_report_failure_returns_false(tmp_path: Path) -> None:
+    ok, slot = script.run_digest_round(
+        state_dir=tmp_path,
+        instruments=None,
+        config=_config(),
+        run=_Reporter({"instruments": []}, code=1, write=False),
+        send=_Sender(),
+        clock=lambda: DIGEST_NOW,
+    )
+
+    assert (ok, slot) == (False, None)
+
+
+def test_run_digest_round_bad_payload_returns_false(tmp_path: Path) -> None:
+    ok, slot = script.run_digest_round(
+        state_dir=tmp_path,
+        instruments=None,
+        config=_config(),
+        run=_Reporter({"instruments": "x"}),
+        send=_Sender(),
+        clock=lambda: DIGEST_NOW,
+    )
+
+    assert (ok, slot) == (False, None)
+
+
+def test_run_digest_round_send_failure_returns_false(tmp_path: Path) -> None:
+    ok, slot = script.run_digest_round(
+        state_dir=tmp_path,
+        instruments=None,
+        config=_config(),
+        run=_Reporter({"instruments": [_row("nvda", "TRADE")]}),
+        send=_Sender(fail=OSError("smtp down")),
+        clock=lambda: DIGEST_NOW,
+    )
+
+    assert (ok, slot) == (False, None)
+
+
+def test_run_digest_round_no_mail_does_not_record_slot(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ok, slot = script.run_digest_round(
+        state_dir=tmp_path,
+        instruments=None,
+        config=None,
+        run=_Reporter({"instruments": [_row("nvda", "TRADE")]}),
+        send=_Sender(),
+        clock=lambda: DIGEST_NOW,
+    )
+
+    assert (ok, slot) == (True, None)
+    assert capsys.readouterr().out.startswith("[no-mail] ")
+
+
+def test_run_digest_round_outside_window_sends_without_slot(tmp_path: Path) -> None:
+    sender = _Sender()
+    ok, slot = script.run_digest_round(
+        state_dir=tmp_path,
+        instruments=None,
+        config=_config(),
+        run=_Reporter({"instruments": [_row("nvda", "TRADE")]}),
+        send=sender,
+        clock=lambda: NOW,  # 周日 13:00（北京）→ 不在窗口
+    )
+
+    assert (ok, slot) == (True, None)
+    assert len(sender.sent) == ONE
+
+
+def test_main_digest_retries_after_send_failure(tmp_path: Path) -> None:
+    reporter = _Reporter({"instruments": [_row("nvda", "TRADE")]})
+    slept: list[float] = []
+
+    def sleep_then_interrupt(seconds: float) -> None:
+        slept.append(seconds)
+        if len(slept) == TWO_ROUNDS:
+            raise KeyboardInterrupt
+
+    code = script.main(
+        ["--digest", "--interval", str(INTERVAL), "--state-dir", str(tmp_path)],
+        run=reporter,
+        send=_Sender(fail=OSError("smtp down")),
+        clock=lambda: DIGEST_NOW,
+        sleep=sleep_then_interrupt,
+        env=_env(),
+    )
+
+    assert code == script.EXIT_ALL_FAILED
+    assert slept == [INTERVAL, INTERVAL]
+    assert len(reporter.calls) == TWO_ROUNDS
+    assert not _digest_state_path(tmp_path).exists()
+
+
+def test_main_digest_ignores_corrupt_state(tmp_path: Path) -> None:
+    _digest_state_path(tmp_path).write_text("not json", encoding="utf-8")
+    sender = _Sender()
+
+    code = script.main(
+        ["--digest", "--once", "--state-dir", str(tmp_path)],
+        run=_Reporter({"instruments": [_row("nvda", "TRADE")]}),
+        send=sender,
+        clock=lambda: DIGEST_NOW,
+        sleep=lambda _s: None,
+        env=_env(),
+    )
+
+    assert code == script.EXIT_OK
+    assert len(sender.sent) == ONE

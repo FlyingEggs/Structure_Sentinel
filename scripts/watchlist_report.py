@@ -41,6 +41,7 @@ from structure_sentinel.services.adapters.btc import CRYPTO_CONSTRAINTS
 from structure_sentinel.services.backtest_inputs import build_engine_inputs
 from structure_sentinel.services.daily_report import ReportMeta
 from structure_sentinel.services.decision import CRYPTO_ASSET_CLASS
+from structure_sentinel.services.expectancy import model_setup
 from structure_sentinel.services.history import PAGE_LIMIT, FetchRequest, fetch_range
 from structure_sentinel.services.sources.binance import HttpxJsonTransport
 from structure_sentinel.services.sources.coinglass import utc_now
@@ -105,6 +106,7 @@ class DecisionOutcome:
     data_gaps: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
     error: str | None = None
+    reasoning: tuple[tuple[str, str], ...] = ()
 
 
 Decider = Callable[[str], DecisionOutcome]
@@ -151,6 +153,7 @@ def decide_live(
         gate_reason=view.gate_reason,
         data_gaps=view.data_gaps,
         notes=view.notes,
+        reasoning=view.reasoning,
     )
 
 
@@ -193,6 +196,7 @@ def decide_crypto_proxy(
         gate_reason=gate.reason,
         data_gaps=PROXY_GAPS,
         notes=PROXY_NOTES,
+        reasoning=tuple(executable.reasoning.items()),
     )
 
 
@@ -316,6 +320,14 @@ def build_row(
     params = get_params(instrument)
     outcome = decide(instrument)
     reward = risk_reward(outcome.entry, outcome.stop_loss, outcome.take_profit)
+    model = model_setup(
+        outcome.entry,
+        outcome.stop_loss,
+        outcome.take_profit,
+        outcome.direction,
+        risk_pct=reward.risk_pct,
+        reward_pct=reward.reward_pct,
+    )
     try:
         hits = swing(params.asset_class, params.symbol, bars)
     except (DataSourceError, SnapshotValidationError, OSError, ValueError) as exc:
@@ -343,6 +355,8 @@ def build_row(
         swing_hits=hits,
         notes=outcome.notes,
         error=outcome.error,
+        reasoning=outcome.reasoning,
+        model=model,
     )
 
 
