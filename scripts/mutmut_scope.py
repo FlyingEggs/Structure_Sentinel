@@ -585,6 +585,11 @@ BATCHES: dict[str, Batch] = {
         sources=(f"{SRC}/services/swing_setups.py",),
         tests=("tests/test_swing_setups.py",),
     ),
+    # 卡 9-14：每日分析与策略日报（解析 / 汇总 / 波段行 / 渲染的纯函数层）
+    "batch49": Batch(
+        sources=(f"{SRC}/services/daily_report.py",),
+        tests=("tests/test_services_daily_report.py",),
+    ),
 }
 
 
