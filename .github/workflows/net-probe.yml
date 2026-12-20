@@ -1,0 +1,60 @@
+name: Net probe (GitHub runner reachability)
+
+# 为什么存在（卡 9-16）：每日自动日报（卡 9-18）打算跑在 GitHub 托管 runner（美国）上，
+# 而 runner 对国内源（东财/腾讯/新浪）与 CBOE / Binance vision / CoinLore / FRED 的可达性从未实测。
+# 本工作流在 runner 上各发一次 GET（12s 超时、不重试），把 status/耗时/字节/head 推到孤儿分支
+# `data/probe`（不进 main、不触发 CI），结论写进卡 9-16 §7，作为卡 9-18 的排期依据。
+#
+# 注意：schedule / workflow_dispatch 只在默认分支生效 —— 分支内用 push 触发自测（9-12 同款）。
+on:
+  push:
+    paths:
+      - ".github/workflows/net-probe.yml"
+      - "scripts/probe_sources.py"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: net-probe
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --all-extras --dev
+
+      - name: Probe sources
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+        run: uv run python scripts/probe_sources.py --out /tmp/probe/latest.json
+
+      - name: Publish to data/probe branch
+        run: |
+          set -euo pipefail
+          mkdir -p probe
+          cp /tmp/probe/latest.json probe/latest.json
+          git config user.email "actions@github.com"
+          git config user.name "github-actions"
+          git checkout --orphan data-probe-publish
+          git rm -rf --cached . >/dev/null
+          git add -f probe/latest.json
+          git commit -m "chore(data): net probe $(date -u +%F)"
+          git push --force origin HEAD:data/probe

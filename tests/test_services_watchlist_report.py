@@ -1,0 +1,302 @@
+"""卡 9-17：`services/watchlist_report.py` —— R:R / 分档 / 富信息渲染（纯函数）。"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from structure_sentinel.services import watchlist_report as wr
+from structure_sentinel.services.daily_report import DISCLAIMER_LINES, ReportMeta
+
+META = ReportMeta(
+    title="全品种十层日报 · 2026-12-20", generated_at="2026-12-21T00:00:00Z"
+)
+ENTRY = 100.0
+STOP = 95.0
+TARGET = 110.0
+EXPECTED_RR = 2.0
+EXPECTED_RISK_PCT = 5.0
+EXPECTED_REWARD_PCT = 10.0
+SIZE = 0.08
+LEVERAGE = 2.0
+CONFIDENCE = 0.72
+# 空报告里「（无）」出现次数：TRADE / NEED_CONFIRM / WAIT 三个空档 + 空的「其余」
+EMPTY_MARKERS = 4
+
+
+def _trade_row() -> wr.InstrumentRow:
+    return wr.InstrumentRow(
+        instrument="nvda",
+        asset_class="US_STOCK",
+        symbol="NVDA",
+        decision="TRADE",
+        direction="LONG",
+        entry=ENTRY,
+        stop_loss=STOP,
+        take_profit=TARGET,
+        reward_risk=EXPECTED_RR,
+        risk_pct=EXPECTED_RISK_PCT,
+        reward_pct=EXPECTED_REWARD_PCT,
+        position_size_pct=SIZE,
+        leverage=LEVERAGE,
+        confidence=CONFIDENCE,
+        gate_status="APPROVE",
+        gate_reason="APPROVED",
+        data_gaps=("macro",),
+        swing_hits=("DONCHIAN_BREAKOUT/LONG",),
+        notes=("l3=volume_profile(proxy)",),
+    )
+
+
+def _wait_row() -> wr.InstrumentRow:
+    return wr.InstrumentRow(
+        instrument="msft",
+        asset_class="US_STOCK",
+        symbol="MSFT",
+        decision="WAIT_CONFIRMATION",
+        direction="NONE",
+        no_trade_reason="L6_NOT_CONFIRMED",
+        gate_status="APPROVE",
+        gate_reason="APPROVED",
+    )
+
+
+def _rest_rows() -> tuple[wr.InstrumentRow, ...]:
+    return (
+        wr.InstrumentRow(
+            instrument="btc",
+            asset_class="CRYPTO",
+            symbol="BTCUSDT",
+            decision="NO_TRADE",
+            direction="NONE",
+            no_trade_reason="L5_ODDS_BELOW_THRESHOLD",
+            gate_status="APPROVE",
+            gate_reason="APPROVED",
+            data_gaps=("macro", "capital"),
+        ),
+        wr.InstrumentRow(
+            instrument="rebar",
+            asset_class="COMMODITY",
+            symbol="RB",
+            error="DataSourceError: exchange.example.test",
+        ),
+    )
+
+
+def _report(rows: tuple[wr.InstrumentRow, ...]) -> wr.WatchlistReport:
+    return wr.WatchlistReport(meta=META, rows=rows)
+
+
+# ------------------------------------------------------------------ risk_reward
+
+
+def test_risk_reward_long_side() -> None:
+    reward = wr.risk_reward(ENTRY, STOP, TARGET)
+    assert reward.reward_risk == pytest.approx(EXPECTED_RR)
+    assert reward.risk_pct == pytest.approx(EXPECTED_RISK_PCT)
+    assert reward.reward_pct == pytest.approx(EXPECTED_REWARD_PCT)
+
+
+def test_risk_reward_accepts_small_positive_entry() -> None:
+    """入场价只要 > 0 就合法（0.5 这类小正价不能被当成 0 拒绝）。"""
+    reward = wr.risk_reward(0.5, 0.4, 0.6)
+    assert reward.reward_risk == pytest.approx(1.0)
+    assert reward.risk_pct == pytest.approx(20.0)
+    assert reward.reward_pct == pytest.approx(20.0)
+
+
+def test_risk_reward_short_side_uses_abs() -> None:
+    """做空：止损在入场上方、目标在下方——幅度与 R:R 都用绝对值。"""
+    reward = wr.risk_reward(100.0, 105.0, 90.0)
+    assert reward.reward_risk == pytest.approx(2.0)
+    assert reward.risk_pct == pytest.approx(5.0)
+    assert reward.reward_pct == pytest.approx(10.0)
+
+
+@pytest.mark.parametrize(
+    ("entry", "stop", "take_profit"),
+    [
+        (None, STOP, TARGET),
+        (ENTRY, None, TARGET),
+        (ENTRY, STOP, None),
+        (0.0, STOP, TARGET),
+        (-1.0, STOP, TARGET),
+        (ENTRY, ENTRY, TARGET),
+    ],
+)
+def test_risk_reward_returns_all_none_when_unusable(
+    entry: float | None, stop: float | None, take_profit: float | None
+) -> None:
+    """缺价 / 非正入场 / 止损等于入场 → 三项全 None（不猜）。"""
+    assert wr.risk_reward(entry, stop, take_profit) == wr.NO_RISK_REWARD
+
+
+# --------------------------------------------------------------------- tier_of
+
+
+@pytest.mark.parametrize(
+    ("row", "expected"),
+    [
+        (wr.InstrumentRow("x", "CRYPTO", "X", error="boom"), wr.TIER_ERROR),
+        (
+            wr.InstrumentRow(
+                "x", "CRYPTO", "X", decision="TRADE", gate_status="APPROVE"
+            ),
+            wr.TIER_TRADE,
+        ),
+        (
+            wr.InstrumentRow(
+                "x", "CRYPTO", "X", decision="TRADE", gate_status="NEED_CONFIRM"
+            ),
+            wr.TIER_TRADE,
+        ),
+        (
+            wr.InstrumentRow(
+                "x", "CRYPTO", "X", decision="NO_TRADE", gate_status="NEED_CONFIRM"
+            ),
+            wr.TIER_NEED_CONFIRM,
+        ),
+        (
+            wr.InstrumentRow("x", "CRYPTO", "X", decision="WAIT_CONFIRMATION"),
+            wr.TIER_WAIT,
+        ),
+        (wr.InstrumentRow("x", "CRYPTO", "X", decision="NO_TRADE"), wr.TIER_NO_TRADE),
+        (wr.InstrumentRow("x", "CRYPTO", "X", decision="WEIRD"), wr.TIER_ERROR),
+    ],
+)
+def test_tier_of_five_buckets(row: wr.InstrumentRow, expected: str) -> None:
+    assert wr.tier_of(row) == expected
+
+
+# ------------------------------------------------------------ render_markdown
+
+
+def test_render_markdown_structure() -> None:
+    report = _report((_trade_row(), _wait_row(), *_rest_rows()))
+    expected = "\n".join(
+        [
+            "# 全品种十层日报 · 2026-12-20",
+            "",
+            "- 生成时间（UTC）：2026-12-21T00:00:00Z",
+            "",
+            "## 一、重点候选（TRADE / NEED_CONFIRM / WAIT）",
+            "",
+            "### TRADE（1）",
+            "",
+            "#### nvda（US_STOCK · NVDA）· TRADE / LONG",
+            "- 理由：-",
+            "- 入场 100 / 止损 95 / 目标 110",
+            "- R:R 2.00（风险 5.00% · 目标 10.00%）",
+            "- 仓位 8.00% / 杠杆 2x / 置信度 0.72",
+            "- 闸门 APPROVE：APPROVED",
+            "- 缺失层：macro",
+            "- 波段命中：DONCHIAN_BREAKOUT/LONG",
+            "- 备注：l3=volume_profile(proxy)",
+            "",
+            "### NEED_CONFIRM（0）",
+            "",
+            wr.EMPTY,
+            "",
+            "### WAIT（1）",
+            "",
+            "#### msft（US_STOCK · MSFT）· WAIT_CONFIRMATION / NONE",
+            "- 理由：L6_NOT_CONFIRMED",
+            "- 入场 - / 止损 - / 目标 -",
+            "- R:R -（风险 - · 目标 -）",
+            "- 仓位 - / 杠杆 - / 置信度 -",
+            "- 闸门 APPROVE：APPROVED",
+            "- 缺失层：-",
+            "- 波段命中：-",
+            "- 备注：-",
+            "",
+            "## 二、其余（NO_TRADE / ERROR）",
+            "",
+            wr.REST_HEADER,
+            wr.REST_RULE,
+            "| btc | CRYPTO | NO_TRADE | NONE | L5_ODDS_BELOW_THRESHOLD | APPROVE "
+            "| macro, capital | - |",
+            "| rebar | COMMODITY | - | - | - | - | - "
+            "| DataSourceError: exchange.example.test |",
+            "",
+            "## 三、口径与免责",
+            "",
+            *(f"- {note}" for note in wr.WATCHLIST_NOTES),
+        ]
+    )
+    assert wr.render_markdown(report) == expected
+
+
+def test_render_markdown_empty_report_marks_every_section() -> None:
+    text = wr.render_markdown(_report(()))
+    assert "### TRADE（0）" in text
+    assert "### NEED_CONFIRM（0）" in text
+    assert "### WAIT（0）" in text
+    assert text.count(wr.EMPTY) == EMPTY_MARKERS
+    assert "## 三、口径与免责" in text
+
+
+def test_render_markdown_escapes_pipes_and_newlines() -> None:
+    row = wr.InstrumentRow(
+        instrument="x|y\nz\rw",
+        asset_class="CRYPTO",
+        symbol="X",
+        decision="NO_TRADE",
+        no_trade_reason="r|1",
+        gate_status="APPROVE",
+        data_gaps=("a\nb", "c"),
+        error="E|1",
+    )
+    text = wr.render_markdown(_report((row,)))
+    assert "| x\\|y z w | CRYPTO | NO_TRADE |" in text
+    assert "r\\|1" in text
+    assert "| a b, c |" in text
+    assert "E\\|1 |" in text
+
+
+def test_watchlist_notes_keep_disclaimer_and_futures_note() -> None:
+    assert wr.WATCHLIST_NOTES[: len(DISCLAIMER_LINES)] == DISCLAIMER_LINES
+    assert "主力连续" in wr.WATCHLIST_NOTES[-1]
+    assert "换月" in wr.WATCHLIST_NOTES[-1]
+
+
+# ---------------------------------------------------------------- render_json
+
+
+def test_render_json_round_trip() -> None:
+    report = _report((_trade_row(), *_rest_rows()))
+    text = wr.render_json(report)
+    payload = json.loads(text)
+    assert payload["meta"] == {"title": META.title, "generated_at": META.generated_at}
+    assert payload["notes"] == list(wr.WATCHLIST_NOTES)
+    first = payload["instruments"][0]
+    assert first == {
+        "tier": "TRADE",
+        "instrument": "nvda",
+        "asset_class": "US_STOCK",
+        "symbol": "NVDA",
+        "decision": "TRADE",
+        "direction": "LONG",
+        "no_trade_reason": None,
+        "entry": ENTRY,
+        "stop_loss": STOP,
+        "take_profit": TARGET,
+        "reward_risk": EXPECTED_RR,
+        "risk_pct": EXPECTED_RISK_PCT,
+        "reward_pct": EXPECTED_REWARD_PCT,
+        "position_size_pct": SIZE,
+        "leverage": LEVERAGE,
+        "confidence": CONFIDENCE,
+        "gate_status": "APPROVE",
+        "gate_reason": "APPROVED",
+        "data_gaps": ["macro"],
+        "swing_hits": ["DONCHIAN_BREAKOUT/LONG"],
+        "notes": ["l3=volume_profile(proxy)"],
+        "error": None,
+    }
+    assert payload["instruments"][1]["tier"] == "NO_TRADE"
+    assert payload["instruments"][2]["tier"] == "ERROR"
+    assert (
+        payload["instruments"][2]["error"] == "DataSourceError: exchange.example.test"
+    )
+    assert text == json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True)

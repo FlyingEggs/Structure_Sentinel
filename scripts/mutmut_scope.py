@@ -590,6 +590,11 @@ BATCHES: dict[str, Batch] = {
         sources=(f"{SRC}/services/daily_report.py",),
         tests=("tests/test_services_daily_report.py",),
     ),
+    # 卡 9-17：全品种十层日报 v2（R:R / 分档 / 富信息渲染的纯函数层）
+    "batch50": Batch(
+        sources=(f"{SRC}/services/watchlist_report.py",),
+        tests=("tests/test_services_watchlist_report.py",),
+    ),
 }
 
 

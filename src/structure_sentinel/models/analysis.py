@@ -169,3 +169,5 @@ class DecisionView:
     gate_reason: str
     data_gaps: tuple[str, ...]
     notes: tuple[str, ...]
+    # 卡 9-17 D9：方向（``LONG``/``SHORT``/``NONE``）；带默认值保持旧构造点与旧输出逐字兼容
+    direction: str = "-"

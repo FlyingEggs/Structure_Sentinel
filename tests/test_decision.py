@@ -258,6 +258,7 @@ def test_run_decision_maps_every_field(
     assert view.as_of == plan.timestamp
     assert view.symbol == plan.symbol
     assert view.decision == "TRADE"
+    assert view.direction == "SHORT"
     assert view.no_trade_reason is None
     assert view.entry_price == ENTRY
     assert view.stop_loss == STOP
@@ -771,6 +772,7 @@ def test_render_json_is_exact() -> None:
         "gate_reason",
         "data_gaps",
         "notes",
+        "direction",
     ]
     assert payload["data_gaps"] == ["macro", "bars"]
     assert payload["notes"] == ["未成交，无需记账"]
