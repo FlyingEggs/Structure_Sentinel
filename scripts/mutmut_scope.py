@@ -605,6 +605,11 @@ BATCHES: dict[str, Batch] = {
         sources=(f"{SRC}/services/seasonality.py",),
         tests=("tests/test_services_seasonality.py",),
     ),
+    # 卡 9-22：实时监控提醒（tier 跃迁 / 邮件渲染 / 状态读写的纯函数层）
+    "batch53": Batch(
+        sources=(f"{SRC}/services/alerting.py",),
+        tests=("tests/test_services_alerting.py",),
+    ),
 }
 
 
