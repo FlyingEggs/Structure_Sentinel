@@ -1,0 +1,75 @@
+name: Nasdaq mirror (external probe)
+
+# 为什么存在（卡 9-12）：api.nasdaq.com（screener / analyst / quote）在本机是 ReadTimeout（卡 8-4），
+# 但 GitHub 托管 runner（美国）可达；8-16 的 FINRA 镜像工作流已证明「runner 取数 → 孤儿数据分支 → 本机读 raw」
+# 这条路可行。本工作流先把候选端点**原样落盘**（含状态码），解析留给后续卡。
+#
+# 注意：schedule / workflow_dispatch 只在默认分支生效（8-16 先例）——本工作流另有 push 触发，便于分支内自测。
+on:
+  push:
+    paths:
+      - ".github/workflows/nasdaq-mirror.yml"
+  workflow_dispatch: {}
+  schedule:
+    - cron: "30 13 * * 1-5" # 工作日 13:30 UTC
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nasdaq-mirror
+  cancel-in-progress: true
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      UA: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Fetch endpoints (curl, record status)
+        run: |
+          set -uo pipefail
+          out=mirror/nasdaq
+          mkdir -p "$out"
+          : > "$out/manifest.tsv"
+          fetch() {
+            local name="$1" url="$2" code size
+            code=$(curl -sS --max-time 40 -o "$out/$name" -w '%{http_code}' \
+              -H "User-Agent: $UA" \
+              -H 'Accept: application/json, text/plain, */*' \
+              -H 'Accept-Language: en-US,en;q=0.9' \
+              -H 'Origin: https://www.nasdaq.com' \
+              -H 'Referer: https://www.nasdaq.com/' \
+              "$url" 2>/dev/null || echo '000')
+            size=$(wc -c < "$out/$name" 2>/dev/null || echo 0)
+            printf '%s\t%s\t%s\t%s\n' "$name" "$code" "$size" "$url" >> "$out/manifest.tsv"
+          }
+          fetch screener.json "https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=25&offset=0&download=true&sortColumn=marketCap&sortOrder=desc"
+          for sym in NVDA TSLA MSFT AAPL; do
+            fetch "${sym}_targetprice.json" "https://api.nasdaq.com/api/analyst/${sym}/targetprice"
+            fetch "${sym}_earnings_forecast.json" "https://api.nasdaq.com/api/analyst/${sym}/earnings-forecast"
+            fetch "${sym}_summary.json" "https://api.nasdaq.com/api/quote/${sym}/summary?assetclass=stocks"
+          done
+          code=$(curl -sS --max-time 40 -o "$out/yahoo_nvda_earningsTrend.json" -w '%{http_code}' \
+            -H "User-Agent: $UA" -H 'Accept: application/json' \
+            "https://query2.finance.yahoo.com/v10/finance/quoteSummary/NVDA?modules=earningsTrend,financialData" \
+            2>/dev/null || echo '000')
+          printf 'yahoo_nvda_earningsTrend.json\t%s\t%s\t%s\n' \
+            "$code" "$(wc -c < "$out/yahoo_nvda_earningsTrend.json" 2>/dev/null || echo 0)" \
+            "https://query2.finance.yahoo.com/v10/finance/quoteSummary" >> "$out/manifest.tsv"
+          cat "$out/manifest.tsv"
+
+      - name: Publish to data/nasdaq branch
+        run: |
+          set -euo pipefail
+          git config user.email "actions@github.com"
+          git config user.name "github-actions"
+          git checkout --orphan data-nasdaq-publish
+          git rm -rf --cached . >/dev/null
+          git add -f mirror/nasdaq
+          git commit -m "chore(data): nasdaq mirror $(date -u +%F)"
+          git push --force origin HEAD:data/nasdaq
