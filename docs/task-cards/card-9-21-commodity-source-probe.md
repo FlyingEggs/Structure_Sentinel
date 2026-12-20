@@ -123,3 +123,20 @@
 - 本卡**未加 workflow**；9-16 的 9 项清单**不含**商品源 ⇒ runner 侧**无对照数据**（不猜、不写「应与本机相同」）；
 - 时间维度的分歧已记录：9-13 当时本机对 `www.shfe.com.cn` 是 **SSL 证书校验失败**，本次（2026-12-20 09:07Z）
   `https://www.shfe.com.cn/` **200** ⇒ 以本次为准并保留旧记录；`www.dce.com.cn` **412 两次一致**。
+
+## 8. 修订记录（2026-12-20 二次调研 → 由卡 9-23 / 9-24 / 9-25 落地）
+
+> 本卡 §7 的判定是**当时（09:07Z）**按 6 类候选 URL 跑出来的；二次调研（GitHub `akfamily/akshare` 源码 +
+> 交易所官网 + 本机复测）发现多条 BLOCKED 是**候选 URL / 报表名 / 合约月份选错**，不是源不可用。
+> 正式结论以卡 9-23（席位）、9-24（全合约/期限结构）、9-25（库存）为准。
+
+| 类 | 本卡 §7 原判 | 二次调研复核（2026-12-20） |
+|---|---|---|
+| `sina_quote` | 可接入 | **不变**（200，GBK 正常解码） |
+| `multi_month` | BLOCKED（符号不存在） | **误判：候选月份过期** —— 活跃月份是 `RB2701/2703/2705…`（实测 13 个合约）；改用 `qihuohangqing.js` 的 mark（螺纹钢 = `lwg_qh`）+ `getHQFuturesData` → **200**（卡 9-24） |
+| `eastmoney_seats` | BLOCKED（报表名不存在） | 结论不变：东财 datacenter **没有**期货持仓排名报表（6 个 `RPT_FUTU_*` 候选名全 `code 9501`）→ 改为**新浪龙虎榜** `vFutures_Positions_cjcc.php`（**200**，卡 9-23） |
+| `exchange_rank` | SHFE 200 / DCE·CZCE 412 | SHFE `pm20261218.dat` 实测 **200**（JSON `o_cursor`，卡 9-23）；DCE `memberDealPosi/batchDownload` POST 仍 **412**（瑞数反爬）；CZCE `FutureDataHolding.xlsx` 静态文件本机 **200**（xlsx 解析另卡） |
+| `warehouse_receipt` | 全部 BLOCKED | SHFE 旧 `.dat` 确于 2025-11-18 下线（404）→ 新版网页 `stockdata/dailystock_{date}/ZH/all.html` **200**；CZCE `FutureDataWhsheet.xlsx` **200**；DCE `wbillWeeklyQuotes` POST 仍 412；**绕行**：东财 `RPT_FUTU_STOCKDATA` **200**（卡 9-25） |
+| `eastmoney_kline` | BLOCKED（RemoteProtocolError） | 结论不变：带 akshare 的 `ut/forcect/iscca` 参数复测仍断连；`push2` 行情同样断 |
+
+附：合约列表 / 期限结构现成方案见卡 9-24；库存（供给端）现成方案见卡 9-25。

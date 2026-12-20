@@ -610,6 +610,17 @@ BATCHES: dict[str, Batch] = {
         sources=(f"{SRC}/services/alerting.py",),
         tests=("tests/test_services_alerting.py",),
     ),
+    # 卡 9-23：商品席位真源（新浪龙虎榜 HTML + SHFE 持仓排名 JSON → 统一 seats[]）
+    "batch54": Batch(
+        sources=(
+            f"{SRC}/services/sources/sina_positions.py",
+            f"{SRC}/services/sources/shfe.py",
+        ),
+        tests=(
+            "tests/test_sources_sina_positions.py",
+            "tests/test_sources_shfe.py",
+        ),
+    ),
 }
 
 
