@@ -459,8 +459,49 @@ def test_blocked_plans_keep_identity(case: str) -> None:
     assert plan.direction == "NONE"
     assert plan.confidence == pytest.approx(0.0)
     assert plan.order_type == "LIMIT"
-    assert plan.reasoning == {}
     assert plan.entry_price is None and plan.stop_loss is None
+    # 卡 9-27：早退也要逐层留痕（只含已评估层，不给没走到的层补假值）
+    assert "layer_0_trend" in plan.reasoning
+    assert "layer_7_position" not in plan.reasoning
+
+
+def test_early_exit_reasoning_keeps_only_evaluated_layers() -> None:
+    """卡 9-27：早退 reasoning 逐层累积——预检早退只有 L0/L0.5/L2，L5 早退多出 L3~L5 预警数。"""
+    head_inp, head_params, head_thresholds = BLOCK_CASES["quality"]()
+    head = run_pipeline(head_inp, head_params, head_thresholds)
+    assert head.reasoning == {
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_0_5_state": "SKIPPED",
+        "layer_2_event": "NO_EVENT",
+    }
+
+    mid_inp, mid_params, mid_thresholds = BLOCK_CASES["bias"]()
+    mid = run_pipeline(mid_inp, mid_params, mid_thresholds)
+    assert mid.reasoning == {
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_0_5_state": "SKIPPED",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_fuel": "unknown",
+        "layer_3_6_fragility": "SKIPPED|NO_INPUT",
+        "layer_4_capital": "NO_FLOW",
+        "layer_5_alerts": "0",
+    }
+
+    wait_inp, wait_params, wait_thresholds = BLOCK_CASES["confirm"]()
+    wait = run_pipeline(wait_inp, wait_params, wait_thresholds)
+    assert wait.decision == "WAIT_CONFIRMATION"
+    assert wait.reasoning == {
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_0_5_state": "SKIPPED",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_fuel": "down_side_heavy",
+        "layer_3_6_fragility": "SKIPPED|NO_INPUT",
+        "layer_4_capital": "NO_FLOW",
+        "layer_5_alerts": "0",
+        "layer_3_5_anchor": "UNKNOWN",
+        "layer_5_odds": "4.000",
+        "layer_6_confirmation": "INSUFFICIENT_BARS",
+    }
 
 
 def test_long_side_path_mirrors_short() -> None:
@@ -638,6 +679,9 @@ def test_discipline_blocks_with_l9_reason() -> None:
     assert plan.no_trade_reason == "L9_TRADES_LIMIT"
     assert plan.symbol == BTC_PARAMS.symbol
     assert plan.timestamp == AS_OF
+    # 卡 9-27：L9 早退时也带着 L0~L6 的逐层留痕（L7 及之后没评估，不补假值）
+    assert plan.reasoning["layer_6_confirmation"] == "VOLUME_EXPANSION,RETEST_HELD"
+    assert "layer_7_position" not in plan.reasoning
 
 
 def test_cooldown_blocks_via_pipeline() -> None:
@@ -1016,7 +1060,9 @@ def test_anchor_conflict_blocks_trade_through_pipeline() -> None:
 
     assert blocked.decision == "NO_TRADE"
     assert blocked.no_trade_reason == "L5_ODDS_BELOW_THRESHOLD"
-    assert blocked.reasoning == {}
+    # 卡 9-27：L5 早退仍留着 L0~L5（预警数）；L5 赔率 / L6 需要方向与确认 → 不补假值
+    assert blocked.reasoning["layer_3_fuel"] == "down_side_heavy"
+    assert "layer_5_odds" not in blocked.reasoning
 
 
 def test_anchor_verdict_uses_passed_thresholds() -> None:

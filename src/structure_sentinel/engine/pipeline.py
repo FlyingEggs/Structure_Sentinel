@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import datetime, timedelta
 
@@ -32,6 +33,7 @@ from structure_sentinel.engine.layers.tail_risk import evaluate_tail_risk
 from structure_sentinel.engine.layers.trend import evaluate_trend
 from structure_sentinel.models.analysis import (
     AnchorStatus,
+    FlowVerdict,
     FuelStructure,
     OddsInputs,
     OddsView,
@@ -101,7 +103,12 @@ def run_pipeline(
 
     precheck = _precheck(inp, params, thresholds, event)
     if precheck is not None:
-        return _blocked(precheck, symbol=symbol, timestamp=timestamp)
+        return _blocked(
+            precheck,
+            symbol=symbol,
+            timestamp=timestamp,
+            reasoning=_head_reasoning(trend, state, event),
+        )
 
     fuel = analyze_fuel(
         inp.market.zones,
@@ -137,21 +144,45 @@ def run_pipeline(
         anchor=inp.fundamental_anchor,
     )
     if isinstance(resolved, str):
-        return _blocked(resolved, symbol=symbol, timestamp=timestamp)
+        return _blocked(
+            resolved,
+            symbol=symbol,
+            timestamp=timestamp,
+            reasoning=_mid_reasoning(
+                trend, state, event, odds=odds, flow=flow, fragility=fragility
+            ),
+        )
     direction, odds_ratio = resolved
     # 卡 8-7：L3.5 锚定校验——只影响 L5 门槛与 L7 仓位乘数，不做方向否决
     anchor_verdict = evaluate_anchor(direction, inp.fundamental_anchor, thresholds)
 
     confirmation = evaluate_confirmation(inp.bars, inp.market.price, thresholds)
+    # 卡 9-27：L6 之前（含 L6）的逐层标签先攒好——早退（L6/L9/L8）也要能审计
+    reasoning = {
+        **_mid_reasoning(
+            trend, state, event, odds=odds, flow=flow, fragility=fragility
+        ),
+        "layer_3_5_anchor": anchor_verdict.status,
+        "layer_5_odds": f"{odds_ratio:.3f}",
+        "layer_6_confirmation": ",".join(confirmation.signals),
+    }
     if not confirmation.confirmed:
-        return _waiting("L6_NOT_CONFIRMED", symbol=symbol, timestamp=timestamp)
+        return _waiting(
+            "L6_NOT_CONFIRMED",
+            symbol=symbol,
+            timestamp=timestamp,
+            reasoning=reasoning,
+        )
 
     discipline_reason: str | None = None
     if trade_state is not None and now is not None:
         discipline = check_discipline(trade_state, params, now=now)
         if not discipline.allowed:
             return _blocked(
-                f"L9_{discipline.reason}", symbol=symbol, timestamp=timestamp
+                f"L9_{discipline.reason}",
+                symbol=symbol,
+                timestamp=timestamp,
+                reasoning=reasoning,
             )
         discipline_reason = "OK"
 
@@ -178,7 +209,9 @@ def run_pipeline(
     # 止盈取最近燃料区、止损固定 2%，两者之间原本没有任何比较。
     exit_gate = _exit_gate(inp.market.price, exits, thresholds)
     if exit_gate is not None:
-        return _blocked(exit_gate, symbol=symbol, timestamp=timestamp)
+        return _blocked(
+            exit_gate, symbol=symbol, timestamp=timestamp, reasoning=reasoning
+        )
 
     position = size_position(
         risk_pct=params.max_risk_per_trade_pct,
@@ -358,6 +391,36 @@ def _market_state(inp: EngineInput, thresholds: Thresholds) -> MarketState | Non
     return evaluate_market_state(inp.bars, thresholds)
 
 
+def _head_reasoning(
+    trend: TrendResult, state: MarketState | None, event: PricingVerdict | None
+) -> dict[str, str]:
+    """L0 之前就早退时也要留痕：把已经算出来的三层标签带出（未算的层不补、不猜）。"""
+    return {
+        "layer_0_trend": _trend_label(trend),
+        "layer_0_5_state": _state_label(state),
+        "layer_2_event": event.kind if event is not None else "NO_EVENT",
+    }
+
+
+def _mid_reasoning(  # noqa: PLR0913  # reason: 早退留痕把 L0~L5 已算出的结果打包，逐项传参便于单测与审计
+    trend: TrendResult,
+    state: MarketState | None,
+    event: PricingVerdict | None,
+    *,
+    odds: OddsView,
+    flow: FlowVerdict | None,
+    fragility: FragilityResult,
+) -> dict[str, str]:
+    """L5 及之前早退时已评估的层标签（L3.5 / L5 赔率 / L6 需要方向与确认，故不在内）。"""
+    return {
+        **_head_reasoning(trend, state, event),
+        "layer_3_fuel": odds.asymmetry,
+        "layer_3_6_fragility": _fragility_label(fragility),
+        "layer_4_capital": flow.label if flow is not None else "NO_FLOW",
+        "layer_5_alerts": str(len(odds.alerts)),
+    }
+
+
 def _trend_label(trend: TrendResult) -> str:
     """reasoning 里的 L0 标签：降级必须显式可见，不能悄悄放行。"""
     return f"{trend.trend}|DEGRADED" if trend.degraded else trend.trend
@@ -391,22 +454,39 @@ def _deadline(timestamp: str, params: InstrumentParams) -> str | None:
     return (started + timedelta(days=params.time_stop_days)).isoformat()
 
 
-def _blocked(reason: str, *, symbol: str, timestamp: str) -> TradePlan:
-    """不出计划：只记录为什么不做。"""
+def _blocked(
+    reason: str, *, symbol: str, timestamp: str, reasoning: Mapping[str, str]
+) -> TradePlan:
+    """不出计划：只记录为什么不做（卡 9-27 起同时留下已评估层的 reasoning）。"""
     return _empty_plan(
-        symbol=symbol, timestamp=timestamp, decision="NO_TRADE", reason=reason
+        symbol=symbol,
+        timestamp=timestamp,
+        decision="NO_TRADE",
+        reason=reason,
+        reasoning=reasoning,
     )
 
 
-def _waiting(reason: str, *, symbol: str, timestamp: str) -> TradePlan:
+def _waiting(
+    reason: str, *, symbol: str, timestamp: str, reasoning: Mapping[str, str]
+) -> TradePlan:
     """等待人工确认：条件还没成立，不是「不做」。"""
     return _empty_plan(
-        symbol=symbol, timestamp=timestamp, decision="WAIT_CONFIRMATION", reason=reason
+        symbol=symbol,
+        timestamp=timestamp,
+        decision="WAIT_CONFIRMATION",
+        reason=reason,
+        reasoning=reasoning,
     )
 
 
 def _empty_plan(
-    *, symbol: str, timestamp: str, decision: Decision, reason: str
+    *,
+    symbol: str,
+    timestamp: str,
+    decision: Decision,
+    reason: str,
+    reasoning: Mapping[str, str],
 ) -> TradePlan:
     return TradePlan(
         symbol=symbol,
@@ -422,5 +502,5 @@ def _empty_plan(
         position_size_pct=None,
         leverage=None,
         order_type=ORDER_TYPE,
-        reasoning={},
+        reasoning=dict(reasoning),
     )

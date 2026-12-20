@@ -12,9 +12,10 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from structure_sentinel.services.daily_report import DISCLAIMER_LINES, ReportMeta
+from structure_sentinel.services.expectancy import SetupModel
 
 WHERE = "watchlist_report"
 DASH = "-"
@@ -81,6 +82,9 @@ class InstrumentRow:
     swing_hits: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
     error: str | None = None
+    # 卡 9-27：逐层留痕（`(layer_* 键, 标签)` 有序对）与参考模型（价位几何换算，不是预测）
+    reasoning: tuple[tuple[str, str], ...] = ()
+    model: SetupModel | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,6 +230,8 @@ def _row_payload(row: InstrumentRow) -> dict[str, object]:
         "swing_hits": list(row.swing_hits),
         "notes": list(row.notes),
         "error": row.error,
+        "reasoning": dict(row.reasoning),
+        "model": None if row.model is None else asdict(row.model),
     }
 
 

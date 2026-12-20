@@ -637,6 +637,25 @@ BATCHES: dict[str, Batch] = {
         sources=(f"{SRC}/services/sources/eastmoney_inventory.py",),
         tests=("tests/test_sources_eastmoney_inventory.py",),
     ),
+    # 卡 9-26：十层分析定时邮件（报告解析 / 邮件渲染 / 时段调度的纯函数层）
+    "batch57": Batch(
+        sources=(f"{SRC}/services/email_digest.py",),
+        tests=(
+            "tests/test_services_email_digest.py",
+            "tests/test_monitor.py",
+        ),
+    ),
+    # 卡 9-27：十层逐层留痕 + 参考模型（层解读 / 保本胜率 / 几何胜率 / 期望 / Kelly）
+    "batch58": Batch(
+        sources=(
+            f"{SRC}/services/layer_notes.py",
+            f"{SRC}/services/expectancy.py",
+        ),
+        tests=(
+            "tests/test_services_layer_notes.py",
+            "tests/test_services_expectancy.py",
+        ),
+    ),
 }
 
 

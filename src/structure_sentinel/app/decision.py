@@ -37,6 +37,7 @@ from structure_sentinel.services.decision import (
     data_gaps,
     gap_layers,
 )
+from structure_sentinel.services.layer_notes import describe_layers
 from structure_sentinel.services.sources import SourceMode
 from structure_sentinel.services.sources.coinglass import utc_now
 from structure_sentinel.services.sources.http import HttpTransport
@@ -114,6 +115,7 @@ def run_decision(request: DecisionRequest) -> DecisionView:
         gate_reason=gate.reason,
         data_gaps=gaps,
         notes=notes,
+        reasoning=tuple(executable.reasoning.items()),
     )
 
 
@@ -266,6 +268,13 @@ def render_text(view: DecisionView) -> str:
         f"仓位/杠杆 : {view.position_size_pct} / {view.leverage}",
         f"缺数据    : {gaps}",
     ]
+    if view.reasoning:
+        lines.extend(
+            f"逐层      : {note.line}"
+            for note in describe_layers(
+                dict(view.reasoning), early_exit=view.no_trade_reason
+            )
+        )
     lines.extend(f"备注      : {note}" for note in view.notes)
     lines.append(
         "说明      : 本结论仅为结构判定，不构成买卖建议；纸交易不触网、不下单。"

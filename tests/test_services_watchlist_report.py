@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 
 from structure_sentinel.services import watchlist_report as wr
 from structure_sentinel.services.daily_report import DISCLAIMER_LINES, ReportMeta
+from structure_sentinel.services.expectancy import SetupModel
 
 META = ReportMeta(
     title="全品种十层日报 · 2026-12-20", generated_at="2026-12-21T00:00:00Z"
@@ -293,6 +295,8 @@ def test_render_json_round_trip() -> None:
         "swing_hits": ["DONCHIAN_BREAKOUT/LONG"],
         "notes": ["l3=volume_profile(proxy)"],
         "error": None,
+        "reasoning": {},
+        "model": None,
     }
     assert payload["instruments"][1]["tier"] == "NO_TRADE"
     assert payload["instruments"][2]["tier"] == "ERROR"
@@ -300,3 +304,34 @@ def test_render_json_round_trip() -> None:
         payload["instruments"][2]["error"] == "DataSourceError: exchange.example.test"
     )
     assert text == json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True)
+
+
+def test_render_json_emits_reasoning_and_model() -> None:
+    """卡 9-27：逐层留痕写成 JSON 对象、参考模型按字段透传（让邮件能直接读）。"""
+    row = replace(
+        _trade_row(),
+        reasoning=(("layer_0_trend", "UP"), ("layer_5_odds", "4.000")),
+        model=SetupModel(
+            reward_risk=2.0,
+            breakeven_win_rate=0.3333,
+            win_rate=0.35,
+            risk_probability=0.65,
+            expectancy_r=0.05,
+            expectancy_pct=0.3,
+            kelly_fraction=0.02,
+        ),
+    )
+
+    payload = json.loads(wr.render_json(_report((row,))))
+    first = payload["instruments"][0]
+
+    assert first["reasoning"] == {"layer_0_trend": "UP", "layer_5_odds": "4.000"}
+    assert first["model"] == {
+        "reward_risk": 2.0,
+        "breakeven_win_rate": 0.3333,
+        "win_rate": 0.35,
+        "risk_probability": 0.65,
+        "expectancy_r": 0.05,
+        "expectancy_pct": 0.3,
+        "kelly_fraction": 0.02,
+    }

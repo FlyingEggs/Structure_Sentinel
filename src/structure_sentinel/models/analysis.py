@@ -171,3 +171,5 @@ class DecisionView:
     notes: tuple[str, ...]
     # 卡 9-17 D9：方向（``LONG``/``SHORT``/``NONE``）；带默认值保持旧构造点与旧输出逐字兼容
     direction: str = "-"
+    # 卡 9-27：逐层留痕（``(layer_* 键, 标签)`` 有序对；早退计划是「已评估层」，不带假值）
+    reasoning: tuple[tuple[str, str], ...] = ()
