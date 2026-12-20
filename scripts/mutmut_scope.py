@@ -595,6 +595,11 @@ BATCHES: dict[str, Batch] = {
         sources=(f"{SRC}/services/watchlist_report.py",),
         tests=("tests/test_services_watchlist_report.py",),
     ),
+    # 卡 9-19：商品期货品种池筛选（滚动均值 / 门槛 / 排序 / 渲染的纯函数层）
+    "batch51": Batch(
+        sources=(f"{SRC}/services/commodity_universe.py",),
+        tests=("tests/test_services_commodity_universe.py",),
+    ),
 }
 
 
