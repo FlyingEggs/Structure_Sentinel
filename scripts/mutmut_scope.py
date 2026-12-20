@@ -580,6 +580,11 @@ BATCHES: dict[str, Batch] = {
             "tests/test_adapters_commodity.py",
         ),
     ),
+    # 卡 9-15：经典波段 setup 判定（趋势回调 / 唐奇安突破 / RSI2 均值回归 / 压缩突破）
+    "batch48": Batch(
+        sources=(f"{SRC}/services/swing_setups.py",),
+        tests=("tests/test_swing_setups.py",),
+    ),
 }
 
 
