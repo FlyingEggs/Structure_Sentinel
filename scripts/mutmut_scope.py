@@ -621,6 +621,17 @@ BATCHES: dict[str, Batch] = {
             "tests/test_sources_shfe.py",
         ),
     ),
+    # 卡 9-24：商品全合约（新浪 node 映射 + getHQFuturesData）与期限结构（roll_yield 纯函数）
+    "batch55": Batch(
+        sources=(
+            f"{SRC}/services/sources/sina_contracts.py",
+            f"{SRC}/services/roll_yield.py",
+        ),
+        tests=(
+            "tests/test_sources_sina_contracts.py",
+            "tests/test_roll_yield.py",
+        ),
+    ),
 }
 
 
