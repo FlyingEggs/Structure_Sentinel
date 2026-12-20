@@ -39,7 +39,7 @@ jobs:
           : > "$out/manifest.tsv"
           fetch() {
             local name="$1" url="$2" code rc size
-            code=$(curl -sS --http1.1 --max-time 40 -o "$out/$name" -w '%{http_code}' \
+            code=$(curl -sS --http1.1 --max-time 12 -o "$out/$name" -w '%{http_code}' \
               -H "User-Agent: $UA" \
               -H 'Accept: application/json, text/plain, */*' \
               -H 'Accept-Language: en-US,en;q=0.9' \
@@ -52,12 +52,9 @@ jobs:
           }
           getent hosts api.nasdaq.com > "$out/dns_api_nasdaq.txt" 2>&1 || true
           fetch screener.json "https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=25&offset=0&download=true&sortColumn=marketCap&sortOrder=desc"
-          for sym in NVDA TSLA MSFT AAPL; do
-            fetch "${sym}_targetprice.json" "https://api.nasdaq.com/api/analyst/${sym}/targetprice"
-            fetch "${sym}_earnings_forecast.json" "https://api.nasdaq.com/api/analyst/${sym}/earnings-forecast"
-            fetch "${sym}_summary.json" "https://api.nasdaq.com/api/quote/${sym}/summary?assetclass=stocks"
-          done
-          fetch yahoo_nvda_earningsTrend.json "https://query2.finance.yahoo.com/v10/finance/quoteSummary/NVDA?modules=earningsTrend,financialData"
+          fetch NVDA_targetprice.json "https://api.nasdaq.com/api/analyst/NVDA/targetprice"
+          fetch NVDA_earnings_forecast.json "https://api.nasdaq.com/api/analyst/NVDA/earnings-forecast"
+          fetch NVDA_summary.json "https://api.nasdaq.com/api/quote/NVDA/summary?assetclass=stocks"
           fetch yahoo_nvda_chart.json "https://query1.finance.yahoo.com/v8/finance/chart/NVDA?range=5d&interval=1d"
           fetch stockanalysis_nvda_forecast.html "https://stockanalysis.com/stocks/nvda/forecast/"
           cat "$out/manifest.tsv"
