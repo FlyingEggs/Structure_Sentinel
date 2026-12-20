@@ -572,6 +572,14 @@ BATCHES: dict[str, Batch] = {
         sources=(f"{SRC}/services/sources/etf_flows_data.py",),
         tests=("tests/test_sources_etf_flows_data.py",),
     ),
+    # 卡 9-13：新浪国内商品期货日线源（JSONP 剥壳 + 行解析）→ commodity 适配器 bars
+    "batch47": Batch(
+        sources=(f"{SRC}/services/sources/sina_futures.py",),
+        tests=(
+            "tests/test_sources_sina_futures.py",
+            "tests/test_adapters_commodity.py",
+        ),
+    ),
 }
 
 
