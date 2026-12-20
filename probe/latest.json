@@ -1,0 +1,77 @@
+{
+  "probed_at": "2026-12-20T11:15:30Z",
+  "results": [
+    {
+      "bytes": 559,
+      "elapsed_ms": 1143,
+      "head": "<html> <head><title>502 Bad Gateway</title></head> <body> <center><h1>502 Bad Ga",
+      "key": "eastmoney_rank",
+      "note": null,
+      "status": 502
+    },
+    {
+      "bytes": 0,
+      "elapsed_ms": 984,
+      "head": "-",
+      "key": "eastmoney_kline",
+      "note": null,
+      "status": "ERR:RemoteProtocolError"
+    },
+    {
+      "bytes": 1699,
+      "elapsed_ms": 1254,
+      "head": "{\"code\":0,\"msg\":\"\",\"data\":{\"usAAPL.OQ\":{\"day\":[[\"2026-12-17\",\"326.050\",\"328.730\"",
+      "key": "tencent_us",
+      "note": null,
+      "status": 200
+    },
+    {
+      "bytes": 945723,
+      "elapsed_ms": 2673,
+      "head": "[{\"d\":\"1984-09-07\",\"o\":\"26.50\",\"h\":\"26.87\",\"l\":\"26.25\",\"c\":\"26.50\",\"v\":\"2981600\"",
+      "key": "sina_us",
+      "note": null,
+      "status": 200
+    },
+    {
+      "bytes": 522669,
+      "elapsed_ms": 2856,
+      "head": "/*<script>location.href='//sina.com';</script>*/ var _RB0=([{\"d\":\"2009-03-27\",\"o",
+      "key": "sina_futures",
+      "note": null,
+      "status": 200
+    },
+    {
+      "bytes": 2459509,
+      "elapsed_ms": 253,
+      "head": "{\"timestamp\": \"2026-12-19 01:04:46\", \"data\": {\"options\": [{\"option\": \"B1VDA26121",
+      "key": "cboe_gex",
+      "note": null,
+      "status": 200
+    },
+    {
+      "bytes": 370,
+      "elapsed_ms": 400,
+      "head": "[[1797638400000,\"45741.62000000\",\"47478.00000000\",\"45712.16000000\",\"47076.660000",
+      "key": "binance_vision",
+      "note": null,
+      "status": 200
+    },
+    {
+      "bytes": 37084,
+      "elapsed_ms": 386,
+      "head": "{\"data\":[{\"id\":\"90\",\"symbol\":\"BTC\",\"name\":\"Bitcoin\",\"nameid\":\"bitcoin\",\"rank\":1,",
+      "key": "coinlore",
+      "note": null,
+      "status": 200
+    },
+    {
+      "bytes": 372,
+      "elapsed_ms": 295,
+      "head": "{\"realtime_start\":\"2026-12-14\",\"realtime_end\":\"2026-12-14\",\"observation_start\":\"",
+      "key": "fred",
+      "note": null,
+      "status": 200
+    }
+  ]
+}
