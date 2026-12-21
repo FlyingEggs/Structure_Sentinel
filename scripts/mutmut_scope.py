@@ -672,6 +672,11 @@ BATCHES: dict[str, Batch] = {
         sources=(f"{SRC}/services/pool_registry.py",),
         tests=("tests/test_services_pool_registry.py",),
     ),
+    # 卡 9-30：标准化输入包（bars 块 / 十层投影 / 组包 / manifest / 摘要；脚本层按惯例不进变异）
+    "batch61": Batch(
+        sources=(f"{SRC}/services/market_packet.py",),
+        tests=("tests/test_services_market_packet.py",),
+    ),
 }
 
 

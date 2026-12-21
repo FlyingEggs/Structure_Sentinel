@@ -61,3 +61,7 @@ data/scan_watch_us.json
 # ---- 批量日线缓存（卡 9-28）----
 # 运行时落盘：scripts/batch_bars.py 写 <asset>/<SYMBOL>.json（不入库；靠 manifest 指纹复算）
 data/bars/
+
+# ---- 标准化输入包（卡 9-30）----
+# 运行时落盘：scripts/build_packets.py 写 <asset>/<SYMBOL>.json + manifest.json（不入库；样例行 docs/reports/）
+data/packets/
