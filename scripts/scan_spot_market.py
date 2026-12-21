@@ -41,6 +41,7 @@ from structure_sentinel.services import DataSourceError
 from structure_sentinel.services.adapters.binance_spot import spot_params
 from structure_sentinel.services.backtest_inputs import build_engine_inputs
 from structure_sentinel.services.history import PAGE_LIMIT, FetchRequest, fetch_range
+from structure_sentinel.services.pool_registry import crypto_candidates
 from structure_sentinel.services.sources.binance import (
     DEFAULT_BASE_URL,
     HttpxJsonTransport,
@@ -74,43 +75,9 @@ DEFAULT_MAX_ROUNDS = 0
 MIN_BARS = 200
 # 请求窗口右端多要 1 根（可能正在形成，卡 8-3 D2）+ 5 根余量（交易所可能少给 1 根）
 BUFFER_BARS = 5
-# 稳定币：市值榜前 20 常年占 3–5 个位（USDT/USDC/USDe/DAI…），必须显式剔除
-STABLE_BASES: frozenset[str] = frozenset(
-    {
-        "USDT",
-        "USDC",
-        "USDE",
-        "DAI",
-        "USDS",
-        "FDUSD",
-        "TUSD",
-        "USDP",
-        "BUSD",
-        "GUSD",
-        "PYUSD",
-        "RLUSD",
-        "USDD",
-        "U",
-        "USD1",
-    }
-)
-# 包装/质押重复品：只是 BTC/ETH 的影子，不该占「币种」名额
-WRAPPER_SYMBOLS: frozenset[str] = frozenset(
-    {
-        "WBTC",
-        "WETH",
-        "STETH",
-        "WSTETH",
-        "WBETH",
-        "CBETH",
-        "RETH",
-        "WBNB",
-        "WSOL",
-        "JITOSOL",
-        "MSOL",
-        "BNSOL",
-    }
-)
+# 稳定币 / 包装品集合与「市值降序 → 过滤 → 取前 N」的筛选（卡 8-2 口径）已下沉到
+# `services/pool_registry.py`（卡 9-29 D2）：本脚本与 `scripts/build_pool.py` 共用同一份实现
+# （`STABLE_BASES` / `WRAPPER_SYMBOLS` / `crypto_candidates` 见该模块）。
 # 变化标记（卡 8-3 D3）
 NO_CHANGE = "-"
 NEW_MARK = "NEW"
@@ -388,18 +355,14 @@ def select_candidates(
     *,
     top: int,
 ) -> list[Candidate]:
-    """按市值降序取前 ``top`` 个「非稳定币 / 非包装品 / Binance 现货有 USDT 对」的币。"""
-    selected: list[Candidate] = []
-    for base, market_cap in sorted(market_caps, key=lambda item: item[1], reverse=True):
-        if base in STABLE_BASES or base in WRAPPER_SYMBOLS:
-            continue
-        pair = f"{base}USDT"
-        if pair not in binance_symbols:
-            continue
-        selected.append(Candidate(base=base, pair=pair, market_cap_usd=market_cap))
-        if len(selected) >= top:
-            break
-    return selected
+    """按市值降序取前 ``top`` 个「非稳定币 / 非包装品 / Binance 现货有 USDT 对」的币。
+
+    筛选单点在 ``services/pool_registry.crypto_candidates``（卡 9-29 D2），这里只包成 ``Candidate``。
+    """
+    return [
+        Candidate(base=base, pair=f"{base}{QUOTE_ASSET}", market_cap_usd=market_cap)
+        for base, market_cap in crypto_candidates(market_caps, binance_symbols, top=top)
+    ]
 
 
 def _scan_round(

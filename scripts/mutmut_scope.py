@@ -667,6 +667,11 @@ BATCHES: dict[str, Batch] = {
             "tests/test_services_bars_provider.py",
         ),
     ),
+    # 卡 9-29：品种池注册表（三类选择 / 映射 / 组装 / 契约自检 / 摘要；脚本层按惯例不进变异）
+    "batch60": Batch(
+        sources=(f"{SRC}/services/pool_registry.py",),
+        tests=("tests/test_services_pool_registry.py",),
+    ),
 }
 
 
