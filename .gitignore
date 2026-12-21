@@ -57,3 +57,7 @@ data/history/etf_shares/
 data/scan_watch.json
 # `scripts/scan_us_market.py --state data/scan_watch_us.json` 的落盘文件
 data/scan_watch_us.json
+
+# ---- 批量日线缓存（卡 9-28）----
+# 运行时落盘：scripts/batch_bars.py 写 <asset>/<SYMBOL>.json（不入库；靠 manifest 指纹复算）
+data/bars/
