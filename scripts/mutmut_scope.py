@@ -656,6 +656,17 @@ BATCHES: dict[str, Batch] = {
             "tests/test_services_expectancy.py",
         ),
     ),
+    # 卡 9-28：批量日线行情层（池 / 缓存 / 缺口 / 源路由的纯函数与编排层；脚本层按惯例不进变异）
+    "batch59": Batch(
+        sources=(
+            f"{SRC}/services/bars_pool.py",
+            f"{SRC}/services/bars_provider.py",
+        ),
+        tests=(
+            "tests/test_services_bars_pool.py",
+            "tests/test_services_bars_provider.py",
+        ),
+    ),
 }
 
 
