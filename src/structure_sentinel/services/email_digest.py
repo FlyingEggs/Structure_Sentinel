@@ -23,6 +23,7 @@ from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.services.expectancy import MODEL_DISCLAIMER, SetupModel
 from structure_sentinel.services.layer_notes import describe_layers, early_exit_note
 from structure_sentinel.services.watchlist_report import (
+    RATING_HIGH,
     TIER_ERROR,
     TIER_NEED_CONFIRM,
     TIER_NO_TRADE,
@@ -30,6 +31,8 @@ from structure_sentinel.services.watchlist_report import (
     TIER_WAIT,
     WATCHLIST_NOTES,
     InstrumentRow,
+    credibility_tag,
+    signal_credibility,
     tier_of,
 )
 
@@ -274,25 +277,37 @@ def _tier_summary(rows: Sequence[InstrumentRow]) -> str:
 
 
 def render_summary_block(rows: Sequence[InstrumentRow]) -> list[str]:
-    """一、总结（卡 9-33 D1）：入场 / 待观察**点名**，另两档只给数字。"""
+    """一、总结（卡 9-33 D1 + 卡 9-39 D3）：**先**数据完整性提示，**再**点名（带 ``[评级]``）。"""
     entry = [row for row in rows if tier_of(row) == ENTRY_TIER]
     watch = [row for row in rows if tier_of(row) in WATCH_TIERS]
     counts = dict(tier_counts(rows))
-    return [
-        "一、总结",
-        f"概览：{_tier_summary(rows)}",
-        f"- 入场（{ENTRY_TIER}）{len(entry)} 个：{_name_list(entry)}",
-        f"- 待观察（{' / '.join(WATCH_TIERS)}）{len(watch)} 个：{_name_list(watch)}",
-        f"- 不满足（{TIER_NO_TRADE}）{counts[TIER_NO_TRADE]} 个",
-        f"- 异常（{TIER_ERROR}）{counts[TIER_ERROR]} 个",
-    ]
+    lines = ["一、总结", f"概览：{_tier_summary(rows)}"]
+    weak = [row for row in entry if signal_credibility(row).rating != RATING_HIGH]
+    if weak:
+        ratings = " / ".join(sorted({signal_credibility(row).rating for row in weak}))
+        lines.append(
+            f"- 数据完整性提示：入场信号评级 {ratings}"
+            "（缺层导致可信度折扣；SPECULATIVE = 仅候选、不建议直接执行）"
+        )
+    lines.extend(
+        [
+            f"- 入场候选（{ENTRY_TIER}）{len(entry)} 个：{_name_list(entry, tagged=True)}",
+            f"- 待观察（{' / '.join(WATCH_TIERS)}）{len(watch)} 个："
+            f"{_name_list(watch, tagged=True)}",
+            f"- 不满足（{TIER_NO_TRADE}）{counts[TIER_NO_TRADE]} 个",
+            f"- 异常（{TIER_ERROR}）{counts[TIER_ERROR]} 个",
+        ]
+    )
+    return lines
 
 
-def _name_list(rows: Sequence[InstrumentRow]) -> str:
+def _name_list(rows: Sequence[InstrumentRow], *, tagged: bool = False) -> str:
     if not rows:
         return EMPTY
     return "、".join(
-        f"{row.instrument}（{row.asset_class} · {row.symbol}）" for row in rows
+        f"{row.instrument}（{row.asset_class} · {row.symbol}）"
+        + (credibility_tag(row) if tagged else "")
+        for row in rows
     )
 
 
@@ -443,6 +458,16 @@ def _ai_problems(ai: Mapping[str, object]) -> list[str]:
     return lines
 
 
+def _credibility_lines(row: InstrumentRow) -> list[str]:
+    """卡 9-39：信号可信度 + 证据完整度（紧跟仓位行，TRADE 一眼可见）。"""
+    cred = signal_credibility(row)
+    return [
+        f"- 信号可信度 {cred.rating}（折扣 ×{cred.factor:.2f} · 建议 {cred.action_hint}）"
+        f" · 参考置信度 {_num(cred.discounted_confidence, CONF_DIGITS)}",
+        f"- 证据完整度 {cred.coverage}/{cred.coverage_total}（缺：{_join(cred.missing)}）",
+    ]
+
+
 def _card(row: InstrumentRow) -> list[str]:
     """单品种一块：理由 / 价位 / R:R / 仓位 / 参考模型 / 闸门 / 逐层 / 波段 / 备注（+ 错误）。"""
     lines = [
@@ -453,7 +478,8 @@ def _card(row: InstrumentRow) -> list[str]:
         f"- R:R {_num(row.reward_risk, RR_DIGITS)}"
         f"（风险 {_pct(row.risk_pct)} · 目标 {_pct(row.reward_pct)}）",
         f"- 仓位 {_fraction_pct(row.position_size_pct)} / 杠杆 {_leverage(row.leverage)}"
-        f" / 置信度 {_num(row.confidence, CONF_DIGITS)}",
+        f" / 置信度 {_num(row.confidence, CONF_DIGITS)}（赔率口径 min(1, 赔率/3)）",
+        *_credibility_lines(row),
         f"- 参考模型：{_model_text(row.model)}",
         f"- 闸门 {row.gate_status}：{row.gate_reason}",
         f"- 缺失层：{_join(row.data_gaps)}",

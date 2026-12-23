@@ -190,7 +190,9 @@ def test_render_markdown_structure() -> None:
             "- 理由：-",
             "- 入场 100 / 止损 95 / 目标 110",
             "- R:R 2.00（风险 5.00% · 目标 10.00%）",
-            "- 仓位 8.00% / 杠杆 2x / 置信度 0.72",
+            "- 仓位 8.00% / 杠杆 2x / 置信度 0.72（赔率口径 min(1, 赔率/3)）",
+            "- 信号可信度 LOW（折扣 ×0.45 · 建议 降半仓候选） · 参考置信度 0.32",
+            "- 证据完整度 2/3（缺：L3 代理）",
             "- 闸门 APPROVE：APPROVED",
             "- 缺失层：macro",
             "- 波段命中：DONCHIAN_BREAKOUT/LONG",
@@ -206,7 +208,9 @@ def test_render_markdown_structure() -> None:
             "- 理由：L6_NOT_CONFIRMED",
             "- 入场 - / 止损 - / 目标 -",
             "- R:R -（风险 - · 目标 -）",
-            "- 仓位 - / 杠杆 - / 置信度 -",
+            "- 仓位 - / 杠杆 - / 置信度 -（赔率口径 min(1, 赔率/3)）",
+            "- 信号可信度 HIGH（折扣 ×1.00 · 建议 可按计划） · 参考置信度 -",
+            "- 证据完整度 3/3（缺：-）",
             "- 闸门 APPROVE：APPROVED",
             "- 缺失层：-",
             "- 波段命中：-",
@@ -294,6 +298,16 @@ def test_render_json_round_trip() -> None:
         "data_gaps": ["macro"],
         "swing_hits": ["DONCHIAN_BREAKOUT/LONG"],
         "notes": ["l3=volume_profile(proxy)"],
+        "signal_credibility": {
+            "rating": "LOW",
+            "factor": 0.45,
+            "missing": ["L3 代理"],
+            "proxy_l3": True,
+            "coverage": 2,
+            "coverage_total": 3,
+            "discounted_confidence": 0.32,
+            "action_hint": "降半仓候选",
+        },
         "error": None,
         "reasoning": {},
         "model": None,
@@ -335,3 +349,91 @@ def test_render_json_emits_reasoning_and_model() -> None:
         "expectancy_pct": 0.3,
         "kelly_fraction": 0.02,
     }
+
+
+# ---------------------------------------------------- 卡 9-39：信号可信度（数据完整性折扣）
+
+L36_SKIPPED = ("layer_3_6_fragility", "SKIPPED|NO_INPUT")
+L36_PARTIAL = ("layer_3_6_fragility", "PARTIAL|CROWDING_LONG")
+PROXY_NOTE = ("l3=volume_profile(proxy)",)
+
+
+def _cred(
+    *,
+    data_gaps: tuple[str, ...] | None = None,
+    notes: tuple[str, ...] | None = None,
+    reasoning: tuple[tuple[str, str], ...] | None = None,
+) -> wr.SignalCredibility:
+    base = _trade_row()
+    return wr.signal_credibility(
+        replace(
+            base,
+            data_gaps=base.data_gaps if data_gaps is None else data_gaps,
+            notes=base.notes if notes is None else notes,
+            reasoning=base.reasoning if reasoning is None else reasoning,
+        )
+    )
+
+
+def test_credibility_high_when_all_critical_layers_present() -> None:
+    cred = _cred(data_gaps=(), notes=(), reasoning=())
+
+    assert (cred.rating, cred.factor, cred.coverage) == (wr.RATING_HIGH, 1.0, 3)
+    assert cred.missing == ()
+    assert cred.proxy_l3 is False
+    assert cred.discounted_confidence == pytest.approx(CONFIDENCE)
+    assert cred.action_hint == wr.ACTION_HINTS[wr.RATING_HIGH]
+
+
+def test_credibility_medium_when_one_critical_layer_missing() -> None:
+    cred = _cred(data_gaps=("capital",), notes=(), reasoning=())
+
+    assert (cred.rating, cred.factor, cred.coverage) == (wr.RATING_MEDIUM, 0.70, 2)
+    assert cred.missing == ("L4 资金面",)
+    assert cred.discounted_confidence == pytest.approx(0.50)
+
+
+def test_credibility_l3_proxy_alone_downgrades_to_low() -> None:
+    cred = _cred(data_gaps=(), notes=PROXY_NOTE, reasoning=())
+
+    assert (cred.rating, cred.factor, cred.coverage) == (wr.RATING_LOW, 0.45, 2)
+    assert cred.missing == ("L3 代理",)
+    assert cred.proxy_l3 is True
+    assert cred.discounted_confidence == pytest.approx(0.32)
+    assert cred.action_hint == wr.ACTION_HINTS[wr.RATING_LOW]
+
+
+def test_credibility_two_gaps_without_proxy_is_low() -> None:
+    cred = _cred(data_gaps=("capital", "fragility"), notes=(), reasoning=())
+
+    assert (cred.rating, cred.coverage) == (wr.RATING_LOW, 1)
+    assert cred.missing == ("L4 资金面", "L3.6 脆弱性")
+
+
+def test_credibility_capital_missing_plus_proxy_is_speculative() -> None:
+    cred = _cred(data_gaps=("capital",), notes=PROXY_NOTE, reasoning=())
+
+    assert (cred.rating, cred.factor, cred.coverage) == (wr.RATING_SPECULATIVE, 0.30, 1)
+    assert cred.missing == ("L4 资金面", "L3 代理")
+    assert cred.discounted_confidence == pytest.approx(0.22)
+    assert cred.action_hint == wr.ACTION_HINTS[wr.RATING_SPECULATIVE]
+
+
+def test_credibility_l36_skipped_reasoning_counts_as_missing() -> None:
+    skipped = _cred(data_gaps=(), notes=(), reasoning=(L36_SKIPPED,))
+    partial = _cred(data_gaps=(), notes=(), reasoning=(L36_PARTIAL,))
+
+    assert (skipped.rating, skipped.missing) == (wr.RATING_MEDIUM, ("L3.6 脆弱性",))
+    assert partial.rating == wr.RATING_HIGH
+
+
+def test_credibility_without_confidence_keeps_discounted_none() -> None:
+    cred = wr.signal_credibility(replace(_wait_row(), confidence=None))
+
+    assert cred.discounted_confidence is None
+    assert cred.rating == wr.RATING_HIGH
+
+
+def test_credibility_tag_is_bracketed_rating() -> None:
+    assert wr.credibility_tag(_trade_row()) == "[LOW]"
+    assert wr.credibility_tag(replace(_trade_row(), data_gaps=(), notes=())) == "[HIGH]"

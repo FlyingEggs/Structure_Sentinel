@@ -394,15 +394,17 @@ def test_render_digest_subject_and_summary_verbatim() -> None:
         "TRADE 1 / NEED_CONFIRM 0 / WAIT 1 / NO_TRADE 1 / ERROR 1"
     )
     lines = body.splitlines()
-    assert lines[:12] == [
+    assert lines[:13] == [
         "Structure_Sentinel 十层分析",
         "生成时间（UTC）：2026-12-21T00:50:30Z",
         "生成时间（北京）：2026-12-21 08:50",
         "",
         "一、总结",
         "概览：TRADE 1 / NEED_CONFIRM 0 / WAIT 1 / NO_TRADE 1 / ERROR 1",
-        "- 入场（TRADE）1 个：rebar（COMMODITY · RB）",
-        "- 待观察（NEED_CONFIRM / WAIT）1 个：nvda（US_STOCK · NVDA）",
+        "- 数据完整性提示：入场信号评级 MEDIUM"
+        "（缺层导致可信度折扣；SPECULATIVE = 仅候选、不建议直接执行）",
+        "- 入场候选（TRADE）1 个：rebar（COMMODITY · RB）[MEDIUM]",
+        "- 待观察（NEED_CONFIRM / WAIT）1 个：nvda（US_STOCK · NVDA）[HIGH]",
         "- 不满足（NO_TRADE）1 个",
         "- 异常（ERROR）1 个",
         "",
@@ -423,8 +425,10 @@ def test_render_digest_body_verbatim() -> None:
             "",
             "一、总结",
             "概览：TRADE 1 / NEED_CONFIRM 0 / WAIT 1 / NO_TRADE 1 / ERROR 1",
-            "- 入场（TRADE）1 个：rebar（COMMODITY · RB）",
-            "- 待观察（NEED_CONFIRM / WAIT）1 个：nvda（US_STOCK · NVDA）",
+            "- 数据完整性提示：入场信号评级 MEDIUM"
+            "（缺层导致可信度折扣；SPECULATIVE = 仅候选、不建议直接执行）",
+            "- 入场候选（TRADE）1 个：rebar（COMMODITY · RB）[MEDIUM]",
+            "- 待观察（NEED_CONFIRM / WAIT）1 个：nvda（US_STOCK · NVDA）[HIGH]",
             "- 不满足（NO_TRADE）1 个",
             "- 异常（ERROR）1 个",
             "",
@@ -434,7 +438,9 @@ def test_render_digest_body_verbatim() -> None:
             "- 理由：-",
             "- 入场 3100 / 止损 3160 / 目标 2980",
             "- R:R 2.00（风险 1.94% · 目标 3.87%）",
-            "- 仓位 25.00% / 杠杆 1x / 置信度 0.71",
+            "- 仓位 25.00% / 杠杆 1x / 置信度 0.71（赔率口径 min(1, 赔率/3)）",
+            "- 信号可信度 MEDIUM（折扣 ×0.70 · 建议 可按计划（注意缺口）） · 参考置信度 0.50",
+            "- 证据完整度 2/3（缺：L4 资金面）",
             "- 参考模型：盈亏比 2.00",
             "- 闸门 APPROVE：APPROVED",
             "- 缺失层：capital",
@@ -463,7 +469,9 @@ def test_render_digest_body_verbatim() -> None:
             "- 理由：确认信号不足（等人工确认）",
             "- 入场 140 / 止损 132 / 目标 152",
             "- R:R 1.50（风险 5.71% · 目标 8.57%）",
-            "- 仓位 10.00% / 杠杆 2x / 置信度 0.62",
+            "- 仓位 10.00% / 杠杆 2x / 置信度 0.62（赔率口径 min(1, 赔率/3)）",
+            "- 信号可信度 HIGH（折扣 ×1.00 · 建议 可按计划） · 参考置信度 0.62",
+            "- 证据完整度 3/3（缺：-）",
             "- 参考模型：盈亏比 1.50 ｜ 保本胜率 40.0% ｜ 几何参考胜率 42.0% ｜ "
             "止损概率 58.0% ｜ 期望 +0.05R ｜ 期望幅度 +0.30% ｜ "
             "满 Kelly 2.0%（半 Kelly 1.0%）",
@@ -538,18 +546,19 @@ def test_render_digest_summary_lists_multiple_names() -> None:
     _, body = ed.render_digest(rows, now=NOW)
 
     assert (
-        "- 入场（TRADE）2 个：rebar（COMMODITY · RB）、copper（COMMODITY · CU）" in body
+        "- 入场候选（TRADE）2 个：rebar（COMMODITY · RB）[MEDIUM]、"
+        "copper（COMMODITY · CU）[MEDIUM]" in body
     )
     assert (
-        "- 待观察（NEED_CONFIRM / WAIT）2 个：nvda（US_STOCK · NVDA）、"
-        "nvda（US_STOCK · NVDA）" in body
+        "- 待观察（NEED_CONFIRM / WAIT）2 个：nvda（US_STOCK · NVDA）[HIGH]、"
+        "nvda（US_STOCK · NVDA）[HIGH]" in body
     )
 
 
 def test_render_digest_marks_empty_sections() -> None:
     _, body = ed.render_digest((), now=NOW)
 
-    assert "- 入场（TRADE）0 个：（无）" in body
+    assert "- 入场候选（TRADE）0 个：（无）" in body
     assert "- 待观察（NEED_CONFIRM / WAIT）0 个：（无）" in body
     assert "- 不满足（NO_TRADE）0 个" in body
     assert "- 异常（ERROR）0 个" in body
