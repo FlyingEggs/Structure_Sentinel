@@ -322,7 +322,7 @@ def test_main_writes_pool_and_report(
     assert parse_pool(payload)
     report = report_path.read_text(encoding="utf-8")
     assert report.endswith("\n")
-    assert "| us | 200 | 1 | 2 |" in report
+    assert "| us | 50 | 1 | 2 |" in report
     assert "- M: DataSourceError: boom" in report
     assert capsys.readouterr().out == report
     assert list(tmp_path.rglob("*.tmp")) == []

@@ -23,6 +23,7 @@ from structure_sentinel.services.decision import data_gaps
 from structure_sentinel.services.snapshot_io import load_snapshot
 from structure_sentinel.services.sources import DataSourceError
 from structure_sentinel.services.sources.binance import BinanceClient
+from structure_sentinel.services.sources.binance_metrics import BinanceMetricsClient
 from structure_sentinel.services.sources.fred import FredClient
 from structure_sentinel.services.sources.http import HttpxTransport
 from structure_sentinel.services.sources.volume_profile import build_zones
@@ -877,8 +878,10 @@ class _Metrics:
         self._boom = boom
         self._empty = empty
         self.days: list[str] = []
+        self.symbols: list[str] = []
 
     def fetch_day(self, symbol: str, day: Any) -> tuple[Any, ...]:
+        self.symbols.append(symbol)
         self.days.append(day.isoformat())
         if self._boom:
             raise DataSourceError("boom.metrics")
@@ -900,6 +903,7 @@ def test_decay_long_when_top_trader_ratio_falls(
     assert fragility is not None
     assert fragility.decay == "LONG"
     assert metrics.days == ["2026-12-07", "2026-12-08", "2026-12-09"]
+    assert metrics.symbols == ["BTCUSDT"] * 3
 
 
 def test_decay_short_when_top_trader_ratio_rises(
@@ -945,17 +949,35 @@ def test_decay_none_when_metrics_unavailable(
 
 
 def test_decay_none_when_a_day_is_empty(
-    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+    sample_snapshot_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """某一天没有数据点 → 不拿两天硬拼，decay=NONE。"""
+    """某一天没有数据点 → 不拿两天硬拼，decay=NONE；告警要写清哪一天缺数据。"""
     metrics = _Metrics([2.5, 2.0, 1.5], empty=True)
     monkeypatch.setattr(btc_module, "_metrics_client", lambda: metrics)
     monkeypatch.setattr(btc_module, "_binance_client", _Binance)
 
-    fragility = _adapter(sample_snapshot_path).fetch_engine_input().fragility
+    with caplog.at_level(
+        logging.WARNING, logger="structure_sentinel.services.adapters.btc"
+    ):
+        fragility = _adapter(sample_snapshot_path).fetch_engine_input().fragility
 
     assert fragility is not None
     assert fragility.decay == "NONE"
+    assert "metrics 归档不可用，L3.6 decay 留 NONE：metrics 2026-12-07 没有数据点" in [
+        record.getMessage() for record in caplog.records
+    ]
+
+
+def test_metrics_client_default_is_binance_metrics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """默认 metrics 工厂必须造出 ``BinanceMetricsClient``（conftest 全局打桩会盖住真身，先撤销）。"""
+    monkeypatch.undo()
+    client = btc_module._metrics_client()
+    assert isinstance(client, BinanceMetricsClient)
+    assert isinstance(client._transport, HttpxTransport)
 
 
 # —— 卡 7-2 Phase 2：L3 燃料来源开关（默认 snapshot 不变，代理自报来源）——

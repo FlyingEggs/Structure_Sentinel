@@ -23,7 +23,10 @@ from structure_sentinel.models.contracts import (
 )
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.models.ports import InstrumentAdapter
-from structure_sentinel.services.adapters.binance_spot import SPOT_INSTRUMENTS
+from structure_sentinel.services.adapters.binance_spot import (
+    MAJOR_INSTRUMENTS,
+    SPOT_INSTRUMENTS,
+)
 from structure_sentinel.services.adapters.btc import (
     BTC_PARAMS,
     BtcAdapter,
@@ -71,6 +74,11 @@ _REGISTRY: dict[str, _Registration] = {
     **{
         name: _Registration(params=params, factory=CryptoAdapter)
         for name, params in SPOT_INSTRUMENTS.items()
+    },
+    # 卡 9-36 阶段 A：Binance 现货主流币（bnb/xrp/sol/trx/hype/zec/link/ada），同样复用 CryptoAdapter
+    **{
+        name: _Registration(params=params, factory=CryptoAdapter)
+        for name, params in MAJOR_INSTRUMENTS.items()
     },
     **{
         name: _Registration(params=params, factory=UsStockAdapter)

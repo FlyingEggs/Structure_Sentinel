@@ -1,4 +1,4 @@
-"""品种池注册表构建器（卡 9-29）：crypto 10 + us 200 + commodity 20 → ``data/pools/watchlist.json``。
+"""品种池注册表构建器（卡 9-29；卡 9-32 缩容 us 200→50）：crypto 10 + us 50 + commodity 20 → ``data/pools/watchlist.json``。
 
 用法::
 

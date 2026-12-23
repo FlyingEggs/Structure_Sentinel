@@ -837,3 +837,248 @@ def test_main_digest_ignores_corrupt_state(tmp_path: Path) -> None:
 
     assert code == script.EXIT_OK
     assert len(sender.sent) == ONE
+
+
+# ------------------------------------------------- 卡 9-33：邮件 AI 段与降频
+
+AI_DAY = "2026-12-21"
+AI_PAYLOAD: dict[str, object] = {
+    "mode": "focus",
+    "called": 2,
+    "reason": None,
+    "skipped": ["ETHUSDT"],
+    "skipped_budget": [],
+    "table": ["| symbol |", "|---|", "| NVDA |"],
+    "focus": {
+        "items": [
+            {
+                "symbol": "NVDA",
+                "verdict": "偏多",
+                "thesis": "t",
+                "trigger": "g",
+                "invalidation": "i",
+                "levels": {"entry": 140.0, "stop": None, "target": 152.0},
+                "confidence": 0.62,
+                "missing_ack": [],
+            }
+        ],
+        "error": None,
+    },
+    "summary": {"observations": ["观察"], "error": None},
+    "problems": [],
+}
+
+
+class _AiRunner:
+    """离线替身：记录调用路径，可选写产物 / 返回失败码。"""
+
+    def __init__(
+        self, payload: object | None = AI_PAYLOAD, *, code: int = 0, write: bool = True
+    ) -> None:
+        self.payload = payload
+        self.code = code
+        self.write = write
+        self.calls: list[Path] = []
+
+    def __call__(self, out_path: Path) -> tuple[int, str]:
+        self.calls.append(out_path)
+        if self.write:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(
+                json.dumps(self.payload, ensure_ascii=False), encoding="utf-8"
+            )
+        return self.code, "ai-tail"
+
+
+def _ai_dir(tmp_path: Path) -> Path:
+    return tmp_path / "ai"
+
+
+def _seed_ai(tmp_path: Path, payload: object = AI_PAYLOAD) -> Path:
+    ai_dir = _ai_dir(tmp_path)
+    ai_dir.mkdir(parents=True, exist_ok=True)
+    (ai_dir / f"{AI_DAY}.json").write_text(
+        json.dumps(payload, ensure_ascii=False), encoding="utf-8"
+    )
+    return ai_dir
+
+
+def test_digest_ai_cached_result_is_reused_without_calls(tmp_path: Path) -> None:
+    ai_dir = _seed_ai(tmp_path)
+    runner = _AiRunner()
+    sender = _Sender()
+
+    ok, slot = script.run_digest_round(
+        state_dir=tmp_path,
+        instruments=None,
+        config=_config(),
+        run=_Reporter({"instruments": [_row("nvda", "TRADE")]}),
+        send=sender,
+        clock=lambda: DIGEST_NOW,
+        ai_dir=ai_dir,
+        ai_run=runner,
+        env={},
+    )
+
+    assert (ok, slot) == (True, DIGEST_SLOT)
+    assert runner.calls == []
+    body = sender.sent[0][2]
+    assert "三、AI 叙事（DeepSeek）" in body
+    assert "- AI 调用：2 次 · 未送 AI（数据缺失）：1 个" in body
+    assert "- NVDA · 偏多 · 置信度 0.62" in body
+
+
+def test_digest_ai_generates_once_when_missing_and_key_present(tmp_path: Path) -> None:
+    runner = _AiRunner()
+    sender = _Sender()
+
+    ok, _slot = script.run_digest_round(
+        state_dir=tmp_path,
+        instruments=None,
+        config=_config(),
+        run=_Reporter({"instruments": [_row("nvda", "TRADE")]}),
+        send=sender,
+        clock=lambda: DIGEST_NOW,
+        ai_dir=_ai_dir(tmp_path),
+        ai_run=runner,
+        env={"DEEPSEEK_API_KEY": "k"},
+    )
+
+    assert ok is True
+    assert runner.calls == [_ai_dir(tmp_path) / f"{AI_DAY}.json"]
+    assert "三、AI 叙事（DeepSeek）" in sender.sent[0][2]
+
+
+def test_digest_ai_missing_key_writes_status_without_calls(tmp_path: Path) -> None:
+    runner = _AiRunner()
+    sender = _Sender()
+
+    ok, _slot = script.run_digest_round(
+        state_dir=tmp_path,
+        instruments=None,
+        config=_config(),
+        run=_Reporter({"instruments": [_row("nvda", "TRADE")]}),
+        send=sender,
+        clock=lambda: DIGEST_NOW,
+        ai_dir=_ai_dir(tmp_path),
+        ai_run=runner,
+        env={},
+    )
+
+    assert ok is True
+    assert runner.calls == []
+    assert "（未配置 DEEPSEEK_API_KEY，跳过 AI 叙事）" in sender.sent[0][2]
+
+
+def test_digest_ai_runner_failure_does_not_block_mail(tmp_path: Path) -> None:
+    runner = _AiRunner(write=False, code=2)
+    sender = _Sender()
+
+    ok, slot = script.run_digest_round(
+        state_dir=tmp_path,
+        instruments=None,
+        config=_config(),
+        run=_Reporter({"instruments": [_row("nvda", "TRADE")]}),
+        send=sender,
+        clock=lambda: DIGEST_NOW,
+        ai_dir=_ai_dir(tmp_path),
+        ai_run=runner,
+        env={"DEEPSEEK_API_KEY": "k"},
+    )
+
+    assert (ok, slot) == (True, DIGEST_SLOT)
+    assert "（AI 生成失败：exit=2）" in sender.sent[0][2]
+
+
+def test_digest_ai_broken_file_is_reported(tmp_path: Path) -> None:
+    ai_dir = _ai_dir(tmp_path)
+    ai_dir.mkdir(parents=True)
+    (ai_dir / f"{AI_DAY}.json").write_text("{bad", encoding="utf-8")
+    sender = _Sender()
+
+    ok, _slot = script.run_digest_round(
+        state_dir=tmp_path,
+        instruments=None,
+        config=_config(),
+        run=_Reporter({"instruments": [_row("nvda", "TRADE")]}),
+        send=sender,
+        clock=lambda: DIGEST_NOW,
+        ai_dir=ai_dir,
+        ai_run=_AiRunner(),
+        env={},
+    )
+
+    assert ok is True
+    assert "（AI 产物读不了：JSONDecodeError）" in sender.sent[0][2]
+
+
+def test_digest_ai_non_object_file_is_reported(tmp_path: Path) -> None:
+    ai_dir = _ai_dir(tmp_path)
+    ai_dir.mkdir(parents=True)
+    (ai_dir / f"{AI_DAY}.json").write_text("[1]", encoding="utf-8")
+    sender = _Sender()
+
+    script.run_digest_round(
+        state_dir=tmp_path,
+        instruments=None,
+        config=_config(),
+        run=_Reporter({"instruments": [_row("nvda", "TRADE")]}),
+        send=sender,
+        clock=lambda: DIGEST_NOW,
+        ai_dir=ai_dir,
+        ai_run=_AiRunner(),
+        env={},
+    )
+
+    assert "（AI 产物不是 JSON 对象）" in sender.sent[0][2]
+
+
+def test_main_digest_no_ai_flag_disables_section(tmp_path: Path) -> None:
+    sender = _Sender()
+
+    code = script.main(
+        [
+            "--digest",
+            "--once",
+            "--state-dir",
+            str(tmp_path),
+            "--ai-dir",
+            str(_ai_dir(tmp_path)),
+            "--no-ai",
+        ],
+        run=_Reporter({"instruments": [_row("nvda", "TRADE")]}),
+        send=sender,
+        clock=lambda: DIGEST_NOW,
+        sleep=lambda _s: None,
+        env=_env(),
+        ai_run=_AiRunner(),
+    )
+
+    assert code == script.EXIT_OK
+    assert "（AI 叙事已关闭：--no-ai）" in sender.sent[0][2]
+
+
+def test_main_digest_ai_force_reruns_when_file_exists(tmp_path: Path) -> None:
+    ai_dir = _seed_ai(tmp_path)
+    runner = _AiRunner()
+
+    code = script.main(
+        [
+            "--digest",
+            "--once",
+            "--state-dir",
+            str(tmp_path),
+            "--ai-dir",
+            str(ai_dir),
+            "--ai-force",
+        ],
+        run=_Reporter({"instruments": [_row("nvda", "TRADE")]}),
+        send=_Sender(),
+        clock=lambda: DIGEST_NOW,
+        sleep=lambda _s: None,
+        env=_env(DEEPSEEK_API_KEY="k"),
+        ai_run=runner,
+    )
+
+    assert code == script.EXIT_OK
+    assert runner.calls == [ai_dir / f"{AI_DAY}.json"]

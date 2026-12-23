@@ -23,8 +23,9 @@ from structure_sentinel.services.adapters import get_params
 from structure_sentinel.services.adapters.params_io import load_instrument_params
 
 PARAMS_DIR = Path(__file__).resolve().parents[1] / "data" / "instruments"
-# 卡 8-1：6 → 14（btc/eth/gold/nvda/rebar/soybean_meal + 8 个 Binance 现货代币标的）
-EXPECTED_INSTRUMENTS = 14
+# 卡 8-1：6 → 14（btc/eth/gold/nvda/rebar/soybean_meal + 8 个 Binance 现货代币标的）；
+# 卡 9-36 阶段 A：14 → 22（+8 个现货主流币 bnb/xrp/sol/trx/hype/zec/link/ada）
+EXPECTED_INSTRUMENTS = 22
 
 
 # 金标：键 = JSON 里出现过的键，值 = 期望生效值。
@@ -41,6 +42,18 @@ SPOT_SYMBOLS: tuple[tuple[str, str], ...] = (
     ("msft_b", "MSFTBUSDT"),
     ("mstr_b", "MSTRBUSDT"),
     ("coin_b", "COINBUSDT"),
+)
+
+# 卡 9-36 阶段 A：池内 8 个现货主流币（同 `spot_params` 口径，只有 instrument/symbol 不同）。
+MAJOR_SYMBOLS: tuple[tuple[str, str], ...] = (
+    ("bnb", "BNBUSDT"),
+    ("xrp", "XRPUSDT"),
+    ("sol", "SOLUSDT"),
+    ("trx", "TRXUSDT"),
+    ("hype", "HYPEUSDT"),
+    ("zec", "ZECUSDT"),
+    ("link", "LINKUSDT"),
+    ("ada", "ADAUSDT"),
 )
 
 
@@ -175,6 +188,8 @@ GOLDEN: dict[str, dict[str, Any]] = {
     },
     # 卡 8-1：Binance 现货代币标的（金属代币 + 股票代币）
     **{name: _spot_golden(name, symbol) for name, symbol in SPOT_SYMBOLS},
+    # 卡 9-36 阶段 A：Binance 现货主流币（同一份金标形状）
+    **{name: _spot_golden(name, symbol) for name, symbol in MAJOR_SYMBOLS},
 }
 
 

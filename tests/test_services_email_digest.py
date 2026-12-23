@@ -15,6 +15,7 @@ from structure_sentinel.services.watchlist_report import WATCHLIST_NOTES, Instru
 CST = timezone(timedelta(hours=8))
 NOW = datetime(2026, 12, 21, 0, 50, 30, tzinfo=timezone.utc)  # 周一 08:50:30（北京）
 SLOT = "2026-12-21T08:50:00+08:00"
+TWO = 2
 ROW: dict[str, object] = {
     "tier": "WAIT",
     "instrument": "nvda",
@@ -324,7 +325,18 @@ def test_parse_report_rejects_non_mapping_model(bad: object) -> None:
     assert excinfo.value.detail == "必须是 JSON 对象或 null"
 
 
-@pytest.mark.parametrize("key", ["reward_risk", "win_rate", "kelly_fraction"])
+@pytest.mark.parametrize(
+    "key",
+    [
+        "reward_risk",
+        "breakeven_win_rate",
+        "win_rate",
+        "risk_probability",
+        "expectancy_r",
+        "expectancy_pct",
+        "kelly_fraction",
+    ],
+)
 def test_parse_report_rejects_bad_model_numbers(key: str) -> None:
     with pytest.raises(SnapshotValidationError) as excinfo:
         ed.parse_report(_payload({"instrument": "nvda", "model": {key: "x"}}))
@@ -371,7 +383,7 @@ def test_tier_counts_empty_rows_are_all_zero() -> None:
 # ----------------------------------------------------------------- render_digest
 
 
-def test_render_digest_subject_and_body_verbatim() -> None:
+def test_render_digest_subject_and_summary_verbatim() -> None:
     rows = ed.parse_report(_payload(ROW, TRADE_ROW, NO_TRADE_ROW, ERROR_ROW))
 
     subject, body = ed.render_digest(rows, now=NOW)
@@ -380,15 +392,72 @@ def test_render_digest_subject_and_body_verbatim() -> None:
         "[Structure_Sentinel] 十层分析 2026-12-21 08:50（北京）· "
         "TRADE 1 / NEED_CONFIRM 0 / WAIT 1 / NO_TRADE 1 / ERROR 1"
     )
+    lines = body.splitlines()
+    assert lines[:12] == [
+        "Structure_Sentinel 十层分析",
+        "生成时间（UTC）：2026-12-21T00:50:30Z",
+        "生成时间（北京）：2026-12-21 08:50",
+        "",
+        "一、总结",
+        "概览：TRADE 1 / NEED_CONFIRM 0 / WAIT 1 / NO_TRADE 1 / ERROR 1",
+        "- 入场（TRADE）1 个：rebar（COMMODITY · RB）",
+        "- 待观察（NEED_CONFIRM / WAIT）1 个：nvda（US_STOCK · NVDA）",
+        "- 不满足（NO_TRADE）1 个",
+        "- 异常（ERROR）1 个",
+        "",
+        "二、逐品种详情",
+    ]
+
+
+def test_render_digest_body_verbatim() -> None:
+    rows = ed.parse_report(_payload(ROW, TRADE_ROW, NO_TRADE_ROW, ERROR_ROW))
+
+    _, body = ed.render_digest(rows, now=NOW)
+
     assert body == "\n".join(
         [
             "Structure_Sentinel 十层分析",
             "生成时间（UTC）：2026-12-21T00:50:30Z",
             "生成时间（北京）：2026-12-21 08:50",
             "",
+            "一、总结",
             "概览：TRADE 1 / NEED_CONFIRM 0 / WAIT 1 / NO_TRADE 1 / ERROR 1",
+            "- 入场（TRADE）1 个：rebar（COMMODITY · RB）",
+            "- 待观察（NEED_CONFIRM / WAIT）1 个：nvda（US_STOCK · NVDA）",
+            "- 不满足（NO_TRADE）1 个",
+            "- 异常（ERROR）1 个",
             "",
-            "重点（TRADE / NEED_CONFIRM / WAIT）：",
+            "二、逐品种详情",
+            "",
+            "### rebar（COMMODITY · RB）· TRADE · TRADE / SHORT",
+            "- 理由：-",
+            "- 入场 3100 / 止损 3160 / 目标 2980",
+            "- R:R 2.00（风险 1.94% · 目标 3.87%）",
+            "- 仓位 25.00% / 杠杆 1x / 置信度 0.71",
+            "- 参考模型：盈亏比 2.00",
+            "- 闸门 APPROVE：APPROVED",
+            "- 缺失层：capital",
+            "- 波段命中：-",
+            "- 逐层：",
+            "  - L0 趋势：上升趋势（降级：这次没看宏观）",
+            "  - L0.5 市况：—（未评估）",
+            "  - L2 事件定价：—（未评估）",
+            "  - L3 燃料不对称：—（未评估）",
+            "  - L3.5 基本面锚定：—（未评估）",
+            "  - L3.6 脆弱性：—（未评估）",
+            "  - L4 资金面：—（未评估）",
+            "  - L5 赔率比：0.900 < 门槛 1.5（不通过）",
+            "  - L5 观察预警：—（未评估）",
+            "  - L6 确认信号：—（未评估）",
+            "  - L7 仓位：—（未评估）",
+            "  - L8 出场：—（未评估）",
+            "  - L9 纪律：—（未评估）",
+            "  - L10 尾部风险：—（未评估）",
+            "  - L11 组合：组合缩放 0.60（PORTFOLIO_TOTAL_RISK）",
+            "- 备注：商品期货：只认主力连续",
+            "",
+            ed.DIGEST_SEPARATOR,
+            "",
             "### nvda（US_STOCK · NVDA）· WAIT · WAIT_CONFIRMATION / LONG",
             "- 理由：确认信号不足（等人工确认）",
             "- 入场 140 / 止损 132 / 目标 152",
@@ -418,55 +487,103 @@ def test_render_digest_subject_and_body_verbatim() -> None:
             "  - L11 组合：—（未评估）",
             "- 备注：l2",
             "",
-            "### rebar（COMMODITY · RB）· TRADE · TRADE / SHORT",
-            "- 理由：-",
-            "- 入场 3100 / 止损 3160 / 目标 2980",
-            "- R:R 2.00（风险 1.94% · 目标 3.87%）",
-            "- 仓位 25.00% / 杠杆 1x / 置信度 0.71",
-            "- 参考模型：盈亏比 2.00",
+            ed.DIGEST_SEPARATOR,
+            "",
+            "### btc（CRYPTO · BTCUSDT）· NO_TRADE · NO_TRADE / -",
+            "- 理由：趋势不确认",
+            "- 入场 - / 止损 - / 目标 -",
+            "- R:R -（风险 - · 目标 -）",
+            "- 仓位 - / 杠杆 - / 置信度 -",
+            "- 参考模型：盈亏比 1.50 ｜ 保本胜率 40.0% ｜ 几何参考胜率 42.0% ｜ "
+            "止损概率 58.0% ｜ 期望 +0.05R ｜ 期望幅度 +0.30% ｜ "
+            "满 Kelly 2.0%（半 Kelly 1.0%）",
             "- 闸门 APPROVE：APPROVED",
-            "- 缺失层：capital",
+            "- 缺失层：macro, events, capital, fragility",
             "- 波段命中：-",
             "- 逐层：",
-            "  - L0 趋势：上升趋势（降级：这次没看宏观）",
+            "  - L0 趋势：上升趋势",
             "  - L0.5 市况：—（未评估）",
             "  - L2 事件定价：—（未评估）",
             "  - L3 燃料不对称：—（未评估）",
             "  - L3.5 基本面锚定：—（未评估）",
             "  - L3.6 脆弱性：—（未评估）",
             "  - L4 资金面：—（未评估）",
-            "  - L5 赔率比：0.900 < 门槛 1.5（不通过）",
+            "  - L5 赔率比：1.842 ≥ 门槛 1.5（通过）",
+            "  - L5 观察预警：观察预警 0 条",
+            "  - L6 确认信号：—（未评估）",
+            "  - L7 仓位：—（未评估）",
+            "  - L8 出场：—（未评估）",
+            "  - L9 纪律：—（未评估）",
+            "  - L10 尾部风险：—（未评估）",
+            "  - L11 组合：—（未评估）",
+            "- 备注：l3=volume_profile(proxy), capital(L4 未生效)",
+            "",
+            ed.DIGEST_SEPARATOR,
+            "",
+            "### gold（METAL · XAUUSD）· ERROR · - / -",
+            "- 理由：-",
+            "- 入场 - / 止损 - / 目标 -",
+            "- R:R -（风险 - · 目标 -）",
+            "- 仓位 - / 杠杆 - / 置信度 -",
+            "- 参考模型：-（缺价位，算不出）",
+            "- 闸门 -：-",
+            "- 缺失层：-",
+            "- 波段命中：-",
+            "- 逐层：",
+            "  - L0 趋势：—（未评估）",
+            "  - L0.5 市况：—（未评估）",
+            "  - L2 事件定价：—（未评估）",
+            "  - L3 燃料不对称：—（未评估）",
+            "  - L3.5 基本面锚定：—（未评估）",
+            "  - L3.6 脆弱性：—（未评估）",
+            "  - L4 资金面：—（未评估）",
+            "  - L5 赔率比：—（未评估）",
             "  - L5 观察预警：—（未评估）",
             "  - L6 确认信号：—（未评估）",
             "  - L7 仓位：—（未评估）",
             "  - L8 出场：—（未评估）",
             "  - L9 纪律：—（未评估）",
             "  - L10 尾部风险：—（未评估）",
-            "  - L11 组合：组合缩放 0.60（PORTFOLIO_TOTAL_RISK）",
-            "- 备注：商品期货：只认主力连续",
+            "  - L11 组合：—（未评估）",
+            "- 备注：-",
+            "- 错误：DataSourceError: HTTP 500",
             "",
-            "其余（NO_TRADE / ERROR）：",
-            "- btc（CRYPTO · BTCUSDT）· NO_TRADE · NO_TRADE / - · 原因 趋势不确认 · "
-            "闸门 APPROVE · 缺失层 macro, events, capital, fragility · 错误 -",
-            "- gold（METAL · XAUUSD）· ERROR · - / - · 原因 - · 闸门 - · 缺失层 - · "
-            "错误 DataSourceError: HTTP 500",
+            "三、AI 叙事（DeepSeek）",
             "",
-            "口径与免责：",
+            "- （无）",
+            "",
+            "四、口径与免责",
+            "",
             *(f"- {note}" for note in WATCHLIST_NOTES),
             f"- {ed.MODEL_DISCLAIMER}",
+            *(f"- {note}" for note in ed.AI_NOTES),
         ]
     )
 
 
-def test_render_digest_marks_empty_sections() -> None:
-    _, only_rest = ed.render_digest(ed.parse_report(_payload(NO_TRADE_ROW)), now=NOW)
-    _, only_focus = ed.render_digest(ed.parse_report(_payload(TRADE_ROW)), now=NOW)
+def test_render_digest_summary_lists_multiple_names() -> None:
+    copper = {**TRADE_ROW, "instrument": "copper", "symbol": "CU"}
+    rows = ed.parse_report(_payload(TRADE_ROW, copper, ROW, ROW))
+
+    _, body = ed.render_digest(rows, now=NOW)
 
     assert (
-        "重点（TRADE / NEED_CONFIRM / WAIT）：\n- （无）\n\n其余（NO_TRADE / ERROR）："
-        in (only_rest)
+        "- 入场（TRADE）2 个：rebar（COMMODITY · RB）、copper（COMMODITY · CU）" in body
     )
-    assert "其余（NO_TRADE / ERROR）：\n- （无）\n\n口径与免责：" in only_focus
+    assert (
+        "- 待观察（NEED_CONFIRM / WAIT）2 个：nvda（US_STOCK · NVDA）、"
+        "nvda（US_STOCK · NVDA）" in body
+    )
+
+
+def test_render_digest_marks_empty_sections() -> None:
+    _, body = ed.render_digest((), now=NOW)
+
+    assert "- 入场（TRADE）0 个：（无）" in body
+    assert "- 待观察（NEED_CONFIRM / WAIT）0 个：（无）" in body
+    assert "- 不满足（NO_TRADE）0 个" in body
+    assert "- 异常（ERROR）0 个" in body
+    assert "二、逐品种详情\n\n- （无）\n" in body
 
 
 def test_render_digest_renders_dashes_for_missing_numbers() -> None:
@@ -506,6 +623,181 @@ def test_render_digest_model_line_when_model_missing() -> None:
     _, body = ed.render_digest(ed.parse_report(_payload(row)), now=NOW)
 
     assert "- 参考模型：-（缺价位，算不出）" in body
+
+
+# ------------------------------------------------- 卡 9-33：AI 叙事段 / 日期键
+
+AI_RESULT: dict[str, object] = {
+    "mode": "focus",
+    "called": TWO,
+    "reason": None,
+    "skipped": ["ETHUSDT", "MSFT"],
+    "skipped_budget": [],
+    "table": ["| symbol |", "|---|", "| NVDA |"],
+    "focus": {
+        "items": [
+            {
+                "symbol": "NVDA",
+                "verdict": "偏多",
+                "thesis": "论点",
+                "trigger": "触发",
+                "invalidation": "失效",
+                "levels": {"entry": 140.0, "stop": None, "target": 152.0},
+                "confidence": 0.62,
+                "missing_ack": [],
+            }
+        ],
+        "error": None,
+    },
+    "summary": {"observations": ["观察一"], "error": None},
+    "problems": ["p1"],
+}
+
+
+def test_local_day_uses_beijing_offset() -> None:
+    assert ed.local_day(NOW) == "2026-12-21"
+    assert (
+        ed.local_day(datetime(2026, 12, 21, 16, 0, tzinfo=timezone.utc)) == "2026-12-22"
+    )
+
+
+def test_parse_ai_result_requires_mapping() -> None:
+    assert ed.parse_ai_result({"called": 1}) == {"called": 1}
+    assert ed.parse_ai_result([1]) is None
+    assert ed.parse_ai_result("x") is None
+
+
+def test_render_ai_block_with_result_renders_all_sections() -> None:
+    assert ed.render_ai_block(AI_RESULT) == [
+        "三、AI 叙事（DeepSeek）",
+        "",
+        "- AI 调用：2 次 · 未送 AI（数据缺失）：2 个",
+        "",
+        "规则概览（0 token，确定性）：",
+        "| symbol |",
+        "|---|",
+        "| NVDA |",
+        "",
+        "重点（AI 叙事）：",
+        "- NVDA · 偏多 · 置信度 0.62",
+        "  - thesis：论点",
+        "  - trigger：触发",
+        "  - invalidation：失效",
+        "  - levels：入场 140 / 止损 - / 目标 152",
+        "",
+        "跨品种观察：",
+        "- 观察一",
+        "",
+        "校验问题：1 条（前 3 条）",
+        "- p1",
+        "",
+    ]
+
+
+def test_render_ai_block_levels_and_error_only_focus() -> None:
+    with_levels = ed.render_ai_block(
+        {
+            "called": 1,
+            "focus": {
+                "items": [
+                    {
+                        "symbol": "NVDA",
+                        "verdict": "偏多",
+                        "levels": {"entry": 140.0, "stop": 132.0, "target": 152.0},
+                    }
+                ],
+                "error": None,
+            },
+            "summary": {"observations": [], "error": None},
+            "problems": [],
+        }
+    )
+
+    assert "  - levels：入场 140 / 止损 132 / 目标 152" in with_levels
+
+    only_error = ed.render_ai_block(
+        {
+            "called": 1,
+            "focus": {"items": [], "error": "boom"},
+            "summary": {"observations": [], "error": None},
+            "problems": [],
+        }
+    )
+
+    assert "- 重点层错误：boom" in only_error
+    assert "- 重点：（无）" in only_error
+
+
+def test_render_ai_block_empty_focus_without_error_is_omitted() -> None:
+    lines = ed.render_ai_block(
+        {
+            "called": 1,
+            "focus": {"items": [], "error": None},
+            "summary": {"observations": [], "error": None},
+            "problems": [],
+        }
+    )
+
+    assert lines == [
+        "三、AI 叙事（DeepSeek）",
+        "",
+        "- AI 调用：1 次 · 未送 AI（数据缺失）：0 个",
+        "",
+        "校验问题：0 条",
+        "",
+    ]
+
+
+def test_render_ai_block_status_and_missing() -> None:
+    assert ed.render_ai_block(
+        None, status="（未配置 DEEPSEEK_API_KEY，跳过 AI 叙事）"
+    ) == [
+        "三、AI 叙事（DeepSeek）",
+        "",
+        "- （未配置 DEEPSEEK_API_KEY，跳过 AI 叙事）",
+        "",
+    ]
+    assert ed.render_ai_block(None) == ["三、AI 叙事（DeepSeek）", "", "- （无）", ""]
+
+
+def test_render_ai_block_tolerates_messy_shapes() -> None:
+    text = "\n".join(
+        ed.render_ai_block(
+            {
+                "called": None,
+                "reason": "no_focus",
+                "skipped": "x",
+                "skipped_budget": ["NVDA"],
+                "table": "x",
+                "focus": {
+                    "items": [{"symbol": 123, "verdict": None, "levels": "x"}],
+                    "error": "boom",
+                },
+                "summary": {"observations": "x", "error": "down"},
+                "problems": "x",
+            }
+        )
+    )
+
+    assert "- AI 调用：- 次 · 未送 AI（数据缺失）：0 个" in text
+    assert "- 未调用原因：no_focus" in text
+    assert "- 预算已用尽、本轮未送：NVDA" in text
+    assert "- 重点层错误：boom" in text
+    assert "- - · - · 置信度 -" in text
+    assert "  - levels：入场 - / 止损 - / 目标 -" in text
+    assert "- 跨品种错误：down" in text
+    assert "校验问题：0 条" in text
+
+
+def test_render_digest_passes_ai_section_through() -> None:
+    _, body = ed.render_digest(
+        ed.parse_report(_payload(TRADE_ROW)), now=NOW, ai=AI_RESULT
+    )
+
+    assert "三、AI 叙事（DeepSeek）" in body
+    assert "- AI 调用：2 次" in body
+    assert "- NVDA · 偏多 · 置信度 0.62" in body
+    assert "四、口径与免责" in body
 
 
 # ---------------------------------------------------------------- 时段调度 / 状态

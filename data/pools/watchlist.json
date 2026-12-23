@@ -44,10 +44,10 @@
         "symbol": "JM"
       },
       {
-        "symbol": "AG"
+        "symbol": "LH"
       },
       {
-        "symbol": "LH"
+        "symbol": "AG"
       },
       {
         "symbol": "AL"
@@ -109,11 +109,11 @@
       },
       {
         "market": 105,
-        "symbol": "NVDA"
+        "symbol": "MSFT"
       },
       {
         "market": 105,
-        "symbol": "MSFT"
+        "symbol": "NVDA"
       },
       {
         "market": 105,
@@ -149,11 +149,11 @@
       },
       {
         "market": 106,
-        "symbol": "BRK_B"
+        "symbol": "BRK_A"
       },
       {
         "market": 106,
-        "symbol": "BRK_A"
+        "symbol": "BRK_B"
       },
       {
         "market": 105,
@@ -212,20 +212,20 @@
         "symbol": "COST"
       },
       {
-        "market": 106,
-        "symbol": "PG"
-      },
-      {
-        "market": 106,
-        "symbol": "KO"
-      },
-      {
         "market": 105,
         "symbol": "PANW"
       },
       {
         "market": 106,
         "symbol": "CVX"
+      },
+      {
+        "market": 106,
+        "symbol": "PG"
+      },
+      {
+        "market": 106,
+        "symbol": "KO"
       },
       {
         "market": 106,
@@ -268,16 +268,12 @@
         "symbol": "NVS"
       },
       {
-        "market": 105,
-        "symbol": "TXN"
-      },
-      {
         "market": 106,
         "symbol": "RTX"
       },
       {
-        "market": 106,
-        "symbol": "AZN"
+        "market": 105,
+        "symbol": "TXN"
       },
       {
         "market": 106,
@@ -285,19 +281,11 @@
       },
       {
         "market": 106,
+        "symbol": "AZN"
+      },
+      {
+        "market": 106,
         "symbol": "TMO"
-      },
-      {
-        "market": 105,
-        "symbol": "CRWD"
-      },
-      {
-        "market": 106,
-        "symbol": "MS"
-      },
-      {
-        "market": 106,
-        "symbol": "IBM"
       },
       {
         "market": 106,
@@ -305,598 +293,10 @@
       },
       {
         "market": 106,
-        "symbol": "HSBC"
-      },
-      {
-        "market": 105,
-        "symbol": "AMAT"
-      },
-      {
-        "market": 105,
-        "symbol": "AMGN"
-      },
-      {
-        "market": 105,
-        "symbol": "NFLX"
-      },
-      {
-        "market": 105,
-        "symbol": "LRCX"
-      },
-      {
-        "market": 106,
-        "symbol": "RY"
-      },
-      {
-        "market": 106,
-        "symbol": "TM"
-      },
-      {
-        "market": 106,
-        "symbol": "GS"
-      },
-      {
-        "market": 107,
-        "symbol": "MLPR"
-      },
-      {
-        "market": 106,
-        "symbol": "WFC"
-      },
-      {
-        "market": 106,
-        "symbol": "SAP"
-      },
-      {
-        "market": 105,
-        "symbol": "LIN"
-      },
-      {
-        "market": 106,
-        "symbol": "DELL"
-      },
-      {
-        "market": 106,
-        "symbol": "DIS"
-      },
-      {
-        "market": 106,
-        "symbol": "GEV"
-      },
-      {
-        "market": 105,
-        "symbol": "SHOP"
-      },
-      {
-        "market": 106,
-        "symbol": "MUFG"
-      },
-      {
-        "market": 105,
-        "symbol": "ARM"
-      },
-      {
-        "market": 106,
-        "symbol": "BABA"
-      },
-      {
-        "market": 106,
-        "symbol": "VZ"
-      },
-      {
-        "market": 106,
-        "symbol": "AXP"
-      },
-      {
-        "market": 106,
-        "symbol": "MCD"
-      },
-      {
-        "market": 105,
-        "symbol": "KLAC"
-      },
-      {
-        "market": 105,
-        "symbol": "GILD"
-      },
-      {
-        "market": 106,
-        "symbol": "APH"
-      },
-      {
-        "market": 105,
-        "symbol": "PEP"
-      },
-      {
-        "market": 107,
-        "symbol": "DGP"
-      },
-      {
-        "market": 106,
-        "symbol": "KOF"
-      },
-      {
-        "market": 106,
-        "symbol": "BHP"
-      },
-      {
-        "market": 106,
-        "symbol": "WELL"
-      },
-      {
-        "market": 106,
-        "symbol": "WMB"
-      },
-      {
-        "market": 106,
-        "symbol": "C"
-      },
-      {
-        "market": 106,
-        "symbol": "ABT"
-      },
-      {
-        "market": 105,
-        "symbol": "QCOM"
-      },
-      {
-        "market": 106,
-        "symbol": "TTE"
-      },
-      {
-        "market": 105,
-        "symbol": "ADI"
-      },
-      {
-        "market": 105,
-        "symbol": "TMUS"
-      },
-      {
-        "market": 106,
-        "symbol": "TD"
-      },
-      {
-        "market": 106,
-        "symbol": "NEE"
-      },
-      {
-        "market": 106,
-        "symbol": "BLK"
-      },
-      {
-        "market": 106,
-        "symbol": "NVO"
-      },
-      {
-        "market": 106,
-        "symbol": "DE"
-      },
-      {
-        "market": 106,
-        "symbol": "UNP"
-      },
-      {
-        "market": 106,
-        "symbol": "DHR"
-      },
-      {
-        "market": 105,
-        "symbol": "APP"
-      },
-      {
-        "market": 107,
-        "symbol": "IFED"
-      },
-      {
-        "market": 106,
-        "symbol": "SCHW"
-      },
-      {
-        "market": 106,
-        "symbol": "T"
-      },
-      {
-        "market": 106,
-        "symbol": "SAN"
-      },
-      {
-        "market": 105,
-        "symbol": "MRVL"
-      },
-      {
-        "market": 106,
-        "symbol": "COP"
-      },
-      {
-        "market": 106,
-        "symbol": "TJX"
-      },
-      {
-        "market": 106,
-        "symbol": "ACN"
-      },
-      {
-        "market": 106,
-        "symbol": "SONY"
-      },
-      {
-        "market": 106,
-        "symbol": "BUD"
-      },
-      {
-        "market": 106,
-        "symbol": "PFE"
-      },
-      {
-        "market": 106,
-        "symbol": "HDB"
-      },
-      {
-        "market": 105,
-        "symbol": "ISRG"
-      },
-      {
-        "market": 105,
-        "symbol": "STX"
-      },
-      {
-        "market": 105,
-        "symbol": "FTNT"
-      },
-      {
-        "market": 106,
-        "symbol": "LMT"
-      },
-      {
-        "market": 106,
-        "symbol": "UL"
-      },
-      {
-        "market": 105,
-        "symbol": "WDC"
-      },
-      {
-        "market": 106,
-        "symbol": "SMFG"
-      },
-      {
-        "market": 106,
-        "symbol": "CB"
-      },
-      {
-        "market": 106,
-        "symbol": "NET"
-      },
-      {
-        "market": 106,
-        "symbol": "SPGI"
-      },
-      {
-        "market": 105,
-        "symbol": "VRTX"
-      },
-      {
-        "market": 106,
-        "symbol": "IBN"
-      },
-      {
-        "market": 106,
-        "symbol": "PGR"
-      },
-      {
-        "market": 106,
-        "symbol": "ETN"
-      },
-      {
-        "market": 106,
-        "symbol": "UBS"
-      },
-      {
-        "market": 107,
-        "symbol": "UCIB"
-      },
-      {
-        "market": 106,
-        "symbol": "MO"
-      },
-      {
-        "market": 106,
-        "symbol": "CRM"
-      },
-      {
-        "market": 105,
-        "symbol": "SNY"
-      },
-      {
-        "market": 105,
-        "symbol": "PDD"
-      },
-      {
-        "market": 106,
-        "symbol": "BA"
-      },
-      {
-        "market": 106,
-        "symbol": "SPOT"
-      },
-      {
-        "market": 105,
-        "symbol": "ADP"
-      },
-      {
-        "market": 106,
-        "symbol": "PLD"
-      },
-      {
-        "market": 106,
-        "symbol": "LOW"
-      },
-      {
-        "market": 106,
-        "symbol": "MCK"
-      },
-      {
-        "market": 106,
-        "symbol": "UBER"
-      },
-      {
-        "market": 106,
-        "symbol": "BTI"
-      },
-      {
-        "market": 106,
-        "symbol": "BBVA"
-      },
-      {
-        "market": 106,
-        "symbol": "SCCO"
-      },
-      {
-        "market": 105,
-        "symbol": "SBUX"
-      },
-      {
-        "market": 106,
-        "symbol": "PH"
-      },
-      {
-        "market": 106,
-        "symbol": "MDT"
-      },
-      {
-        "market": 105,
-        "symbol": "BKNG"
-      },
-      {
-        "market": 106,
-        "symbol": "BMY"
-      },
-      {
-        "market": 105,
-        "symbol": "CME"
-      },
-      {
-        "market": 106,
-        "symbol": "SYK"
-      },
-      {
-        "market": 106,
-        "symbol": "NEM"
-      },
-      {
-        "market": 106,
-        "symbol": "MFG"
-      },
-      {
-        "market": 105,
-        "symbol": "ABNB"
-      },
-      {
-        "market": 106,
-        "symbol": "BP"
-      },
-      {
-        "market": 107,
-        "symbol": "MLPB"
-      },
-      {
-        "market": 106,
-        "symbol": "SO"
-      },
-      {
-        "market": 105,
-        "symbol": "REGN"
-      },
-      {
-        "market": 106,
-        "symbol": "ENB"
-      },
-      {
-        "market": 105,
-        "symbol": "SNDK"
-      },
-      {
-        "market": 106,
-        "symbol": "SNOW"
-      },
-      {
-        "market": 106,
-        "symbol": "NEE_S"
-      },
-      {
-        "market": 105,
-        "symbol": "EQIX"
-      },
-      {
-        "market": 105,
-        "symbol": "MAR"
-      },
-      {
-        "market": 106,
-        "symbol": "COF"
-      },
-      {
-        "market": 106,
-        "symbol": "HCA"
-      },
-      {
-        "market": 106,
-        "symbol": "CVS"
-      },
-      {
-        "market": 106,
-        "symbol": "BMO"
-      },
-      {
-        "market": 106,
-        "symbol": "VLO"
-      },
-      {
-        "market": 106,
-        "symbol": "NEE_T"
-      },
-      {
-        "market": 106,
-        "symbol": "GD"
-      },
-      {
-        "market": 106,
-        "symbol": "PWR"
-      },
-      {
-        "market": 106,
-        "symbol": "MRSH"
-      },
-      {
-        "market": 106,
-        "symbol": "ICE"
-      },
-      {
-        "market": 106,
-        "symbol": "MPC"
-      },
-      {
-        "market": 106,
-        "symbol": "DUK"
-      },
-      {
-        "market": 105,
-        "symbol": "MRNA"
-      },
-      {
-        "market": 106,
-        "symbol": "GSK"
-      },
-      {
-        "market": 106,
-        "symbol": "RIO"
-      },
-      {
-        "market": 105,
-        "symbol": "CEG"
-      },
-      {
-        "market": 106,
-        "symbol": "GLW"
-      },
-      {
-        "market": 106,
-        "symbol": "PSX"
-      },
-      {
-        "market": 106,
-        "symbol": "MMM"
-      },
-      {
-        "market": 106,
-        "symbol": "HWM"
-      },
-      {
-        "market": 106,
-        "symbol": "BNS"
-      },
-      {
-        "market": 106,
-        "symbol": "BNY"
-      },
-      {
-        "market": 105,
-        "symbol": "CMCSA"
-      },
-      {
-        "market": 106,
-        "symbol": "NEE_V"
-      },
-      {
-        "market": 106,
-        "symbol": "WM"
-      },
-      {
-        "market": 106,
-        "symbol": "UPS"
-      },
-      {
-        "market": 106,
-        "symbol": "CM"
-      },
-      {
-        "market": 106,
-        "symbol": "MSI"
-      },
-      {
-        "market": 106,
-        "symbol": "AMT"
-      },
-      {
-        "market": 106,
-        "symbol": "RACE"
-      },
-      {
-        "market": 105,
-        "symbol": "SNPS"
-      },
-      {
-        "market": 106,
-        "symbol": "CNQ"
-      },
-      {
-        "market": 106,
-        "symbol": "EQNR"
-      },
-      {
-        "market": 106,
-        "symbol": "EMR"
-      },
-      {
-        "market": 105,
-        "symbol": "CTAS"
-      },
-      {
-        "market": 105,
-        "symbol": "CDNS"
-      },
-      {
-        "market": 105,
-        "symbol": "CSX"
-      },
-      {
-        "market": 107,
-        "symbol": "AMJB"
-      },
-      {
-        "market": 107,
-        "symbol": "FNGO"
-      },
-      {
-        "market": 106,
-        "symbol": "CVNA"
-      },
-      {
-        "market": 106,
-        "symbol": "RCL"
+        "symbol": "IBM"
       }
     ]
   },
-  "generated_at": "2026-12-21T10:55:27Z",
+  "generated_at": "2026-12-22T10:28:34Z",
   "version": 1
 }

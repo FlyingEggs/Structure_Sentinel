@@ -23,6 +23,17 @@ def _rank(symbol: str, market: int, cap: float = 1.0) -> UsRankRow:
     return UsRankRow(symbol=symbol, market=market, name=symbol, market_cap_usd=cap)
 
 
+# ---------------------------------------------------------------- 卡 9-32 默认规模
+
+
+def test_default_pool_sizes_are_pinned() -> None:
+    assert (
+        pr.DEFAULT_CRYPTO_TOP,
+        pr.DEFAULT_US_TOP,
+        pr.DEFAULT_COMMODITY_TOP,
+    ) == (10, 50, 20)
+
+
 # ------------------------------------------------------------- crypto_candidates
 
 
@@ -387,8 +398,8 @@ GOLDEN_LINES = (
     "",
     "## 六、口径与免责",
     "",
-    "- 口径：crypto = CoinLore 市值降序 + 剔除稳定币/包装品 + Binance exchangeInfo(TRADING/USDT)；"
-    "us = 东财市值排名（market 取 f13，105/106/107）；commodity = 新浪期货根代码（9-19 的 20 日均 OI/量 ≥ 10 万 Top-N）。",
+    "- 口径：crypto = CoinLore 市值降序 + 剔除稳定币/包装品 + Binance exchangeInfo(TRADING/USDT) 取前 10；"
+    "us = 东财市值排名前 50（market 取 f13，105/106/107）；commodity = 新浪期货根代码（9-19 的 20 日均 OI/量 ≥ 10 万 Top-20）。",
     "- 池只决定「看哪些品种」，不代表任何方向或买卖建议；单品种失败/被跳过不阻断整池。",
     "- 待观察池，不是已验证策略（7-x 默认阈值在加密 1h 回测 FAIL，PF 1.17）。",
 )

@@ -23,6 +23,7 @@ from structure_sentinel.services.adapters.btc import (
 )
 from structure_sentinel.services.adapters.eth import ETH_PARAMS, EthAdapter
 from structure_sentinel.services.sources import DataSourceError
+from structure_sentinel.services.sources.coinglass import CoinGlassSource
 
 ETH_TIME_STOP_DAYS = 5
 ETH_MAX_LEVERAGE = 3.0
@@ -196,6 +197,29 @@ def test_eth_adapter_honours_custom_params(
 
     assert {sent["symbol"] for _, sent, _ in transport.requests} == {"ETHUSDC"}
     assert {sent["exchange"] for _, sent, _ in transport.requests} == {"OKX"}
+
+
+def test_eth_adapter_forwards_custom_source_factory(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]], fixed_now: datetime
+) -> None:
+    """自定义 ``source_factory`` 必须传到基类并真正用于取数（漏传会静默退回默认源）。"""
+    transport = _RecordingTransport(_payloads(coinglass_payloads))
+    seen: list[str] = []
+
+    def _factory(*args: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs["config"].symbol)
+        return CoinGlassSource(*args, **kwargs)
+
+    adapter = EthAdapter(
+        api_key="key",
+        transport=transport,
+        clock=lambda: fixed_now,
+        source_factory=_factory,
+    )
+
+    adapter.fetch_engine_input()
+
+    assert set(seen) == {"ETHUSDT"}
 
 
 def test_eth_and_btc_agree_on_shared_payload(

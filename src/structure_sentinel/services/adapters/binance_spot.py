@@ -1,4 +1,4 @@
-"""Binance **现货**口径的代币化标的（金属代币 + 股票代币）：只给 ``CryptoAdapter`` 提供参数。
+"""Binance **现货**口径的标的（卡 8-1 金属代币 + 股票代币；卡 9-36 阶段 A 现货主流币）：只给 ``CryptoAdapter`` 提供参数。
 
 卡 8-1 的口径（写在最高处，避免后来者误当永续）：
 
@@ -8,6 +8,9 @@
 - ``fuel_source="volume_profile"``：Coinglass 没有这些标的的清算热图，L3 用成交密集区代理
   （``volume_profile`` 自报 ``source/quality=MEDIUM``，禁止让"成交换手量"看起来像"强平单"）；
 - 参数起点照搬 ``btc`` 的加密默认（卡 8-1 D2：**本卡不调参**；ATR% 读数只做记录）。
+
+卡 9-36 阶段 A：``MAJOR_INSTRUMENTS`` = 池内 8 个现货主流币（bnb/xrp/sol/trx/hype/zec/link/ada，符号 ``<BASE>USDT``），
+参数复用同一个 ``spot_params``。**与 ``SPOT_INSTRUMENTS`` 分开**：9-14 日报的「加密 10」按后者定义（口径不动）。
 """
 
 from __future__ import annotations
@@ -61,4 +64,16 @@ SPOT_INSTRUMENTS: dict[str, InstrumentParams] = {
     "msft_b": spot_params("msft_b", "MSFTBUSDT"),
     "mstr_b": spot_params("mstr_b", "MSTRBUSDT"),
     "coin_b": spot_params("coin_b", "COINBUSDT"),
+}
+
+# 卡 9-36 阶段 A：池内 8 个现货主流币（与 SPOT_INSTRUMENTS 分开，避免改动 9-14 的「加密 10」口径）。
+MAJOR_INSTRUMENTS: dict[str, InstrumentParams] = {
+    "bnb": spot_params("bnb", "BNBUSDT"),
+    "xrp": spot_params("xrp", "XRPUSDT"),
+    "sol": spot_params("sol", "SOLUSDT"),
+    "trx": spot_params("trx", "TRXUSDT"),
+    "hype": spot_params("hype", "HYPEUSDT"),
+    "zec": spot_params("zec", "ZECUSDT"),
+    "link": spot_params("link", "LINKUSDT"),
+    "ada": spot_params("ada", "ADAUSDT"),
 }
