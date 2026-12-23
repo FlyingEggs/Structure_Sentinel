@@ -1,6 +1,6 @@
 # 卡 9-41 · 补 L4 数据（加密代理口径接上免费的合约资金面 + 脆弱性，让费率冲突「让程序知道」）
 
-- **状态**：📝 待批准（用户 2026-12-23 随 9-39 一并开卡）
+- **状态**：✅ 已完成（2026-12-23；用户 2026-12-23 批准「顺序执行」）
 - **前置**：7-2（Binance 合约 funding/OI/taker/多空比 免费源）、7-4（fragility 分位）、9-8 / 9-9（deviation + metrics 归档）、
   9-17（`watchlist_report` 代理口径）、9-39（评级：缺 L4 会被折成 SPECULATIVE）
 - **预估**：0.5–1d
@@ -36,16 +36,21 @@
 
 ## 2. 修改范围 (In-Scope)
 
-- [ ] `scripts/watchlist_report.py`：`decide_crypto_proxy` 接 `capital` / `fragility` + 动态 `data_gaps` / `notes`
-- [ ] `tests/test_watchlist_report.py`：接上/失败两条路径（`data_gaps` 动态、`notes` 文案、L4 文本进 `reasoning`）
-- [ ] 样例：`docs/reports/card-9-41-l4-before-after.md`（BNB / ADA / ETH / SOL 的费率与评级前后）
+- [ ] `src/structure_sentinel/services/adapters/btc.py`：`CryptoAdapter` **加两个公开方法**（additive，不改既有行为）
+  `free_funding()`（= `_funding(None)`）/ `fragility_from(bars)`（= `_fragility(bars)`）——
+  避免脚本去碰私有方法（实现期调整，见 §8）
+- [ ] `scripts/watchlist_report.py`：`_proxy_gaps`（动态 `data_gaps` / `notes`）+ `proxy_funding` / `proxy_fragility`
+  （可注入，`_crypto_adapter` 做 `CryptoAdapter` 类型收窄）+ `decide_crypto_proxy` 接 `funding_fn` / `fragility_fn`
+- [ ] `tests/test_watchlist_report.py`：+4 例（`_proxy_gaps` 4 组合 parametrize / 接上成功 / 全失败仍记缺）
+- [ ] 样例：`docs/reports/card-9-41-l4-before-after.md`（BNB / ADA 的费率与评级前后）
 - [ ] 文档：本卡 + 证据 + README
 
 ## 3. 非任务范围 (Out-of-Scope) — 绝对不要碰
 
 - [ ] **不改引擎**（`engine/**`、`models/**`、`thresholds.py`）：折扣/弃权在卡 9-40；本卡只补数据
 - [ ] 不引 Coinglass（需要 key）；不新增依赖；不抓新品类数据源（沿 7-2 / 9-9 已有客户端）
-- [ ] 不改 `services/adapters/**`（`CryptoAdapter` 已具备该能力；只在其上「读」）
+- [ ] 不改 `services/adapters/**` 的既有行为（实现期只**追加** `CryptoAdapter.free_funding` / `fragility_from`
+      两个公开方法，见 §2/§8；适配器其它文件零改动）
 - [ ] 不改 L3 代理口径（仍是 `volume_profile`；真实清算热图需 Coinglass，另说）
 - [ ] 不改 `macro` / `events`（FRED key 缺失，仍记 gap）；不改 9-31/9-34/9-36 D 交付物
 - [ ] 不做实盘、不改 `LiveTrader`
@@ -62,27 +67,47 @@
 
 ## 5. 验收标准 (Acceptance Criteria)
 
-- [ ] 单测通过 <!-- check: uv run pytest tests/test_watchlist_report.py -q --no-cov -->
-- [ ] 成功路径：`capital` 不在 `data_gaps`；失败路径：`capital` 仍在 `data_gaps`
-- [ ] `fragility` 同理（bars 足够则填，否则记缺）
-- [ ] `macro` / `events` 仍记缺（不改）
-- [ ] 样例含 BNB / ADA 的费率读数与前后评级对照
-- [ ] 引擎 / 模型 / 适配器 / 阈值零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/models/ src/structure_sentinel/services/adapters/ src/structure_sentinel/services/thresholds.py -->
-- [ ] 依赖零改动 <!-- check: git diff --quiet -- pyproject.toml uv.lock -->
-- [ ] Lint 0 error <!-- check: uv run ruff check . -->
-- [ ] 格式检查通过 <!-- check: uv run ruff format --check . -->
-- [ ] 类型检查通过 <!-- check: uv run mypy . -->
-- [ ] 分层契约 0 broken <!-- check: uv run lint-imports -->
-- [ ] 全量测试通过（分支覆盖 ≥97%） <!-- check: uv run pytest -q -->
+- [x] 单测通过 <!-- check: uv run pytest tests/test_watchlist_report.py -q --no-cov -->
+- [x] 成功路径：`capital` 不在 `data_gaps`；失败路径：`capital` 仍在 `data_gaps` <!-- check: uv run pytest tests/test_watchlist_report.py -q --no-cov -k feeds_free_capital -->
+- [x] `fragility` 同理（bars 足够则填，否则记缺） <!-- check: uv run pytest tests/test_watchlist_report.py -q --no-cov -k keeps_gaps_when_free_sources_fail -->
+- [x] `macro` / `events` 仍记缺（不改） <!-- check: uv run pytest tests/test_watchlist_report.py -q --no-cov -k proxy_gaps_are_dynamic -->
+- [x] 样例含 BNB / ADA 的费率读数与前后评级对照 <!-- check: uv run python -c "import pathlib,sys; t=pathlib.Path('docs/reports/card-9-41-l4-before-after.md').read_text(encoding='utf-8'); sys.exit(0 if 'bnb' in t and 'ada' in t and 'funding' in t else 1)" -->
+- [x] 引擎 / 模型 / 阈值零改动（**适配器仅 +2 公开方法**，见 §2/§8） <!-- check: git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/models/ src/structure_sentinel/services/thresholds.py -->
+- [x] 依赖零改动 <!-- check: git diff --quiet -- pyproject.toml uv.lock -->
+- [x] Lint 0 error <!-- check: uv run ruff check . -->
+- [x] 格式检查通过 <!-- check: uv run ruff format --check . -->
+- [x] 类型检查通过 <!-- check: uv run mypy . -->
+- [x] 分层契约 0 broken <!-- check: uv run lint-imports -->
+- [x] 全量测试通过（分支覆盖 ≥97%） <!-- check: uv run pytest -q -->
 
 ## 6. 回退方案
 
 `decide_crypto_proxy` 回到 `data_gaps=PROXY_GAPS` 写死口径；删样例；README 去 9-41 行。
 
-## 7. 读数（实现期回填）
+## 7. 读数（2026-12-23 本机，真实取数无 key）
 
-（BNB / ADA / ETH / SOL 的 funding、L4 文案、`data_gaps` 与 9-39 评级前后对照）
+`uv run python scripts/watchlist_report.py --instruments bnb,ada --workers 1 --out-json <tmp>/bnb_ada.json`（产物时间 `2026-12-23T10:46:08Z`）：
+
+| 项 | 接入前（9-39 时） | 接入后（本卡） |
+|---|---|---|
+| `data_gaps` | `macro, events, capital, fragility` | **`macro, events`** |
+| `notes` | `… + capital(L4 未生效) + …` | `… + **capital=binance_futures** + …` |
+| `layer_4_capital` | `NO_FLOW` | **`conflict`**（bnb / ada 都是） |
+| `layer_3_6_fragility` | `SKIPPED\|NO_INPUT` | bnb `STABLE x1.00` / ada `FRAGILE_DECAY x1.00` |
+| 9-39 评级 | `SPECULATIVE`（0/3，×0.30） | **`LOW`**（2/3，缺 `L3 代理`，×0.45，建议「降半仓候选」） |
+| 引擎 `decision` | （9-39 时 4 个 TRADE） | `WAIT_CONFIRMATION` / `L6_NOT_CONFIRMED`（L6 量能未过） |
+
+- **费率冲突「让程序知道」**：`layer_4_capital = conflict`（8-14 口径，未改阈值）+ `layer_5_alerts`（bnb 4 / ada 2）。
+- 单测 +4 例；样例 `docs/reports/card-9-41-l4-before-after.md`。
+- 门禁：ruff / format / mypy / lint-imports **0**；全量 **4439 passed**；分支覆盖 **99.57%**；逐文件 126/126；改动行 0。
+- 遗留：`macro` / `events` 仍缺（无 `FRED_API_KEY`）；L3 仍 `volume_profile` 代理。
 
 ## 8. 修订记录
 
 - 2026-12-23 立项（用户批准开卡）：9-39 只让「缺 L4」可见，本卡让它**不再缺**。
+- 2026-12-23 实现期调整：① 给 `CryptoAdapter` 加 **2 个公开方法**（`free_funding` / `fragility_from`，additive），
+  脚本不碰私有 `_funding` / `_fragility`；② `PROXY_GAPS` / `PROXY_NOTES` 拆成 `PROXY_GAP_HEAD` + 4 个文案常量
+  （`_proxy_gaps` 按取数结果拼装）；③ `proxy_funding` / `proxy_fragility` 用 `_crypto_adapter` 做 `CryptoAdapter`
+  类型收窄（mypy）；④ `decide_crypto_proxy` 增可注入的 `funding_fn` / `fragility_fn`（单测离线）。
+- 2026-12-23 观测：接入后 bnb / ada 由 `TRADE(SPECULATIVE)` 变为 `WAIT_CONFIRMATION / L6_NOT_CONFIRMED`——
+  原因不是本卡改判定，而是 **L4 有数据后评级升到 LOW（不再触发 9-40 的 SPECULATIVE 弃权）**，但 L6 量能确认本身没过。

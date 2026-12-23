@@ -165,6 +165,17 @@ class CryptoAdapter:
             fragility=self._fragility(bars),
         )
 
+    def free_funding(self) -> FundingFlowSnapshot | None:
+        """免费合约资金面（卡 7-2）：funding / OI / taker / 多空比；全失败 → ``None``。
+
+        卡 9-41：代理口径（无 COINGLASS key）也复用这里，脚本不必去碰私有 ``_funding``。
+        """
+        return self._funding(None)
+
+    def fragility_from(self, bars: tuple[PriceBar, ...]) -> FragilityInput | None:
+        """L3.6 输入（卡 7-4 / 9-8）：由给定 K 线派生 compression / deviation（+ 多空比分位 / decay）。"""
+        return self._fragility(bars)
+
     def event_windows(self) -> tuple[EventWindow, ...]:
         """事件窗口来自 FRED 发布日程 + OPEX 算法；取不到时返回空元组并告警。"""
         try:

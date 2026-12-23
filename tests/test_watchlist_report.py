@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 from scripts import watchlist_report as w
+from structure_sentinel.models.contracts import Bar
+from structure_sentinel.models.market import FragilityInput, FundingFlowSnapshot
 from structure_sentinel.services import DataSourceError
 from structure_sentinel.services.adapters import available_instruments
 
@@ -313,3 +315,107 @@ def test_main_rejects_bad_workers(capsys: pytest.CaptureFixture[str]) -> None:
     captured = capsys.readouterr()
     assert code == w.EXIT_INPUT_ERROR
     assert "--workers 必须 ≥ 1" in captured.err
+
+
+# ---------------------------------------------- 卡 9-41：代理口径接免费 L4 / L3.6
+
+PROXY_BARS = tuple(
+    Bar(
+        timestamp=(
+            datetime(2026, 12, 1, tzinfo=timezone.utc) + timedelta(hours=index)
+        ).isoformat(),
+        open=100.0 + index * 0.1,
+        high=100.5 + index * 0.1,
+        low=99.5 + index * 0.1,
+        close=100.2 + index * 0.1,
+        volume=10.0 + index,
+    )
+    for index in range(200)
+)
+PROXY_FUNDING = FundingFlowSnapshot(funding_rate=0.02, long_short_ratio=2.5)
+PROXY_FRAGILITY = FragilityInput(
+    compression_percentile=40.0,
+    crowding_percentile=60.0,
+    deviation_percentile=30.0,
+)
+NOTE_L3 = "l3=volume_profile(proxy)"
+NOTE_KEY = "无 COINGLASS_API_KEY → Binance 代理口径"
+
+
+@pytest.mark.parametrize(
+    ("funding", "fragility", "expected_gaps", "expected_notes"),
+    [
+        (
+            PROXY_FUNDING,
+            PROXY_FRAGILITY,
+            ("macro", "events"),
+            (NOTE_L3, "capital=binance_futures", NOTE_KEY),
+        ),
+        (
+            None,
+            PROXY_FRAGILITY,
+            ("macro", "events", "capital"),
+            (NOTE_L3, "capital(L4 未生效)", NOTE_KEY),
+        ),
+        (
+            PROXY_FUNDING,
+            None,
+            ("macro", "events", "fragility"),
+            (NOTE_L3, "capital=binance_futures", NOTE_KEY),
+        ),
+        (
+            None,
+            None,
+            ("macro", "events", "capital", "fragility"),
+            (NOTE_L3, "capital(L4 未生效)", NOTE_KEY),
+        ),
+    ],
+)
+def test_proxy_gaps_are_dynamic(
+    funding: FundingFlowSnapshot | None,
+    fragility: FragilityInput | None,
+    expected_gaps: tuple[str, ...],
+    expected_notes: tuple[str, ...],
+) -> None:
+    """卡 9-41 D1/D4：取到就不记缺；文案如实（取不到才写 capital(L4 未生效)）。"""
+    assert w._proxy_gaps(funding, fragility) == (expected_gaps, expected_notes)
+
+
+def test_proxy_decider_feeds_free_capital_and_fragility(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """卡 9-41：代理口径把免费资金面 / bars 派生 fragility 喂进引擎（L4 不再 NO_FLOW）。"""
+    monkeypatch.setattr(w, "_crypto_hourly", lambda symbol, now: PROXY_BARS)
+
+    outcome = w.decide_crypto_proxy(
+        "bnb",
+        clock=lambda: NOW,
+        funding_fn=lambda instrument: PROXY_FUNDING,
+        fragility_fn=lambda instrument, bars: PROXY_FRAGILITY,
+    )
+
+    assert outcome.error is None
+    assert "capital" not in outcome.data_gaps
+    assert "fragility" not in outcome.data_gaps
+    assert "capital=binance_futures" in outcome.notes
+    reasoning = dict(outcome.reasoning)
+    assert reasoning["layer_4_capital"] != "NO_FLOW"
+    assert not reasoning["layer_3_6_fragility"].startswith("SKIPPED")
+
+
+def test_proxy_decider_keeps_gaps_when_free_sources_fail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """卡 9-41 D1：免费源全失败 → capital / fragility 仍记缺（不假装有）。"""
+    monkeypatch.setattr(w, "_crypto_hourly", lambda symbol, now: PROXY_BARS)
+
+    outcome = w.decide_crypto_proxy(
+        "bnb",
+        clock=lambda: NOW,
+        funding_fn=lambda instrument: None,
+        fragility_fn=lambda instrument, bars: None,
+    )
+
+    assert outcome.error is None
+    assert outcome.data_gaps == ("macro", "events", "capital", "fragility")
+    assert "capital(L4 未生效)" in outcome.notes
