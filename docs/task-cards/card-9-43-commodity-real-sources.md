@@ -1,6 +1,6 @@
 # 卡 9-43 · 商品行情真源接入：把 `exchange.example.test` / `eastmoney.example.test` 换掉
 
-- **状态**：📝 待批准（2026-12-23 由「商品 4 个品种真网联调为何 ERROR」的根因追踪发现）
+- **状态**：🚧 进行中（2026-12-23 用户批准；**方案 A 已拍板**，实现需连带迁移 52 个既有断言，见 §7.2）
 - **前置**：9-13（新浪期货日线接入）、9-21（6 类源探测）、9-36 阶段 C（商品 18 注册）、9-42（ERROR 行评级 N/A）
 - **预估**：1–1.5d
 
@@ -87,10 +87,43 @@ FAIL https://exchange.example.test/futures/quote -> DataSourceError: 网络请�
 
 `exchange.py` / `eastmoney.py` 的 `DEFAULT_BASE_URL` 回退为占位域名；删新增解析与测试；报告里删掉商品读数段。
 
-## 7. 读数（实现期回填）
+## 7. 读数（2026-12-23 本机）
 
-（4 个商品的 `tier` / `decision` / `layer_4_capital` / `notes` 真网读数；`secid` 与字段顺序实测）
+### 7.1 已实测（只读探测）
+
+- **东财 push2 快照**（`push2.eastmoney.com/api/qt/stock/get?secid=…&fields=f43,f44,f45,f46,f57,f58,f59,f60,f107,f161`）：
+  - `113.hcm` → `f43=3120 f44=3129 f45=3106 f46=3108 f57=hcm f58=热卷主连 f59=0 f161=178929`；
+  - `114.im` → `f43=6215 f44=6280 f45=6160 f59=1 f58=铁矿石主连`；`115.mam` → `f43=3234 f59=0 f58=甲醇主连`（均 200）。
+  - **`f59` 只是小数位**：HC=0、I=1，而铁矿石真实 `tick_size=0.5` ⇒ **推不出 tick_size**（这就是需要静态规格表的原因）。
+- **东财 push2his kline**：`113.hcm` / `114.im` / `115.mam` 全部 200，最后日期 2026-12-23，
+  行字段序 = **日期, 开, 收, 高, 低, 量**（实测 HC：`3108,3120,3129,3106`）。
+- **席位**：`sina_positions` / `shfe` 都要求**具体月份合约**（如 `RB2701`）+ 日期；
+  `sina_contracts` 给「品种 → 全合约（含持仓量）」，**按持仓量最大可派生主力合约**（方案 A 已采纳）。
+
+### 7.2 方案 A 的实现清单（本轮首版写完 → **因 52 个既有断言需要迁移而回退**，仓库保持全绿）
+
+- `services/sources/exchange.py`（已写，已回退）：`DEFAULT_BASE_URL` → `https://push2his.eastmoney.com`，
+  `KLINE_PATH=/api/qt/stock/kline/get`，`exchange_secid()`（`SHFE→113.`/`DCE→114.`/`CZCE→115.` + `<symbol>m`），
+  `quote_from_payload()` 取最后一行 → `{trade_date, open, last, high, low, volume, name}`。
+- `services/adapters/commodity.py`（已写，已回退）：`CONTRACT_SPECS`（20 个品种 `tick_size`/`min_order_size=1`，
+  逐条注释交易所合约表）、`rules()` = 规格表 + 行情源 `rules` 覆盖、`_quote()` 传 `exchange=`、
+  席位 `DataSourceError` → 降级 `{}`、`seat_net_long_change` 无席位时为 `None`。
+- **被打断的原因（如实登记）**：改完后 `pytest tests/test_adapters_commodity.py tests/test_adapters_internals.py`
+  → **52 failed / 53 passed**，失败全部落在旧夹具契约上：
+  - `tests/fixtures/exchange_quote_rb.json` / `exchange_quote_gold.json` 是**占位源形状**
+    （`data.last/high/low/rules/term_structure/taker_buy_ratio/volume_change_pct`），要改成 kline 形状；
+  - `QUOTE_FRAGMENT = "/futures/quote"`（commodity / metal / internals 三个测试文件）要改成 `/api/qt/stock/kline/get`；
+  - `_payloads` / `_mutated` 两个夹具助手要重写（rules 不再来自 payload）；
+  - ~20 条「`rules` 缺字段/坏值」错误路径断言（`price_limit_pct` / `margin_ratio` / `min_order_size` /
+    `tick_size` / `main_contract`）在新口径下**不再可达**（rules 来自静态表）→ 需按新口径改写而不是删除；
+  - `test_adapters_internals.py::test_client_wiring` 的 ExchangeClient 行、`test_client_forwards_cache_ttl_to_base`。
+- **下一步（一轮内可完成）**：① 迁移上述夹具与断言；② 接 `sina_contracts` 派生主力合约 + `sina_positions` 取席位；
+  ③ 4 个商品真网跑通并写入 `docs/reports/card-9-36-stage-bc-real.md`。
 
 ## 8. 修订记录
 
 - 2026-12-23 立项：根因追踪（`exchange.example.test` 占位）＋替代源实测（东财 push2his / SHFE 日行情 200）。
+- 2026-12-23 **用户拍板方案 A**：静态合约规格表（`CONTRACT_SPECS`，tick_size/min_order_size 逐条标来源）
+  + `main_contract` 由新浪全合约按持仓量最大派生 + `term_structure` 暂留空（`roll_yield=None`）。
+- 2026-12-23 实现首版后回退：52 个既有断言依赖旧「quote 内含 rules/term_structure」契约（见 §7.2），
+  按仓库纪律先保绿、再迁移；卡状态置 🚧 进行中。
