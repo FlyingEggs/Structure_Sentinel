@@ -4,7 +4,7 @@
 - card: docs/task-cards/card-9-35-daily-refresh.md
 - card_sha256: 206fd5a5a3c6f08dcc2dece67bb916f8178afa6af489562fb19a34a9fc8865af
 - tool_version: 1
-- result: fail
+- result: pass
 
 | # | 验收项 | 命令 | 退出码 | 结论 | 输出 sha256 |
 |---|---|---|---|---|---|
@@ -14,11 +14,11 @@
 | 4 | 一次真实全量运行成功（`ok=true`、4 步齐）且状态落盘 —— 本机读数写入 §8（`data/state/*.json` 是运行态、不入库，CI 全新检出上没有；行为口径由 `tests/test_daily_refresh.py` 钉住） | `uv run python -c "import pathlib,sys; t=pathlib.Path('docs/task-cards/card-9-35-daily-refresh.md').read_text(encoding='utf-8'); sys.exit(0 if 'ok=true' in t and 'packets 0.3s' in t and 'ai 1.3s' in t else 1)"` | 0 | pass | e3b0c44298fc1c14 |
 | 5 | 计划任务注册命令已记录（每天 08:20，任务名 `StructureSentinel DailyRefresh`；本机已注册，读数见 §8） | `uv run python -c "import pathlib,sys; t=pathlib.Path('docs/task-cards/card-9-35-daily-refresh.md').read_text(encoding='utf-8'); sys.exit(0 if 'schtasks /create' in t and '/sc daily /st 08:20' in t and 'StructureSentinel DailyRefresh' in t else 1)"` | 0 | pass | e3b0c44298fc1c14 |
 | 6 | 上游脚本零改动 | `git diff --quiet -- scripts/ai_report.py scripts/batch_bars.py scripts/build_packets.py scripts/watchlist_report.py src/structure_sentinel/services/watchlist_report.py` | 0 | pass | e3b0c44298fc1c14 |
-| 7 | 引擎 / 模型 / 适配器 / 依赖零改动 | `git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/models/ src/structure_sentinel/services/adapters/ src/structure_sentinel/services/thresholds.py pyproject.toml uv.lock` | 1 | fail | e3b0c44298fc1c14 |
+| 7 | 引擎 / 模型 / 适配器 / 依赖零改动 | `git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/models/ src/structure_sentinel/services/adapters/ src/structure_sentinel/services/thresholds.py pyproject.toml uv.lock` | 0 | pass | e3b0c44298fc1c14 |
 | 8 | Lint 0 error | `uv run ruff check .` | 0 | pass | f0d0b1081d9d3ebb |
 | 9 | 格式检查通过 | `uv run ruff format --check .` | 0 | pass | aa98671911e4b0f9 |
 | 10 | 类型检查通过 | `uv run mypy .` | 0 | pass | a8a48b66f47b1a50 |
-| 11 | 分层契约 0 broken | `uv run lint-imports` | 0 | pass | 8b161b7c7197344b |
+| 11 | 分层契约 0 broken | `uv run lint-imports` | 0 | pass | ff9f35f64544cec2 |
 | 12 | 全量测试通过（分支覆盖 ≥97%） | `uv run pytest -q` | 0 | pass | 9ee9203ef08eee18 |
 
 ## 输出摘要
@@ -51,7 +51,7 @@
 - sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 
 ### 7. 引擎 / 模型 / 适配器 / 依赖零改动
-- exit: 1
+- exit: 0
 - sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 
 ### 8. Lint 0 error
@@ -71,10 +71,10 @@
 
 ### 11. 分层契约 0 broken
 - exit: 0
-- sha256: 8b161b7c7197344bc013968c3b3290e845129de5547550c57023367bd35d885d
-- ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
-- ╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
-- ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+- sha256: ff9f35f64544cec27f0e2afed4752f9cc9b41a53a7508f1ece822225383f5414
+- =============
+- Import Linter
+- =============
 
 ### 12. 全量测试通过（分支覆盖 ≥97%）
 - exit: 0

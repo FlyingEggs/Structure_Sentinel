@@ -58,7 +58,7 @@
 - [x] 默认值 pin 为 50 <!-- check: uv run python -c "import sys; from structure_sentinel.services.pool_registry import DEFAULT_COMMODITY_TOP, DEFAULT_CRYPTO_TOP, DEFAULT_US_TOP; sys.exit(0 if (DEFAULT_CRYPTO_TOP, DEFAULT_US_TOP, DEFAULT_COMMODITY_TOP) == (10, 50, 20) else 1)" -->
 - [x] 真实池入库为 10 / 50 / 20 且通过 9-28 契约 <!-- check: uv run python -c "import json,pathlib,sys; from structure_sentinel.services.bars_pool import parse_pool; p=json.loads(pathlib.Path('data/pools/watchlist.json').read_text(encoding='utf-8')); a=p['assets']; ok=len(a['crypto'])==10 and len(a['us'])==50 and len(a['commodity'])==20 and len(parse_pool(p))==80; sys.exit(0 if ok else 1)" -->
 - [x] 重出包为 80 份（`build_packets --dry-run --json` 的 manifest：`pool_size=80`、`written=80`；`data/packets/` 不入库，故走 dry-run） <!-- check: uv run python -c "import json,subprocess,sys; r=subprocess.run([sys.executable,'scripts/build_packets.py','--dry-run','--json'],capture_output=True,text=True,encoding='utf-8'); m=json.loads(r.stdout); sys.exit(0 if m['pool_size']==80 and m['written']==80 else 1)" -->
-- [x] `--dry-run` 复核概览容量（packets=80 且字节数已记录） <!-- check: uv run python -c "import json,pathlib,subprocess,sys; r=subprocess.run([sys.executable,'scripts/ai_report.py','--dry-run','--json'],capture_output=True,text=True,encoding='utf-8'); d=json.loads(r.stdout); c=pathlib.Path('docs/task-cards/card-9-32-pool-shrink.md').read_text(encoding='utf-8'); sys.exit(0 if d['packets']==80 and d['overview_bytes']>0 and 'overview_bytes=' in c else 1)" -->
+- [x] `--mode full --dry-run` 复核概览容量（packets=80 且字节数已记录；9-34 起默认 `focus` 不再产概览字节 → 显式 `--mode full` 复核 9-31/9-32 的概览口径） <!-- check: uv run python -c "import json,pathlib,subprocess,sys; r=subprocess.run([sys.executable,'scripts/ai_report.py','--mode','full','--dry-run','--json'],capture_output=True,text=True,encoding='utf-8'); d=json.loads(r.stdout); c=pathlib.Path('docs/task-cards/card-9-32-pool-shrink.md').read_text(encoding='utf-8'); sys.exit(0 if d['packets']==80 and d['overview_bytes']>0 and 'overview_bytes=' in c else 1)" -->
 - [x] 9-28 / 9-30 / 9-31 交付物零改动 <!-- check: git diff --quiet -- src/structure_sentinel/services/bars_pool.py src/structure_sentinel/services/bars_provider.py src/structure_sentinel/services/market_packet.py src/structure_sentinel/services/ai_narrative.py src/structure_sentinel/services/sources/deepseek.py scripts/batch_bars.py scripts/build_packets.py scripts/ai_report.py -->
 - [x] 引擎 / 模型 / 适配器 / 依赖零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/models/ src/structure_sentinel/services/adapters/ src/structure_sentinel/services/thresholds.py pyproject.toml uv.lock -->
 - [x] Lint 0 error <!-- check: uv run ruff check . -->
@@ -111,3 +111,7 @@
 - 2026-12-23（收尾）：§5「重出包为 80 份」的 check 原读 `data/packets/manifest.json`（gitignore，CI 全新检出上没有，
   一旦本卡转 ✅ 就必红）→ 改为 `scripts/build_packets.py --dry-run --json` 的 manifest 断言（同 `pool_size=80` / `written=80`，
   只读入库的 `data/pools/watchlist.json`，可移植、判据未放宽）。
+- 2026-12-23（收尾，**跨卡漂移**）：§5「`--dry-run` 复核概览容量」在 9-34 落地后变红——9-34 把 `ai_report` 默认模式改成
+  `focus`（概览层取消、改规则概览表），`--dry-run --json` 不再产 `overview_bytes`。本卡是 9-31/9-32 概览口径的容量复核，
+  → check 显式加 `--mode full`（仍可用，实测 `packets=80` / `overview_bytes=20106` / `focus_calls=3`），判据未放宽。
+  提醒：`--mode full` 的 80 条概览在 `max_tokens=2048` 下仍会截断（§7 的待拍板项依旧成立）。
