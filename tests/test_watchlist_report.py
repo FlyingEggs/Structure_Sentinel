@@ -264,5 +264,52 @@ def test_parse_defaults() -> None:
     args = w._parse([])
     assert args.instruments is None
     assert args.swing_bars == w.DEFAULT_SWING_BARS
+    assert args.workers == w.DEFAULT_WORKERS
     assert args.out is None
     assert args.out_json is None
+
+
+def test_main_workers_keeps_registry_order(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """卡 9-36 阶段 D：并发（``--workers 3``）与串行输出逐字相同（顺序不漂）。"""
+    code = w.main(
+        ["--workers", "1"],
+        decide=_decide_ok,
+        swing=_swing_ok,
+        clock=lambda: NOW,
+        env={},
+    )
+    serial = capsys.readouterr().out
+    code_many = w.main(
+        ["--instruments", "nvda,rebar,btc", "--workers", "3"],
+        decide=_decide_ok,
+        swing=_swing_ok,
+        clock=lambda: NOW,
+        env={},
+    )
+    concurrent = capsys.readouterr().out
+    code_single = w.main(
+        ["--instruments", "nvda,rebar,btc", "--workers", "1"],
+        decide=_decide_ok,
+        swing=_swing_ok,
+        clock=lambda: NOW,
+        env={},
+    )
+    concurrent_single = capsys.readouterr().out
+    assert (code, code_many, code_single) == (w.EXIT_OK, w.EXIT_OK, w.EXIT_OK)
+    assert concurrent == concurrent_single
+    assert serial.startswith(f"# {TITLE}\n")
+
+
+def test_main_rejects_bad_workers(capsys: pytest.CaptureFixture[str]) -> None:
+    code = w.main(
+        ["--workers", "0"],
+        decide=_decide_ok,
+        swing=_swing_ok,
+        clock=lambda: NOW,
+        env={},
+    )
+    captured = capsys.readouterr()
+    assert code == w.EXIT_INPUT_ERROR
+    assert "--workers 必须 ≥ 1" in captured.err

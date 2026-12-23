@@ -22,6 +22,7 @@ import logging
 import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -73,6 +74,7 @@ COINGLASS_KEY_ENV = "COINGLASS_API_KEY"
 ASSET_CLASS_US = "US_STOCK"
 ASSET_CLASS_COMMODITY = "COMMODITY"
 DEFAULT_SWING_BARS = 400
+DEFAULT_WORKERS = 4
 CRYPTO_PROXY_BARS = 200
 SWING_BUFFER = 5
 CRYPTO_BUFFER = 5
@@ -366,6 +368,12 @@ def _parse(argv: Sequence[str]) -> argparse.Namespace:
     )
     parser.add_argument("--instruments", help="逗号分隔的品种子集（缺省 = 注册表全部）")
     parser.add_argument("--swing-bars", type=int, default=DEFAULT_SWING_BARS)
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=DEFAULT_WORKERS,
+        help=f"并发抓取品种数（默认 {DEFAULT_WORKERS}；卡 9-36 阶段 D）",
+    )
     parser.add_argument("--out", type=Path, help="Markdown 落盘路径")
     parser.add_argument("--out-json", type=Path, help="机读 JSON 落盘路径")
     return parser.parse_args(argv)
@@ -390,7 +398,31 @@ def _resolve_instruments(raw: str | None) -> tuple[str, ...]:
 def _validate(args: argparse.Namespace) -> str | None:
     if args.swing_bars < 1:
         return "--swing-bars 必须 ≥ 1"
+    if args.workers < 1:
+        return "--workers 必须 ≥ 1"
     return None
+
+
+def _collect(
+    names: Sequence[str],
+    *,
+    decide: Decider,
+    swing: SwingHits,
+    bars: int,
+    workers: int,
+) -> tuple[InstrumentRow, ...]:
+    """按注册表顺序跑一遍（卡 9-36 阶段 D：``workers > 1`` 时并发抓取，输出顺序不变）。"""
+    if workers <= 1 or len(names) <= 1:
+        return tuple(
+            build_row(name, decide=decide, swing=swing, bars=bars) for name in names
+        )
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return tuple(
+            pool.map(
+                lambda name: build_row(name, decide=decide, swing=swing, bars=bars),
+                names,
+            )
+        )
 
 
 def _write(path: Path, text: str) -> None:
@@ -426,9 +458,8 @@ def main(
             asset_class, symbol, bars, clock=clock
         )
     )
-    rows = tuple(
-        build_row(name, decide=decider, swing=hits_fn, bars=args.swing_bars)
-        for name in names
+    rows = _collect(
+        names, decide=decider, swing=hits_fn, bars=args.swing_bars, workers=args.workers
     )
     report = WatchlistReport(
         meta=ReportMeta(
