@@ -14,8 +14,13 @@ import pytest
 import structure_sentinel.services.adapters.us_stock as us_stock_module
 from structure_sentinel.models.contracts import CapitalFlow, EventWindow, SessionState
 from structure_sentinel.models.errors import SnapshotValidationError
-from structure_sentinel.services.adapters import available_instruments, get_params
+from structure_sentinel.services.adapters import (
+    adapter_for,
+    available_instruments,
+    get_params,
+)
 from structure_sentinel.services.adapters.us_stock import (
+    US_LISTED,
     UsStockAdapter,
     _capital_of,
     _change_pct,
@@ -23,11 +28,13 @@ from structure_sentinel.services.adapters.us_stock import (
     _nth_sunday,
     _quality_of,
     _zones_of,
+    gex_root,
     us_params,
 )
 from structure_sentinel.services.fuel_structure import analyze_fuel
 from structure_sentinel.services.iv_history import MIN_SAMPLES
 from structure_sentinel.services.sources import DataSourceError
+from structure_sentinel.services.sources.gex import GexClient
 
 Payloads = Callable[[str], Mapping[str, Any]]
 GEX_FRAGMENT = "/delayed_quotes/options/"
@@ -52,6 +59,7 @@ KLINE_FIRST_CLOSE = 140.5
 TENCENT_ROWS = 3
 SINA_ROWS = 4
 WALL_ZONES = 2
+US_LISTED_COUNT = 46
 EASTMONEY_KLINE_URL = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
 TENCENT_KLINE_URL = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
 SINA_KLINE_URL = (
@@ -188,6 +196,28 @@ def test_requests_carry_symbol(payloads: Payloads) -> None:
         "https://cdn.cboe.com/api/global/delayed_quotes/options/NVDA.json"
     ]
     assert etf_symbols == {"NVDA"}
+
+
+def test_us_listed_are_registered_with_pool_exchange() -> None:
+    """卡 9-36 阶段 B：46 只美股进注册表、参数 = us_params + 池内交易所、走 UsStockAdapter。"""
+    assert len(US_LISTED) == US_LISTED_COUNT
+    for name, symbol, exchange in US_LISTED:
+        params = get_params(name)
+        assert params == us_params(name, symbol, exchange=exchange)
+        assert params.exchange == exchange
+        assert isinstance(adapter_for(name), UsStockAdapter)
+
+
+def test_class_share_gex_root_uses_dot(payloads: Payloads) -> None:
+    """卡 9-36 阶段 B：BRK_B 的 CBOE root 是 BRK.B（下划线换点号），其余原样。"""
+    transport = _transport(payloads)
+
+    GexClient(transport).fetch(gex_root("BRK_B"))
+
+    assert [url for url, _ in transport.calls if GEX_FRAGMENT in url] == [
+        "https://cdn.cboe.com/api/global/delayed_quotes/options/BRK.B.json"
+    ]
+    assert gex_root("NVDA") == "NVDA"
 
 
 @pytest.mark.parametrize(

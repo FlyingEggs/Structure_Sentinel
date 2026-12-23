@@ -24,6 +24,7 @@ from structure_sentinel.services.adapters import adapter_for
 from structure_sentinel.services.adapters import commodity as commodity_module
 from structure_sentinel.services.adapters.commodity import (
     COMMODITY_INSTRUMENTS,
+    COMMODITY_LISTED,
     CommodityAdapter,
     _consensus,
     _term_type,
@@ -37,6 +38,7 @@ FIXED_NOW = datetime(2026, 1, 6, 2, 0, tzinfo=timezone.utc)
 QUOTE_FRAGMENT = "/futures/quote"
 SEATS_FRAGMENT = "/futures/seats"
 CONTRACT_MULTIPLIER = 10.0
+COMMODITY_LISTED_COUNT = 18
 PRICE = 3450.0
 NET_LONG = 16000.0
 NET_SHORT = 8000.0
@@ -353,7 +355,7 @@ def test_unknown_instrument_has_no_multiplier(
 ) -> None:
     """没有配置合约乘数的品种要报错。"""
     adapter = CommodityAdapter(
-        replace(COMMODITY_INSTRUMENTS["rebar"], instrument="iron_ore"),
+        replace(COMMODITY_INSTRUMENTS["rebar"], instrument="nickel"),
         transport=_Transport(_payloads(coinglass_payloads)),
         clock=lambda: FIXED_NOW,
     )
@@ -362,7 +364,7 @@ def test_unknown_instrument_has_no_multiplier(
         adapter.fetch_engine_input()
 
     assert error.value.field == "commodity.contract_multiplier"
-    assert error.value.detail == "品种 iron_ore 没有配置合约乘数"
+    assert error.value.detail == "品种 nickel 没有配置合约乘数"
 
 
 def _gate_context(
@@ -823,3 +825,12 @@ def test_bars_failure_degrades_to_empty(
     assert engine_input.bars == ()
     assert engine_input.fragility is None
     assert engine_input.market.price == pytest.approx(PRICE)
+
+
+def test_commodity_listed_are_registered_with_exchange() -> None:
+    """卡 9-36 阶段 C：18 个商品进注册表、交易所按品种填、走 CommodityAdapter。"""
+    assert len(COMMODITY_LISTED) == COMMODITY_LISTED_COUNT
+    for name, symbol, exchange in COMMODITY_LISTED:
+        params = COMMODITY_INSTRUMENTS[name]
+        assert (params.symbol, params.exchange) == (symbol, exchange)
+        assert isinstance(adapter_for(name), CommodityAdapter)

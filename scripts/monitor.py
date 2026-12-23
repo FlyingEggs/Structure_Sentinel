@@ -328,6 +328,8 @@ def run_digest_round(  # noqa: PLR0913  # reason: 一轮 digest 的业务输入 
     AI 段失败**不阻断**发信（卡 9-33 D5）。
     """
     report_path = state_dir / REPORT_FILE
+    # 卡 9-38：``now`` 取「本轮开始时刻」——报告子进程可能跑 4–5 分钟，跑完再取会把 slot 算成 None
+    now = clock()
     code, tail = run(instruments, report_path)
     if code != 0:
         LOGGER.warning("watchlist_report 退出码 %s：%s", code, tail)
@@ -338,7 +340,6 @@ def run_digest_round(  # noqa: PLR0913  # reason: 一轮 digest 的业务输入 
     except (OSError, ValueError, SnapshotValidationError) as exc:
         LOGGER.warning("日报输出不可用：%s", type(exc).__name__)
         return False, None
-    now = clock()
     ai, ai_status = _ai_section(
         now,
         ai_dir=ai_dir,

@@ -24,8 +24,9 @@ from structure_sentinel.services.adapters.params_io import load_instrument_param
 
 PARAMS_DIR = Path(__file__).resolve().parents[1] / "data" / "instruments"
 # 卡 8-1：6 → 14（btc/eth/gold/nvda/rebar/soybean_meal + 8 个 Binance 现货代币标的）；
-# 卡 9-36 阶段 A：14 → 22（+8 个现货主流币 bnb/xrp/sol/trx/hype/zec/link/ada）
-EXPECTED_INSTRUMENTS = 22
+# 卡 9-36 阶段 A：14 → 22（+8 个现货主流币 bnb/xrp/sol/trx/hype/zec/link/ada）；
+# 卡 9-36 阶段 B：22 → 68（+46 只美股）；阶段 C：68 → 86（+18 个商品）
+EXPECTED_INSTRUMENTS = 86
 
 
 # 金标：键 = JSON 里出现过的键，值 = 期望生效值。
@@ -55,6 +56,125 @@ MAJOR_SYMBOLS: tuple[tuple[str, str], ...] = (
     ("link", "LINKUSDT"),
     ("ada", "ADAUSDT"),
 )
+
+
+# 卡 9-36 阶段 B：池内 46 只美股（(instrument, symbol, 交易所)）。
+US_SYMBOLS: tuple[tuple[str, str, str], ...] = (
+    ("aapl", "AAPL", "NASDAQ"),
+    ("goog", "GOOG", "NASDAQ"),
+    ("amzn", "AMZN", "NASDAQ"),
+    ("spcx", "SPCX", "NASDAQ"),
+    ("ant", "ANT", "NASDAQ"),
+    ("avgo", "AVGO", "NASDAQ"),
+    ("meta", "META", "NASDAQ"),
+    ("tsm", "TSM", "NYSE"),
+    ("lly", "LLY", "NYSE"),
+    ("brk_a", "BRK_A", "NYSE"),
+    ("brk_b", "BRK_B", "NYSE"),
+    ("wmt", "WMT", "NASDAQ"),
+    ("skhy", "SKHY", "NASDAQ"),
+    ("mu", "MU", "NASDAQ"),
+    ("amd", "AMD", "NASDAQ"),
+    ("jpm", "JPM", "NYSE"),
+    ("v", "V", "NYSE"),
+    ("xom", "XOM", "NYSE"),
+    ("jnj", "JNJ", "NYSE"),
+    ("ma", "MA", "NYSE"),
+    ("asml", "ASML", "NASDAQ"),
+    ("csco", "CSCO", "NASDAQ"),
+    ("abbv", "ABBV", "NYSE"),
+    ("pltr", "PLTR", "NASDAQ"),
+    ("cost", "COST", "NASDAQ"),
+    ("panw", "PANW", "NASDAQ"),
+    ("cvx", "CVX", "NYSE"),
+    ("pg", "PG", "NYSE"),
+    ("ko", "KO", "NYSE"),
+    ("orcl", "ORCL", "NYSE"),
+    ("ge", "GE", "NYSE"),
+    ("mrk", "MRK", "NYSE"),
+    ("hd", "HD", "NYSE"),
+    ("bac", "BAC", "NYSE"),
+    ("intc", "INTC", "NASDAQ"),
+    ("unh", "UNH", "NYSE"),
+    ("anet", "ANET", "NYSE"),
+    ("pm", "PM", "NYSE"),
+    ("nvs", "NVS", "NYSE"),
+    ("rtx", "RTX", "NYSE"),
+    ("txn", "TXN", "NASDAQ"),
+    ("shel", "SHEL", "NYSE"),
+    ("azn", "AZN", "NYSE"),
+    ("tmo", "TMO", "NYSE"),
+    ("cat", "CAT", "NYSE"),
+    ("ibm", "IBM", "NYSE"),
+)
+
+
+def _us_golden(instrument: str, symbol: str, exchange: str) -> dict[str, Any]:
+    """美股金标（与 nvda 同一份参数模板，只有 instrument/symbol/exchange 不同）。"""
+    return {
+        "instrument": instrument,
+        "asset_class": "US_STOCK",
+        "symbol": symbol,
+        "exchange": exchange,
+        "timeframe": "SWING",
+        "max_leverage": 2.0,
+        "max_risk_per_trade_pct": 0.02,
+        "max_position_pct": 0.1,
+        "stop_distance_pct": 0.015,
+        "time_stop_days": 5,
+        "anchor_symbols": ("NDX", "US10Y"),
+        "blackout_events": ("FOMC", "EARNINGS"),
+        "fuel_min_strength": 100_000_000.0,
+        "discipline": (3, 60, 3),
+    }
+
+
+# 卡 9-36 阶段 C：池内 18 个商品（(instrument, symbol, 交易所)）。
+COMMODITY_SYMBOLS: tuple[tuple[str, str, str], ...] = (
+    ("hot_rolled_coil", "HC", "SHFE"),
+    ("silver", "AG", "SHFE"),
+    ("aluminum", "AL", "SHFE"),
+    ("copper", "CU", "SHFE"),
+    ("methanol", "MA", "CZCE"),
+    ("pta", "TA", "CZCE"),
+    ("soda_ash", "SA", "CZCE"),
+    ("glass", "FG", "CZCE"),
+    ("cotton", "CF", "CZCE"),
+    ("sugar", "SR", "CZCE"),
+    ("rapeseed_oil", "OI", "CZCE"),
+    ("urea", "UR", "CZCE"),
+    ("pvc", "V", "DCE"),
+    ("polypropylene", "PP", "DCE"),
+    ("ethylene_glycol", "EG", "DCE"),
+    ("iron_ore", "I", "DCE"),
+    ("coking_coal", "JM", "DCE"),
+    ("hog", "LH", "DCE"),
+)
+
+
+def _commodity_golden(instrument: str, symbol: str, exchange: str) -> dict[str, Any]:
+    """商品金标（与 rebar 同一份参数模板，只有 instrument/symbol/exchange 不同）。"""
+    return {
+        "instrument": instrument,
+        "asset_class": "COMMODITY",
+        "symbol": symbol,
+        "exchange": exchange,
+        "timeframe": "SWING",
+        "max_leverage": 2.0,
+        "max_risk_per_trade_pct": 0.02,
+        "max_position_pct": 0.08,
+        "stop_distance_pct": 0.02,
+        "time_stop_days": 10,
+        "anchor_symbols": ("DXY",),
+        "blackout_events": ("USDA", "OPEC"),
+        "stop_method": "ATR",
+        "atr_multiplier": 2.5,
+        "fuel_min_strength": 5000.0,
+        "blackout_minutes_before": 30,
+        "blackout_minutes_after": 30,
+        "programmatic_report_filed": False,
+        "discipline": (2, 120, 2),
+    }
 
 
 def _spot_golden(instrument: str, symbol: str) -> dict[str, Any]:
@@ -190,6 +310,16 @@ GOLDEN: dict[str, dict[str, Any]] = {
     **{name: _spot_golden(name, symbol) for name, symbol in SPOT_SYMBOLS},
     # 卡 9-36 阶段 A：Binance 现货主流币（同一份金标形状）
     **{name: _spot_golden(name, symbol) for name, symbol in MAJOR_SYMBOLS},
+    # 卡 9-36 阶段 B：池内 46 只美股（同一份美股金标，交易所随池内 market 码）
+    **{
+        name: _us_golden(name, symbol, exchange)
+        for name, symbol, exchange in US_SYMBOLS
+    },
+    # 卡 9-36 阶段 C：池内 18 个商品（同一份商品金标，交易所按品种）
+    **{
+        name: _commodity_golden(name, symbol, exchange)
+        for name, symbol, exchange in COMMODITY_SYMBOLS
+    },
 }
 
 

@@ -83,17 +83,43 @@ BARS_BUFFER = 2
 FRAGILITY_SOURCE_BARS = "bars:bbw"
 FRAGILITY_SOURCE_DEVIATION = "bars:deviation"
 
-# 合约乘数（每手对应的标的数量/吨数）：改这里即可，不许在适配器里散落
-CONTRACT_MULTIPLIERS: dict[str, float] = {"rebar": 10.0, "soybean_meal": 10.0}
+DEFAULT_EXCHANGE = "SHFE"
+
+# 合约乘数（每手对应的标的数量/吨数）：改这里即可，不许在适配器里散落。
+# 卡 9-36 阶段 C：18 个新商品按交易所公开合约表填（逐条注明来源；核对手续见卡 §5C D-C1）。
+CONTRACT_MULTIPLIERS: dict[str, float] = {
+    "rebar": 10.0,  # SHFE 螺纹钢合约表：10 吨/手
+    "soybean_meal": 10.0,  # DCE 豆粕合约表：10 吨/手
+    "hot_rolled_coil": 10.0,  # SHFE 热轧卷板（HC）合约表：10 吨/手
+    "silver": 15.0,  # SHFE 白银（AG）合约表：15 千克/手（报价单位 元/千克）
+    "aluminum": 5.0,  # SHFE 铝（AL）合约表：5 吨/手
+    "copper": 5.0,  # SHFE 铜（CU）合约表：5 吨/手
+    "methanol": 10.0,  # CZCE 甲醇（MA）合约表：10 吨/手
+    "pta": 5.0,  # CZCE PTA（TA）合约表：5 吨/手
+    "soda_ash": 20.0,  # CZCE 纯碱（SA）合约表：20 吨/手
+    "glass": 20.0,  # CZCE 玻璃（FG）合约表：20 吨/手
+    "cotton": 5.0,  # CZCE 棉花（CF）合约表：5 吨/手
+    "sugar": 10.0,  # CZCE 白糖（SR）合约表：10 吨/手
+    "rapeseed_oil": 10.0,  # CZCE 菜油（OI）合约表：10 吨/手
+    "urea": 20.0,  # CZCE 尿素（UR）合约表：20 吨/手
+    "pvc": 5.0,  # DCE PVC（V）合约表：5 吨/手
+    "polypropylene": 5.0,  # DCE 聚丙烯（PP）合约表：5 吨/手
+    "ethylene_glycol": 10.0,  # DCE 乙二醇（EG）合约表：10 吨/手
+    "iron_ore": 100.0,  # DCE 铁矿石（I）合约表：100 吨/手
+    "coking_coal": 60.0,  # DCE 焦煤（JM）合约表：60 吨/手
+    "hog": 16.0,  # DCE 生猪（LH）合约表：16 吨/手
+}
 
 
-def _commodity_params(instrument: str, symbol: str) -> InstrumentParams:
+def _commodity_params(
+    instrument: str, symbol: str, *, exchange: str = DEFAULT_EXCHANGE
+) -> InstrumentParams:
     """商品期货参数模板（可被 ``data/instruments/<instrument>.json`` 覆盖）。"""
     return InstrumentParams(
         instrument=instrument,
         asset_class="COMMODITY",
         symbol=symbol,
-        exchange="SHFE",
+        exchange=exchange,
         timeframe="SWING",
         max_leverage=LEVERAGE_CAP,
         max_risk_per_trade_pct=0.02,
@@ -109,9 +135,37 @@ def _commodity_params(instrument: str, symbol: str) -> InstrumentParams:
     )
 
 
+# 卡 9-36 阶段 C：池内另外 18 个商品（instrument, symbol, 交易所）。
+# instrument 用英文品种名（与 rebar / soybean_meal 一致）：短代码 `V`/`MA` 会与美股 V/MA 撞名（实现期发现）。
+COMMODITY_LISTED: tuple[tuple[str, str, str], ...] = (
+    ("hot_rolled_coil", "HC", "SHFE"),
+    ("silver", "AG", "SHFE"),
+    ("aluminum", "AL", "SHFE"),
+    ("copper", "CU", "SHFE"),
+    ("methanol", "MA", "CZCE"),
+    ("pta", "TA", "CZCE"),
+    ("soda_ash", "SA", "CZCE"),
+    ("glass", "FG", "CZCE"),
+    ("cotton", "CF", "CZCE"),
+    ("sugar", "SR", "CZCE"),
+    ("rapeseed_oil", "OI", "CZCE"),
+    ("urea", "UR", "CZCE"),
+    ("pvc", "V", "DCE"),
+    ("polypropylene", "PP", "DCE"),
+    ("ethylene_glycol", "EG", "DCE"),
+    ("iron_ore", "I", "DCE"),
+    ("coking_coal", "JM", "DCE"),
+    ("hog", "LH", "DCE"),
+)
+
+
 COMMODITY_INSTRUMENTS: dict[str, InstrumentParams] = {
     "rebar": _commodity_params("rebar", "RB"),
     "soybean_meal": _commodity_params("soybean_meal", "M"),
+    **{
+        name: _commodity_params(name, symbol, exchange=exchange)
+        for name, symbol, exchange in COMMODITY_LISTED
+    },
 }
 
 

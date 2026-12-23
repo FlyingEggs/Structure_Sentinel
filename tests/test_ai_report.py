@@ -21,6 +21,7 @@ AS_OF = "2026-12-21"
 ONE = 1
 TWO = 2
 THREE = 3
+FOUR = 4
 
 
 def _packet(
@@ -325,7 +326,8 @@ def test_run_layers_isolates_group_and_summary_failures() -> None:
     assert overview["error"] == "DataSourceError: overview down"
     assert _rows(focus, "groups")[0]["error"] is None
     assert summary["error"] == "DataSourceError: summary down"
-    assert problems == []
+    # 卡 9-37：概览按批调用后，失败批会在 problems 里留一条（批号 / 总批数 / 错误文案）
+    assert problems == ["overview: 批 1/1 失败（DataSourceError: overview down）"]
 
 
 def test_run_layers_records_group_error() -> None:
@@ -344,6 +346,74 @@ def test_run_layers_records_group_error() -> None:
         {"asset": "us", "items": [], "error": "DataSourceError: group down"}
     ]
     assert summary["observations"] == []
+
+
+# ------------------------------------------------------ _run_overview（卡 9-37 分批）
+
+
+def test_run_overview_batches_in_order_and_merges() -> None:
+    packets = [_packet("AAA"), _packet("BBB"), _packet("CCC")]
+    client = FakeClient(
+        [
+            _overview_reply(["AAA", "BBB"]),
+            _overview_reply(["CCC"]),
+        ]
+    )
+
+    overview, problems = script._run_overview(client, packets, 2)
+
+    assert problems == []
+    assert overview["batches"] == TWO
+    assert overview["error"] is None
+    assert [row["symbol"] for row in _rows(overview, "items")] == ["AAA", "BBB", "CCC"]
+    assert len(client.calls) == TWO
+
+
+def test_run_overview_single_batch_failure_keeps_other_batches() -> None:
+    packets = [_packet("AAA"), _packet("BBB"), _packet("CCC")]
+    client = FakeClient([DataSourceError("batch down"), _overview_reply(["CCC"])])
+
+    overview, problems = script._run_overview(client, packets, 2)
+
+    assert overview["error"] == "DataSourceError: batch down"
+    assert overview["batches"] == TWO
+    assert [row["symbol"] for row in _rows(overview, "items")] == ["CCC"]
+    assert problems == ["overview: 批 1/2 失败（DataSourceError: batch down）"]
+
+
+def test_run_overview_all_batches_failed_reports_first_error() -> None:
+    packets = [_packet("AAA"), _packet("BBB"), _packet("CCC")]
+    client = FakeClient([DataSourceError("first down"), DataSourceError("second down")])
+
+    overview, problems = script._run_overview(client, packets, 2)
+
+    assert overview["error"] == "DataSourceError: first down"
+    assert _rows(overview, "items") == []
+    assert problems == [
+        "overview: 批 1/2 失败（DataSourceError: first down）",
+        "overview: 批 2/2 失败（DataSourceError: second down）",
+    ]
+
+
+def test_run_layers_batches_overview_calls() -> None:
+    packets = [_packet("AAA"), _packet("BBB"), _packet("CCC")]
+    client = FakeClient(
+        [
+            _overview_reply(["AAA", "BBB"]),
+            _overview_reply(["CCC"]),
+            _focus_reply(["AAA"]),
+            json.dumps({"observations": []}),
+        ]
+    )
+
+    overview, _focus, _summary, problems = script._run_layers(
+        client, packets, [("us", packets[:1])], overview_batch=2
+    )
+
+    assert problems == []
+    assert overview["batches"] == TWO
+    assert len(_rows(overview, "items")) == THREE
+    assert len(client.calls) == FOUR
 
 
 # --------------------------------------------------------------- _all_layers_failed
@@ -434,6 +504,49 @@ def test_emit_dry_run_json_and_text(
     assert rc2 == 0
     assert text.startswith("dry-run: packets=2 overview_bytes=")
     assert "  focus[us] items=2 bytes=" in text
+
+
+def test_emit_dry_run_reports_overview_batches(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packets = [_packet("AAA"), _packet("BBB"), _packet("CCC")]
+    root = _seed(tmp_path, packets)
+    loaded, _ = script._load_packets(root)
+    groups = script._group_focus(loaded)
+    args = script._parse(["--dry-run", "--json", "--overview-batch", "2"])
+
+    rc = script._emit_dry_run(args, loaded, groups)
+    payload = json.loads(capsys.readouterr().out)
+
+    assert rc == 0
+    assert payload["overview_batches"] == TWO
+    assert [item["items"] for item in payload["overview_chunks"]] == [TWO, ONE]
+    assert payload["overview_bytes"] == sum(
+        item["bytes"] for item in payload["overview_chunks"]
+    )
+
+    rc2 = script._emit_dry_run(
+        script._parse(["--dry-run", "--overview-batch", "2"]), loaded, groups
+    )
+    text = capsys.readouterr().out
+    assert rc2 == 0
+    assert "overview_batches=2" in text
+    assert "  overview[1] items=2 bytes=" in text
+    assert "  overview[2] items=1 bytes=" in text
+
+
+def test_validate_rejects_bad_overview_batch() -> None:
+    assert (
+        script._validate(script._parse(["--overview-batch", "0"]))
+        == f"--overview-batch 必须在 1..{script.MAX_OVERVIEW_BATCH} 之间"
+    )
+    assert script._validate(script._parse(["--overview-batch", "201"])) is not None
+    assert (
+        script._validate(
+            script._parse(["--overview-batch", str(script.MAX_OVERVIEW_BATCH)])
+        )
+        is None
+    )
 
 
 # --------------------------------------------------------------- _validate / factory

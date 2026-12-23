@@ -12,7 +12,8 @@
 - **按需模式（默认）**：规则概览表（0 token）+ 重点候选**合并 1 次**调用（+ 重点条目 ≥2 时才跨品种 1 次）；
   全缺（bars 与 ten_layer 都 MISSING）的品种**不进 prompt**；重点为空 → **零调用**（不读 key）；
   每日预算 ``DAILY_CALL_BUDGET=2``（state 落 ``<out-dir>/<北京日期>.state.json``，跨日重置、同品种每天 ≤1 次）；
-- **full 模式（``--mode full``）**：9-31 原三层口径（概览 1 + 重点按资产 + 跨品种 1）；
+- **full 模式（``--mode full``）**：9-31 原三层口径（概览 + 重点按资产 + 跨品种 1）；**概览层按批调用**
+  （卡 9-37：每批 ≤ ``--overview-batch``，默认 30 条 → 80 品种 3 批；单批失败只缺该批，全批失败才算概览失败）；
 - 单层/单组失败 → 该层记 ``error``，其余层继续；**三层全失败 → 退出码 1**；参数/输入/缺 key → 2；
 - 产物：``data/ai/<as_of>.json`` + ``.md``（原子写；``data/ai/`` 已 gitignore）。
 """
@@ -55,6 +56,7 @@ TMP_SUFFIX = ".tmp"
 ERROR_LIMIT = 160
 DAY_LENGTH = 10
 ONE_CALL = 1
+MAX_OVERVIEW_BATCH = 200
 ASSET_ORDER: tuple[str, ...] = ("crypto", "us", "commodity")
 
 
@@ -203,18 +205,46 @@ def _call_layer(
     return reply, None
 
 
+def _run_overview(
+    client: ChatClient,
+    packets: Sequence[Mapping[str, object]],
+    batch_size: int,
+) -> tuple[Mapping[str, object], list[str]]:
+    """概览层分批调用（卡 9-37 D2/D4）：逐批 prompt → 校验 → 合并；单批失败只缺该批。"""
+    chunks = an.chunk_packets(packets, batch_size)
+    results: list[tuple[Mapping[str, object], tuple[str, ...]]] = []
+    first_error: str | None = None
+    for index, chunk in enumerate(chunks, start=1):
+        reply, error = _call_layer(client, an.build_overview_prompt(chunk))
+        if reply is None:
+            first_error = first_error or error
+            results.append(
+                ({}, (f"overview: 批 {index}/{len(chunks)} 失败（{error}）",))
+            )
+            continue
+        results.append(an.validate_overview(reply, chunk))
+    payload, problems = an.merge_overview(results)
+    overview: Mapping[str, object] = {
+        "items": payload["items"],
+        "batches": len(chunks),
+        "error": first_error,
+    }
+    return overview, list(problems)
+
+
 def _run_layers(
     client: ChatClient,
     overview_packets: Sequence[Mapping[str, object]],
     groups: Sequence[tuple[str, Sequence[Mapping[str, object]]]],
+    *,
+    overview_batch: int = an.OVERVIEW_BATCH_SIZE,
 ) -> tuple[Mapping[str, object], Mapping[str, object], Mapping[str, object], list[str]]:
-    """跑三层（概览 → 重点分组 → 跨品种）；单层失败记 error 并继续。"""
+    """跑三层（概览分批 → 重点分组 → 跨品种）；单层失败记 error 并继续。"""
     problems: list[str] = []
-    reply, error = _call_layer(client, an.build_overview_prompt(overview_packets))
-    overview: Mapping[str, object] = {"items": [], "error": error}
-    if reply is not None:
-        overview, layer_problems = an.validate_overview(reply, overview_packets)
-        problems.extend(layer_problems)
+    overview, overview_problems = _run_overview(
+        client, overview_packets, overview_batch
+    )
+    problems.extend(overview_problems)
     group_payloads: list[dict[str, object]] = []
     focus_items: list[Mapping[str, object]] = []
     for asset, packets in groups:
@@ -314,12 +344,23 @@ def _emit_dry_run(
     overview_packets: Sequence[Mapping[str, object]],
     groups: Sequence[tuple[str, Sequence[Mapping[str, object]]]],
 ) -> int:
-    """``--dry-run``：不调 API / 不读 key / 不写 data/ai，只打三层 prompt 的字节数与分组。"""
-    overview_bytes = len(
-        json.dumps(
-            an.build_overview_prompt(overview_packets), ensure_ascii=False
-        ).encode("utf-8")
-    )
+    """``--dry-run``：不调 API / 不读 key / 不写 data/ai，只打三层 prompt 的字节数、概览分批与分组。"""
+    chunks = an.chunk_packets(overview_packets, args.overview_batch)
+    batch_bytes = [
+        len(
+            json.dumps(an.build_overview_prompt(chunk), ensure_ascii=False).encode(
+                "utf-8"
+            )
+        )
+        for chunk in chunks
+    ]
+    overview_bytes = sum(batch_bytes)
+    overview_chunks = [
+        {"batch": index, "items": len(chunk), "bytes": size}
+        for index, (chunk, size) in enumerate(
+            zip(chunks, batch_bytes, strict=True), start=1
+        )
+    ]
     focus_summaries = [
         {
             "asset": asset,
@@ -341,6 +382,8 @@ def _emit_dry_run(
         "prompt_version": an.PROMPT_VERSION,
         "packets": len(overview_packets),
         "overview_bytes": overview_bytes,
+        "overview_batches": len(chunks),
+        "overview_chunks": overview_chunks,
         "focus_calls": len(groups),
         "focus": focus_summaries,
         "summary_bytes": summary_bytes,
@@ -350,10 +393,15 @@ def _emit_dry_run(
         return EXIT_OK
     lines = [
         f"dry-run: packets={len(overview_packets)} "
-        f"overview_bytes={overview_bytes} focus_calls={len(groups)} "
+        f"overview_bytes={overview_bytes} overview_batches={len(chunks)} "
+        f"focus_calls={len(groups)} "
         f"summary_bytes={summary_bytes} model={args.model} "
         f"prompt_version={an.PROMPT_VERSION}",
     ]
+    lines.extend(
+        f"  overview[{item['batch']}] items={item['items']} bytes={item['bytes']}"
+        for item in overview_chunks
+    )
     lines.extend(
         f"  focus[{item['asset']}] items={item['items']} bytes={item['bytes']}"
         for item in focus_summaries
@@ -565,6 +613,13 @@ def _parse(argv: Sequence[str]) -> argparse.Namespace:
         help="focus（默认，卡 9-34：只调重点）| full（9-31 三层口径）",
     )
     parser.add_argument(
+        "--overview-batch",
+        type=int,
+        default=an.OVERVIEW_BATCH_SIZE,
+        dest="overview_batch",
+        help=f"full 模式概览层每批品种数（默认 {an.OVERVIEW_BATCH_SIZE}，卡 9-37）",
+    )
+    parser.add_argument(
         "--budget-state",
         type=Path,
         default=None,
@@ -588,6 +643,10 @@ def _validate(args: argparse.Namespace) -> str | None:
         (
             args.max_symbols is not None and args.max_symbols < 1,
             "--max-symbols 必须 ≥ 1",
+        ),
+        (
+            not 1 <= args.overview_batch <= MAX_OVERVIEW_BATCH,
+            f"--overview-batch 必须在 1..{MAX_OVERVIEW_BATCH} 之间",
         ),
     )
     for failed, message in checks:
@@ -654,7 +713,7 @@ def main(
     builder = client_factory if client_factory is not None else _default_factory(args)
     client = builder(api_key)
     overview, focus_payload, summary, problems = _run_layers(
-        client, overview_packets, groups
+        client, overview_packets, groups, overview_batch=args.overview_batch
     )
     result = an.build_result(
         generated_at=stamp,

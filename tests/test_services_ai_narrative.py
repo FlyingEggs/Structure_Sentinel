@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 
 import pytest
@@ -1713,3 +1714,42 @@ def test_focus_result_render_empty_focus_without_error() -> None:
         "",
     ]
     assert "- 未调用原因：no_focus" in text
+
+
+# ------------------------------------------------ 卡 9-37：概览分批 chunk / merge
+
+
+def _row(symbol: str) -> dict[str, object]:
+    return {
+        "symbol": symbol,
+        "verdict": an.VERDICT_UNKNOWN,
+        "priority": 1,
+        "one_liner": "",
+    }
+
+
+def test_chunk_packets_boundaries() -> None:
+    packets = [_row(f"S{index}") for index in range(31)]
+
+    assert an.chunk_packets([], 30) == ()
+    assert [len(chunk) for chunk in an.chunk_packets(packets[:30], 30)] == [30]
+    assert [len(chunk) for chunk in an.chunk_packets(packets, 30)] == [30, 1]
+    assert [len(chunk) for chunk in an.chunk_packets(packets[:3], 1)] == [1, 1, 1]
+    assert [row["symbol"] for row in an.chunk_packets(packets, 30)[1]] == ["S30"]
+    assert an.chunk_packets(packets, 30)[0][0]["symbol"] == "S0"
+    with pytest.raises(ValueError) as error:
+        an.chunk_packets(packets, 0)
+    assert str(error.value) == "size 必须 ≥ 1"
+
+
+def test_merge_overview_keeps_first_duplicate_and_orders_problems() -> None:
+    first: an.ItemsPayload = {"items": [_row("AAA"), _row("BBB")]}
+    second: Mapping[str, object] = {
+        "items": [_row("BBB"), "not-a-row", {"symbol": "CCC"}]
+    }
+
+    payload, problems = an.merge_overview([(first, ("p1",)), (second, ("p2", "p3"))])
+
+    assert [item["symbol"] for item in payload["items"]] == ["AAA", "BBB", "CCC"]
+    assert problems == ("p1", "p2", "p3")
+    assert payload["items"][1] == _row("BBB")

@@ -69,3 +69,8 @@ data/packets/
 # ---- DeepSeek 叙事产物（卡 9-31）----
 # 运行时落盘：scripts/ai_report.py 写 <as_of>.json + <as_of>.md（不入库；样例走 docs/reports/）
 data/ai/
+
+# ---- 运行态状态（卡 9-38）----
+# 运行时落盘：latest.json（9-17 日报）/ daily_refresh.json（9-35）/ monitor_state.json / digest_state.json（9-22、9-26）
+# 只忽略 json；data/state/README.md 仍在库（所以不写整目录）
+data/state/*.json

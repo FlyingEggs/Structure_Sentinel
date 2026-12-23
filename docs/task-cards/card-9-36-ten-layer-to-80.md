@@ -1,6 +1,6 @@
 # 卡 9-36 · 十层结论扩到池 80（「80 品种全带 ten_layer」）——**分阶段批准：阶段 A 已交付，B / C / D 待批**
 
-- **状态**：🚧 进行中（用户 2026-12-22 先批**阶段 A**（crypto 8）→ 已交付；阶段 B（us +46）/ C（commodity +18）/ D（配套）**待批**）
+- **状态**：🚧 进行中（2026-12-22 批阶段 A（crypto 8）→ 已交付；**2026-12-23 批 B（us +46）/ C（commodity +18）/ D（配套）** → 待实现）
 - **前置**：9-17（十层日报）、4-5（us_stock adapter）、4-6/9-13（commodity adapter + 新浪日线）、8-1（现货代币）、9-21/9-23（商品席位源）、8-9/8-15（CBOE GEX/IV）、8-16（FINRA 镜像）、9-35（每日预处理）
 - **预估**：**3–4 天**（建议分 3 阶段批准；见 §8）
 
@@ -60,6 +60,92 @@
 - [x] 全量测试通过（分支覆盖 ≥97%） <!-- check: uv run pytest -q -->
 - [ ] 变异 `batch6` / `batch14` 复跑：survived = 0 或逐条记录等价（`adapters/__init__.py` 改动；变异行不写 `check`、按惯例不勾）
 
+## 5B. 阶段 B 验收标准（us 46，2026-12-23 已批）
+
+**新增 46 只**（池 50 − 已登记 4 = 46；instrument 名 = symbol 小写，`BRK_A → brk_a` / `BRK_B → brk_b`）：
+`AAPL GOOG AMZN SPCX ANT AVGO META TSM LLY BRK_A BRK_B WMT SKHY MU AMD JPM V XOM JNJ MA ASML CSCO ABBV PLTR
+COST PANW CVX PG KO ORCL GE MRK HD BAC INTC UNH ANET PM NVS RTX TXN SHEL AZN TMO CAT IBM`
+
+- **D-B1｜参数**：`us_params(symbol.lower(), symbol)` 复用（`exchange` 取池 JSON 的 `market` 码：`105→NASDAQ / 106→NYSE /
+  107→AMEX`，即 `MARKET_BY_EXCHANGE` 的反向；池内若全是 105 → 全部 NASDAQ，实现时以实测为准并在 §8 记）；
+  `data/instruments/<name>.json` 46 份（与代码默认一致，被金标钉住）。
+- **D-B2｜GEX root**：`BRK_A → BRK.A`、`BRK_B → BRK.B`（`symbol.replace("_", ".")`，其余等于 symbol）；
+  CBOE 无该标的 / 无期权 → **GEX 缺失降级**（沿用 8-11/8-13 的降级路径，不得崩）。
+- **D-B3｜新股**：`SPCX / SKHY / ANT`（8-5 实测次新股，日线仅 20–131 根）允许落 `ERROR` 行 + 如实 `error` 文本，不算失败。
+- **D-B4｜零改动**：`CryptoAdapter`、`CommodityAdapter`、`engine/**`、`models/**`、`thresholds.py`、`ai_narrative.py` 不动。
+
+- [ ] 单测通过 <!-- check: uv run pytest tests/test_adapters.py tests/test_adapters_us_stock.py tests/test_instrument_params_snapshot.py -q --no-cov -->
+- [ ] 46 只已登记且走 `UsStockAdapter`（注册表 26 → 72） <!-- check: uv run python -c "import sys; from structure_sentinel.services.adapters import adapter_for, available_instruments; from structure_sentinel.services.adapters.us_stock import UsStockAdapter; names='aapl goog amzn spcx ant avgo meta tsm lly brk_a brk_b wmt skhy mu amd jpm v xom jnj ma asml csco abbv pltr cost panw cvx pg ko orcl ge mrk hd bac intc unh anet pm nvs rtx txn shel azn tmo cat ibm'.split(); ok=set(names)<=set(available_instruments()) and all(isinstance(adapter_for(n), UsStockAdapter) for n in names); sys.exit(0 if ok else 1)" -->
+- [ ] GEX root 映射：`BRK_A/BRK_B → BRK.A/BRK.B`，其余原样
+- [ ] 真实联调样例 `docs/reports/card-9-36-stage-b-us46.md`（代表样本 + 46/46 统计：非 ERROR 数 / ERROR 名单 + error 文本）
+- [ ] 阶段 A（crypto 8）未被稀释 <!-- check: uv run python -c "import sys; from structure_sentinel.services.adapters.binance_spot import SPOT_INSTRUMENTS as S; sys.exit(0 if len(S)==8 and 'bnb' not in S else 1)" -->
+- [ ] 引擎 / 模型 / 阈值 / 依赖零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/models/ src/structure_sentinel/services/thresholds.py pyproject.toml uv.lock -->
+- [ ] Lint / 格式 / 类型 / 分层 / 全量测试全绿 <!-- check: uv run pytest -q -->
+
+## 5C. 阶段 C 验收标准（commodity 18，2026-12-23 已批）
+
+**新增 18 个**（池 20 − 已登记 M/RB = 18）：
+
+| instrument | symbol | 品种 | 交易所 | 合约乘数（每手，交易所公开合约表） |
+|---|---|---|---|---|
+| `hot_rolled_coil` | HC | 热轧卷板 | SHFE | 10 吨 |
+| `silver` | AG | 白银 | SHFE | 15 千克 |
+| `aluminum` | AL | 铝 | SHFE | 5 吨 |
+| `copper` | CU | 铜 | SHFE | 5 吨 |
+| `methanol` | MA | 甲醇 | CZCE | 10 吨 |
+| `pta` | TA | PTA | CZCE | 5 吨 |
+| `soda_ash` | SA | 纯碱 | CZCE | 20 吨 |
+| `glass` | FG | 玻璃 | CZCE | 20 吨 |
+| `cotton` | CF | 棉花 | CZCE | 5 吨 |
+| `sugar` | SR | 白糖 | CZCE | 10 吨 |
+| `rapeseed_oil` | OI | 菜油 | CZCE | 10 吨 |
+| `urea` | UR | 尿素 | CZCE | 20 吨 |
+| `pvc` | V | PVC | DCE | 5 吨 |
+| `polypropylene` | PP | 聚丙烯 | DCE | 5 吨 |
+| `ethylene_glycol` | EG | 乙二醇 | DCE | 10 吨 |
+| `iron_ore` | I | 铁矿石 | DCE | 100 吨 |
+| `coking_coal` | JM | 焦煤 | DCE | 60 吨 |
+| `hog` | LH | 生猪 | DCE | 16 吨 |
+
+> **instrument 命名（实现期更正，2026-12-23）**：原计划用短代码（`hc/ag/ma/v/…`），但 `V`（PVC）与 `MA`（甲醇）
+> 会与美股 `V`（Visa）/ `MA`（Mastercard）**撞名**（后者覆盖前者，`get_params("ma")` 会拿到美股参数）→
+> 商品统一用英文品种名（与 `rebar` / `soybean_meal` 约定一致）；**symbol 仍是交易所代码**（HC/AG/MA/V…）。
+
+- **D-C1｜乘数**：`CONTRACT_MULTIPLIERS` 补 18 项（合计 20）；**每项在 `commodity.py` 同行注释标注来源**
+  （交易所合约表 + 生效日期），实现时用新浪日线（`价 × 乘数` 名义额量级）与东财仓单交叉校验，读数写进 §8；
+  **任一项核对不上就先停下来问，不许猜**。
+- **D-C2｜交易所字段**：`_commodity_params(instrument, symbol, exchange=…)` 增可选参数，18 个按上表填真实交易所；
+  **session / compliance 口径本阶段不改**（仍模板 `01:00-07:00 + 13:00-15:00` + `REPORT_REQUIRED`）——
+  差异（如 LH 无夜盘、CZCE/DCE 夜盘 21:00–23:00）如实登记为已知限制。
+- **D-C3｜席位/期限**：CZCE/DCE 席位源 9-21 实测 **412** → 新商品 L3 席位**降级为缺失**、`data_gaps` 如实带 `seats`；
+  期限结构（9-24）与季节（9-20）只对已有数据源覆盖的品种生效，不硬造。
+- **D-C4｜零改动**：`us_stock.py`、`binance_spot.py`、`btc.py`、`engine/**`、`models/**`、`thresholds.py` 不动。
+
+- [ ] 单测通过 <!-- check: uv run pytest tests/test_adapters_commodity.py tests/test_adapters_internals.py tests/test_instrument_params_snapshot.py -q --no-cov -->
+- [ ] 18 个已登记且走 `CommodityAdapter`（注册表 72 → 90） <!-- check: uv run python -c "import sys; from structure_sentinel.services.adapters import adapter_for, available_instruments; from structure_sentinel.services.adapters.commodity import CommodityAdapter; names='hot_rolled_coil silver aluminum copper methanol pta soda_ash glass cotton sugar rapeseed_oil urea pvc polypropylene ethylene_glycol iron_ore coking_coal hog'.split(); ok=set(names)<=set(available_instruments()) and all(isinstance(adapter_for(n), CommodityAdapter) for n in names); sys.exit(0 if ok else 1)" -->
+- [ ] 乘数表 20 项且含新增 18 项 <!-- check: uv run python -c "import sys; from structure_sentinel.services.adapters.commodity import CONTRACT_MULTIPLIERS as M; need={'hot_rolled_coil','silver','aluminum','copper','methanol','pta','soda_ash','glass','cotton','sugar','rapeseed_oil','urea','pvc','polypropylene','ethylene_glycol','iron_ore','coking_coal','hog'}; sys.exit(0 if len(M)==20 and need<=set(M) else 1)" -->
+- [ ] 联调读数写入 §8（每个新品种：新浪日线根数 / 名义额量级交叉校验 / 席位是否降级）
+- [ ] 引擎 / 模型 / 阈值 / 依赖零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/models/ src/structure_sentinel/services/thresholds.py pyproject.toml uv.lock -->
+- [ ] Lint / 格式 / 类型 / 分层 / 全量测试全绿 <!-- check: uv run pytest -q -->
+
+## 5D. 阶段 D 验收标准（配套，2026-12-23 已批）
+
+- **D-D1｜`watchlist_report` 并发**：`scripts/watchlist_report.py` 加 `--workers N`（默认 4，stdlib `concurrent.futures`，
+  **不引新依赖**）；输出仍按注册表顺序；单品种失败只影响该行（`ERROR` + `error` 文本）。
+- **D-D2｜默认范围**：`--instruments` 缺省 = 全注册表（阶段 C 完成后 = **90**，池覆盖 80）。
+- **D-D3｜邮件版式（用户 2026-12-22 已同意口径）**：`services/email_digest.py` 详情段**只展开重点档**
+  （`TRADE / NEED_CONFIRM / WAIT`），`NO_TRADE / ERROR` 收成一行摘要；总结段计数与点名不变；`- - - -` 虚线仍只在展开块之间。
+  **实现放在 9-33 的 `render_digest` 侧**（卡片范围外的东西不动）。
+- **D-D4｜变异复跑**：受影响批次（`batch6 / batch14 / batch35 / batch37 / batch39 / batch40 / batch50 / batch57 / batch10b`）
+  逐个复跑，survived = 0 或逐条记录等价。
+- **D-D5｜耗时**：80 品种一轮（`--workers 4`）目标 ≤ 5 分钟（现 18 串行 ~124 s）；读数写进 §8。
+
+- [ ] 单测通过 <!-- check: uv run pytest tests/test_watchlist_report.py tests/test_services_watchlist_report.py tests/test_services_email_digest.py tests/test_monitor.py -q --no-cov -->
+- [ ] 默认 `--instruments` = 全注册表（90）且 CLI 有 `--workers` <!-- check: uv run python -c "import subprocess,sys; from structure_sentinel.services.adapters import available_instruments; out=subprocess.run([sys.executable,'scripts/watchlist_report.py','--help'],capture_output=True,text=True,encoding='utf-8').stdout; sys.exit(0 if '--workers' in out and len(available_instruments())==90 else 1)" -->
+- [ ] 邮件：重点档展开、其余一行（样例 `docs/reports/card-9-36-stage-d-email80.md` 归档）
+- [ ] 80 品种一轮耗时读数写入 §8（`--workers 4` 实测）
+- [ ] Lint / 格式 / 类型 / 分层 / 全量测试全绿 <!-- check: uv run pytest -q -->
+
 ## 6. 回退
 
 按阶段回退：删对应 `US_INSTRUMENTS`/`COMMODITY_INSTRUMENTS`/乘数/`data/instruments/*.json` 新增项与测试；
@@ -100,6 +186,29 @@
 - **变异**：`batch14`（含 `adapters/__init__.py`）复跑 **survived = 0**；`batch6` 选择集修正后复跑 477 个 =
   **466 killed / 0 survived / 0 timeout / 0 无测试 + 11 项 mutmut worker 异常（exit 35，全在 `x_get_params__mutmut_{1,2,3,4,6,7,8,10,11,12,13}`；非幸存者，详见 §8.1）**。
 
+### 7.2 阶段 B / C 实现读数（2026-12-23）
+
+- **注册表**：26 → **72**（+46 美股）→ **90**（+18 商品）；池 80 全覆盖（10/50/20）。
+- **参数文件**：`data/instruments/*.json` 22 → **68** → **86**；金标 `EXPECTED_INSTRUMENTS` 同步（`US_SYMBOLS` 46 /
+  `COMMODITY_SYMBOLS` 18 与代码 `US_LISTED` / `COMMODITY_LISTED` 一一对应）。
+- **交易所映射**：美股取池 JSON `market` 码 → `105→NASDAQ`（22 只）/ `106→NYSE`（28 只），无 AMEX；
+  商品按品种填 `SHFE / DCE / CZCE`（`_commodity_params(..., exchange=…)`）。
+- **GEX root（D-B2）**：`gex_root("BRK_B") == "BRK.B"`，`GexClient.fetch(gex_root(...))` 实测请求
+  `…/delayed_quotes/options/BRK.B.json`；其余品种原样。
+- **乘数（D-C1）**：`CONTRACT_MULTIPLIERS` 20 项（rebar/soybean_meal + 18 新），逐条注释来源（交易所合约表 + 单位）；
+  由 `test_commodity_multipliers_are_exact` 逐项钉住（含表长 = 20）。
+- **实现期两个发现（如实记录）**：
+  1. **短代码撞名**：商品 `V`(PVC) / `MA`(甲醇) 与美股 `V`(Visa) / `MA`(Mastercard) 同名 → 注册表后者覆盖前者，
+     `get_params("ma")` 会拿到美股参数。**改法**：商品 instrument 用英文品种名（`pvc` / `methanol` …，与 `rebar` /
+     `soybean_meal` 一致），symbol 仍是 `V` / `MA`（§5C 表的 instrument 列据此更正）。
+  2. **既有不一致（未改）**：`soybean_meal.json` 的 `exchange` 是 `DCE`，而 `_commodity_params` 代码默认是 `SHFE`
+     → `COMMODITY_INSTRUMENTS["soybean_meal"]` 为 SHFE、`get_params("soybean_meal")` 为 DCE（JSON 覆盖）。本卡只登记，不动。
+- **待补（下一轮）**：① 阶段 B/C 的**真网联调样例**（46 + 18 个品种的 `watchlist_report` 实跑读数 / ERROR 名单）；
+  ② 阶段 D（`watchlist_report --workers` 并发、默认全注册表、邮件只展开重点档、受影响变异批次复跑）。
+- **已知限制（登记，不在本卡改）**：9-14 `scripts/daily_report.py` 的美股 universe 是**固定 10 只**（`US_SYMBOLS`）、
+  期货 `("RB", "M")` —— 注册表扩到 90 后「注册表 ⊆ 日报 universe」不再成立；相应单测改为钉「基线 4 只仍被覆盖 +
+  长度 = 10」（`test_us_universe_covers_baseline_us_instruments`）。是否把 9-14 日报 universe 也扩到 90 另议。
+
 ## 8. 拍板记录（2026-12-22）与待批
 
 用户 2026-12-22 回复：
@@ -125,3 +234,17 @@
   复现：`uv run python scripts/mutmut_scope.py --run batch6 --max-children 12`；单跑 `--max-children 4` 结果相同（可复现）。
 - 过程中顺手补掉的 4 处**真缺口**（原选择集下全是 survived）：
   `decay` 传 `symbol`、`decay` 告警文案、`EthAdapter(source_factory=…)` 穿透、`_metrics_client()` 默认工厂。
+
+### 8.2 拍板记录（2026-12-23）
+
+用户 2026-12-23：「**9-36 批准**」→ **阶段 B / C / D 一并批准**（阶段 A 已于 2026-12-22 交付，见 §7）。
+
+- **B（us 46）**：名单与裁决见 §5B（D-B1..D-B4）；`data/instruments/*.json` +46、注册表 26 → 72。
+- **C（commodity 18）**：名单 / 交易所 / 乘数见 §5C 表（D-C1..D-C4）；乘数**逐条标注来源**，核对不上就停下来问。
+  **已知限制（如实登记）**：① session / compliance 仍 SHFE 模板（LH 无夜盘、CZCE/DCE 夜盘 21:00–23:00 未建模）；
+  ② CZCE/DCE 席位源 412 → 新商品 L3 席位降级缺失。
+- **D（配套）**：`watchlist_report --workers`（stdlib 并发，默认 4）+ 默认全注册表 + 邮件只展开重点档 + 受影响变异批次复跑，见 §5D。
+- **执行顺序**：B → C → D（每阶段独立提交；每阶段完成后跑 `card_check` + 全量门禁；D 依赖 B/C 的注册表规模 =
+  90 / 池覆盖 80）。
+- **顺带事项**：`monitor --digest` 的 slot 取时点（§7 的「顺带发现」）改由 **卡 9-38** 处理，不在本卡。
+  概览层容量（9-32 §7）改由 **卡 9-37**（概览分批）处理，不在本卡。

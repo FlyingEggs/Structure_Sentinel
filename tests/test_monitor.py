@@ -6,7 +6,7 @@ import json
 import logging
 import sys
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from pathlib import Path
 from typing import ClassVar
@@ -781,6 +781,23 @@ def test_run_digest_round_no_mail_does_not_record_slot(
 
     assert (ok, slot) == (True, None)
     assert capsys.readouterr().out.startswith("[no-mail] ")
+
+
+def test_run_digest_round_slot_uses_round_start_time(tmp_path: Path) -> None:
+    """卡 9-38：报告耗时 4.5 分钟也记「本轮开始」的 slot（不是报告跑完的时刻）。"""
+    ticks = (DIGEST_NOW, DIGEST_NOW + timedelta(minutes=4, seconds=30))
+    countdown = iter(ticks)
+
+    ok, slot = script.run_digest_round(
+        state_dir=tmp_path,
+        instruments=None,
+        config=_config(),
+        run=_Reporter({"instruments": [_row("nvda", "TRADE")]}),
+        send=_Sender(),
+        clock=lambda: next(countdown),
+    )
+
+    assert (ok, slot) == (True, DIGEST_SLOT)
 
 
 def test_run_digest_round_outside_window_sends_without_slot(tmp_path: Path) -> None:

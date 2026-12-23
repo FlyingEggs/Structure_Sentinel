@@ -7,7 +7,9 @@
 - **硬校验**（价位幻觉 / 缺失层脑补 / 非法 verdict）→ 该条**降级为「不确定」**并记进 ``problems``，不崩整轮；
 - 程序判定（``decision`` / ``gate_status`` / ``tier``）只可引用、不可改写；
 - **卡 9-34**：``classify_packets`` 分档（全缺品种不进 prompt）、``render_table`` 规则概览表（0 token）、
-  ``build_focus_batch_prompt`` 合并调用、``CallBudget`` 每日预算（默认 ≤2 次/天）。
+  ``build_focus_batch_prompt`` 合并调用、``CallBudget`` 每日预算（默认 ≤2 次/天）；
+- **卡 9-37**：概览层分批（``OVERVIEW_BATCH_SIZE=30`` / ``chunk_packets`` / ``merge_overview``）——
+  只作用于 ``--mode full``（默认的 ``focus`` 模式零次概览调用）。
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ class ObservationsPayload(TypedDict):
 
 WHERE = "ai_narrative"
 PROMPT_VERSION = 1
-RESULT_VERSION = 1
+RESULT_VERSION = 2
 VERDICT_BULL = "偏多"
 VERDICT_BEAR = "偏空"
 VERDICT_NEUTRAL = "中性"
@@ -65,6 +67,8 @@ MODE_FOCUS = "focus"
 MODE_FULL = "full"
 DAILY_CALL_BUDGET = 2
 SUMMARY_MIN_FOCUS_ITEMS = 2
+# 卡 9-37：概览层分批（每批 ≤30 品种 ≈ 1230–1530 token，2048 留余量）；只用于 `--mode full`。
+OVERVIEW_BATCH_SIZE = 30
 BUDGET_STATE_VERSION = 1
 CST_OFFSET_HOURS = 8
 TABLE_HEADER = "| symbol | asset | bars | last_close | change_pct | tier | decision | gate | data_gaps |"
@@ -514,6 +518,37 @@ def validate_overview(
     return {"items": items}, tuple(problems)
 
 
+def chunk_packets(
+    packets: Sequence[Mapping[str, object]], size: int = OVERVIEW_BATCH_SIZE
+) -> tuple[tuple[Mapping[str, object], ...], ...]:
+    """概览层分批（卡 9-37）：按 ``size`` 顺序切块；不丢不重、批内保序（``size < 1`` → ``ValueError``）。"""
+    if size < 1:
+        raise ValueError("size 必须 ≥ 1")
+    return tuple(
+        tuple(packets[index : index + size]) for index in range(0, len(packets), size)
+    )
+
+
+def merge_overview(
+    results: Sequence[tuple[Mapping[str, object], Sequence[str]]],
+) -> tuple[ItemsPayload, tuple[str, ...]]:
+    """合并多批概览校验结果（卡 9-37 D3）：items 按批序拼接、同 symbol 只留第一条；problems 按原序串接。"""
+    items: list[dict[str, object]] = []
+    problems: list[str] = []
+    seen: set[str] = set()
+    for payload, layer_problems in results:
+        for raw in _sequence(payload.get("items")):
+            if not isinstance(raw, Mapping):
+                continue
+            symbol = _text(raw.get("symbol"))
+            if symbol in seen:
+                continue
+            seen.add(symbol)
+            items.append(dict(raw))
+        problems.extend(str(problem) for problem in layer_problems)
+    return {"items": items}, tuple(problems)
+
+
 def _levels(
     value: object,
     *,
@@ -919,6 +954,7 @@ __all__ = [
     "MODE_FOCUS",
     "MODE_FULL",
     "NARRATIVE_NOTES",
+    "OVERVIEW_BATCH_SIZE",
     "PRICE_KEYS",
     "PROMPT_VERSION",
     "RESULT_VERSION",
@@ -936,10 +972,12 @@ __all__ = [
     "build_overview_prompt",
     "build_result",
     "build_summary_prompt",
+    "chunk_packets",
     "classify_packets",
     "compact_row",
     "dump_call_budget",
     "local_day",
+    "merge_overview",
     "parse_call_budget",
     "parse_reply",
     "price_set",

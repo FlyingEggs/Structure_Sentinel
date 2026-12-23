@@ -23,6 +23,8 @@ from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.models.market import LiquidationZone
 from structure_sentinel.services.adapters.commodity import (
     COMMODITY_INSTRUMENTS,
+    COMMODITY_LISTED,
+    CONTRACT_MULTIPLIERS,
     CommodityAdapter,
     _commodity_params,
     _flag,
@@ -400,10 +402,21 @@ def test_commodity_param_templates_are_exact() -> None:
     assert {
         "rebar": expected_rebar,
         "soybean_meal": expected_meal,
+        **{
+            name: replace(
+                expected_rebar, instrument=name, symbol=symbol, exchange=exchange
+            )
+            for name, symbol, exchange in COMMODITY_LISTED
+        },
     } == COMMODITY_INSTRUMENTS
     # 直接调用构造器：导入期执行过，但**必须由测试再调一次**（否则 mutmut 记为 no tests）
     assert _commodity_params("rebar", "RB") == expected_rebar
     assert _commodity_params("soybean_meal", "M") == expected_meal
+    for name, symbol, exchange in COMMODITY_LISTED:
+        assert (
+            _commodity_params(name, symbol, exchange=exchange)
+            == (COMMODITY_INSTRUMENTS[name])
+        )
 
 
 def test_multiplier_and_flag_are_exact() -> None:
@@ -412,6 +425,37 @@ def test_multiplier_and_flag_are_exact() -> None:
     assert _multiplier("soybean_meal") == pytest.approx(10.0)
     assert _flag({"is_holiday_eve": True}, "is_holiday_eve") is True
     assert _flag({"is_holiday_eve": False}, "is_holiday_eve") is False
+
+
+# 卡 9-36 阶段 C：18 个商品的乘数逐条钉住（来源见 commodity.CONTRACT_MULTIPLIERS 的注释）
+TWO_EXISTING = 2
+MULTIPLIER_CASES: tuple[tuple[str, float], ...] = (
+    ("hot_rolled_coil", 10.0),
+    ("silver", 15.0),
+    ("aluminum", 5.0),
+    ("copper", 5.0),
+    ("methanol", 10.0),
+    ("pta", 5.0),
+    ("soda_ash", 20.0),
+    ("glass", 20.0),
+    ("cotton", 5.0),
+    ("sugar", 10.0),
+    ("rapeseed_oil", 10.0),
+    ("urea", 20.0),
+    ("pvc", 5.0),
+    ("polypropylene", 5.0),
+    ("ethylene_glycol", 10.0),
+    ("iron_ore", 100.0),
+    ("coking_coal", 60.0),
+    ("hog", 16.0),
+)
+
+
+@pytest.mark.parametrize(("instrument", "expected"), MULTIPLIER_CASES)
+def test_commodity_multipliers_are_exact(instrument: str, expected: float) -> None:
+    """每个新商品的合约乘数都必须与交易所合约表一致（错一位 → 名义额量级错）。"""
+    assert _multiplier(instrument) == pytest.approx(expected)
+    assert len(CONTRACT_MULTIPLIERS) == len(MULTIPLIER_CASES) + TWO_EXISTING
 
 
 @pytest.mark.parametrize("value", ["yes", 1, None])

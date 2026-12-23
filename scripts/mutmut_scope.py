@@ -699,6 +699,7 @@ BATCHES: dict[str, Batch] = {
         tests=("tests/test_services_market_packet.py",),
     ),
     # 卡 9-31：DeepSeek 叙事层（prompt 组装 / 解析 / 硬校验 / 渲染 + 聊天客户端；脚本层按惯例不进变异）
+    # 卡 9-37：新增 chunk_packets / merge_overview（概览分批），选择集补 test_ai_report.py
     "batch62": Batch(
         sources=(
             f"{SRC}/services/ai_narrative.py",
@@ -707,6 +708,7 @@ BATCHES: dict[str, Batch] = {
         tests=(
             "tests/test_services_ai_narrative.py",
             "tests/test_sources_deepseek.py",
+            "tests/test_ai_report.py",
         ),
     ),
 }
