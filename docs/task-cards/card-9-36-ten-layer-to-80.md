@@ -209,6 +209,21 @@ COST PANW CVX PG KO ORCL GE MRK HD BAC INTC UNH ANET PM NVS RTX TXN SHEL AZN TMO
   期货 `("RB", "M")` —— 注册表扩到 90 后「注册表 ⊆ 日报 universe」不再成立；相应单测改为钉「基线 4 只仍被覆盖 +
   长度 = 10」（`test_us_universe_covers_baseline_us_instruments`）。是否把 9-14 日报 universe 也扩到 90 另议。
 
+### 7.3 阶段 D 读数（2026-12-23）
+
+- **`--workers`（D-D1）**：`scripts/watchlist_report.py` 增 `--workers`（默认 `DEFAULT_WORKERS=4`，stdlib
+  `ThreadPoolExecutor`）；`_collect` 并发抓取但**输出仍按注册表顺序**；`--workers 0` → 退出码 2。
+  单测 +2（并发/串行输出逐字相同、`--workers 0` 拒绝）+ `test_parse_defaults` 补 workers 断言。
+- **默认全注册表（D-D2）**：`--instruments` 缺省 = `available_instruments()` = **90**（阶段 B/C 之后自动跟上，无需改代码）。
+- **邮件版式（D-D3）**：`services/email_digest.py` 新增 `EXPAND_TIERS = (TRADE, NEED_CONFIRM, WAIT)`；
+  `_detail_blocks` 只对重点档逐块展开（**虚线只在展开块之间**），`NO_TRADE / ERROR` 收成
+  `- 未展开（NO_TRADE / ERROR）：` + 每品种一行（`符号 · tier · decision · 错误/闸门`）；`_compact_row` 新增。
+  金标 `test_render_digest_body_verbatim` 同步；另加 2 例（只展开重点档 / 全为未展开档时无虚线）。
+- **门禁**：ruff / ruff format / mypy / lint-imports 0；全量 **4411 passed**；分支覆盖 **99.58%**；
+  逐文件覆盖 0、改动行覆盖 0（均 ≥ 阈值）。
+- **待补**：D-D4 受影响变异批次复跑（`batch6 / batch14 / batch35 / batch37 / batch39 / batch40 / batch50 / batch57 / batch10b`）；
+  B/C/D 的**真网联调样例**（本机 90 品种全量一轮超过 15 分钟被环境回收 → 改分批跑，读数见下一轮）。
+
 ## 8. 拍板记录（2026-12-22）与待批
 
 用户 2026-12-22 回复：

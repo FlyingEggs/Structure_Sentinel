@@ -54,6 +54,8 @@ DETAIL_TIERS: tuple[str, ...] = (
     TIER_NO_TRADE,
     TIER_ERROR,
 )
+# 卡 9-36 阶段 D：详情段只展开重点档（TRADE / NEED_CONFIRM / WAIT），其余档收成一行摘要
+EXPAND_TIERS: tuple[str, ...] = (ENTRY_TIER, *WATCH_TIERS)
 AI_NOTES: tuple[str, ...] = (
     "AI 只在 packet 数据内叙事，不构成买卖建议；程序判定（decision / gate / tier）未被改写。",
 )
@@ -295,16 +297,34 @@ def _name_list(rows: Sequence[InstrumentRow]) -> str:
 
 
 def _detail_blocks(rows: Sequence[InstrumentRow]) -> list[str]:
-    """二、逐品种详情：按 tier 顺序，块与块之间用虚线分隔（卡 9-33 D2）。"""
+    """二、逐品种详情：重点档逐块展开（块间虚线，卡 9-33 D2），其余档一行摘要（卡 9-36 D-D3）。"""
     if not rows:
         return [f"- {EMPTY}"]
     ordered = sorted(rows, key=_detail_key)
+    expanded = [row for row in ordered if tier_of(row) in EXPAND_TIERS]
+    compact = [row for row in ordered if tier_of(row) not in EXPAND_TIERS]
     lines: list[str] = []
-    for index, row in enumerate(ordered):
+    for index, row in enumerate(expanded):
         if index:
             lines.extend([DIGEST_SEPARATOR, ""])
         lines.extend(_card(row))
-    return lines[:-1]
+    if compact:
+        lines.append(
+            f"- 未展开（{' / '.join(t for t in DETAIL_TIERS if t not in EXPAND_TIERS)}）："
+        )
+        lines.extend(_compact_row(row) for row in compact)
+    if lines and not lines[-1]:
+        lines.pop()
+    return lines
+
+
+def _compact_row(row: InstrumentRow) -> str:
+    """未展开档的一行摘要：品种 · tier · decision ·（错误 / 闸门）——卡 9-36 D-D3。"""
+    tail = row.error if row.error else f"{row.gate_status} / {row.gate_reason}"
+    return (
+        f"- {row.instrument}（{row.asset_class} · {row.symbol}）"
+        f"· {tier_of(row)} · {row.decision} · {tail}"
+    )
 
 
 def _detail_key(row: InstrumentRow) -> int:
@@ -569,6 +589,7 @@ __all__ = [
     "DETAIL_TIERS",
     "DIGEST_SEPARATOR",
     "ENTRY_TIER",
+    "EXPAND_TIERS",
     "FIRST_SLOT_HOUR",
     "LAST_SLOT_HOUR",
     "SLOT_MINUTE",

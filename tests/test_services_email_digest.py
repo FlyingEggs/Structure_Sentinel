@@ -16,6 +16,7 @@ CST = timezone(timedelta(hours=8))
 NOW = datetime(2026, 12, 21, 0, 50, 30, tzinfo=timezone.utc)  # 周一 08:50:30（北京）
 SLOT = "2026-12-21T08:50:00+08:00"
 TWO = 2
+ONE_SEPARATOR = 1
 ROW: dict[str, object] = {
     "tier": "WAIT",
     "instrument": "nvda",
@@ -487,66 +488,9 @@ def test_render_digest_body_verbatim() -> None:
             "  - L11 组合：—（未评估）",
             "- 备注：l2",
             "",
-            ed.DIGEST_SEPARATOR,
-            "",
-            "### btc（CRYPTO · BTCUSDT）· NO_TRADE · NO_TRADE / -",
-            "- 理由：趋势不确认",
-            "- 入场 - / 止损 - / 目标 -",
-            "- R:R -（风险 - · 目标 -）",
-            "- 仓位 - / 杠杆 - / 置信度 -",
-            "- 参考模型：盈亏比 1.50 ｜ 保本胜率 40.0% ｜ 几何参考胜率 42.0% ｜ "
-            "止损概率 58.0% ｜ 期望 +0.05R ｜ 期望幅度 +0.30% ｜ "
-            "满 Kelly 2.0%（半 Kelly 1.0%）",
-            "- 闸门 APPROVE：APPROVED",
-            "- 缺失层：macro, events, capital, fragility",
-            "- 波段命中：-",
-            "- 逐层：",
-            "  - L0 趋势：上升趋势",
-            "  - L0.5 市况：—（未评估）",
-            "  - L2 事件定价：—（未评估）",
-            "  - L3 燃料不对称：—（未评估）",
-            "  - L3.5 基本面锚定：—（未评估）",
-            "  - L3.6 脆弱性：—（未评估）",
-            "  - L4 资金面：—（未评估）",
-            "  - L5 赔率比：1.842 ≥ 门槛 1.5（通过）",
-            "  - L5 观察预警：观察预警 0 条",
-            "  - L6 确认信号：—（未评估）",
-            "  - L7 仓位：—（未评估）",
-            "  - L8 出场：—（未评估）",
-            "  - L9 纪律：—（未评估）",
-            "  - L10 尾部风险：—（未评估）",
-            "  - L11 组合：—（未评估）",
-            "- 备注：l3=volume_profile(proxy), capital(L4 未生效)",
-            "",
-            ed.DIGEST_SEPARATOR,
-            "",
-            "### gold（METAL · XAUUSD）· ERROR · - / -",
-            "- 理由：-",
-            "- 入场 - / 止损 - / 目标 -",
-            "- R:R -（风险 - · 目标 -）",
-            "- 仓位 - / 杠杆 - / 置信度 -",
-            "- 参考模型：-（缺价位，算不出）",
-            "- 闸门 -：-",
-            "- 缺失层：-",
-            "- 波段命中：-",
-            "- 逐层：",
-            "  - L0 趋势：—（未评估）",
-            "  - L0.5 市况：—（未评估）",
-            "  - L2 事件定价：—（未评估）",
-            "  - L3 燃料不对称：—（未评估）",
-            "  - L3.5 基本面锚定：—（未评估）",
-            "  - L3.6 脆弱性：—（未评估）",
-            "  - L4 资金面：—（未评估）",
-            "  - L5 赔率比：—（未评估）",
-            "  - L5 观察预警：—（未评估）",
-            "  - L6 确认信号：—（未评估）",
-            "  - L7 仓位：—（未评估）",
-            "  - L8 出场：—（未评估）",
-            "  - L9 纪律：—（未评估）",
-            "  - L10 尾部风险：—（未评估）",
-            "  - L11 组合：—（未评估）",
-            "- 备注：-",
-            "- 错误：DataSourceError: HTTP 500",
+            "- 未展开（NO_TRADE / ERROR）：",
+            "- btc（CRYPTO · BTCUSDT）· NO_TRADE · NO_TRADE · APPROVE / APPROVED",
+            "- gold（METAL · XAUUSD）· ERROR · - · DataSourceError: HTTP 500",
             "",
             "三、AI 叙事（DeepSeek）",
             "",
@@ -559,6 +503,32 @@ def test_render_digest_body_verbatim() -> None:
             *(f"- {note}" for note in ed.AI_NOTES),
         ]
     )
+
+
+def test_detail_blocks_expand_focus_tiers_only() -> None:
+    """卡 9-36 D-D3：详情段只展开重点档（TRADE / NEED_CONFIRM / WAIT），其余档收成「未展开」两行。"""
+    rows = ed.parse_report(_payload(ROW, TRADE_ROW, NO_TRADE_ROW, ERROR_ROW))
+
+    _, body = ed.render_digest(rows, now=NOW)
+
+    assert body.count(ed.DIGEST_SEPARATOR) == ONE_SEPARATOR
+    assert "### btc" not in body
+    assert "### gold" not in body
+    assert "- 未展开（NO_TRADE / ERROR）：" in body
+    assert "- btc（CRYPTO · BTCUSDT）· NO_TRADE · NO_TRADE · APPROVE / APPROVED" in body
+    assert "- gold（METAL · XAUUSD）· ERROR · - · DataSourceError: HTTP 500" in body
+
+
+def test_detail_blocks_without_focus_tiers_have_no_separator() -> None:
+    """全部落在 NO_TRADE / ERROR 时不展开任何块，也就不出现虚线。"""
+    rows = ed.parse_report(_payload(NO_TRADE_ROW, ERROR_ROW))
+
+    _, body = ed.render_digest(rows, now=NOW)
+
+    assert ed.DIGEST_SEPARATOR not in body
+    assert "### " not in body
+    assert "- 未展开（NO_TRADE / ERROR）：" in body
+    assert "- btc（CRYPTO · BTCUSDT）· NO_TRADE · NO_TRADE · APPROVE / APPROVED" in body
 
 
 def test_render_digest_summary_lists_multiple_names() -> None:
