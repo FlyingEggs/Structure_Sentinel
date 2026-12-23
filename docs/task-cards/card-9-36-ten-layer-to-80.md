@@ -205,6 +205,12 @@ COST PANW CVX PG KO ORCL GE MRK HD BAC INTC UNH ANET PM NVS RTX TXN SHEL AZN TMO
      → `COMMODITY_INSTRUMENTS["soybean_meal"]` 为 SHFE、`get_params("soybean_meal")` 为 DCE（JSON 覆盖）。本卡只登记，不动。
 - **待补（下一轮）**：① 阶段 B/C 的**真网联调样例**（46 + 18 个品种的 `watchlist_report` 实跑读数 / ERROR 名单）；
   ② 阶段 D（`watchlist_report --workers` 并发、默认全注册表、邮件只展开重点档、受影响变异批次复跑）。
+- **2026-12-23 追加（真网联调，抽样 8 个品种，见 `docs/reports/card-9-36-stage-bc-real.md`）**：
+  `aapl / cat / xom` 走通全链路（`data_gaps=['macro']`，`layer_3_6_fragility=STABLE x1.00|PARTIAL`，
+  `layer_4_capital=conflict`）；`brk_b` 的 `gex_root` **生效**（请求 `BRK.B`，45 天窗口无合约 → ERROR 行）；
+  4 个新商品（`HC/AG/I/MA`）的 symbol/exchange 与注册表一致（`SHFE/SHFE/DCE/CZCE`），但**本机到新浪期货源
+  TLS 握手被打断**（两次尝试均 `SSL: UNEXPECTED_EOF_WHILE_READING`）→ 商品侧真网读数仍缺，需网络可达时重跑。
+  **该轮暴露新缺陷**：`ERROR` 行的 `signal_credibility` 被算成 `HIGH (3/3)` → 已开 **卡 9-42**（待批准）。
 - **已知限制（登记，不在本卡改）**：9-14 `scripts/daily_report.py` 的美股 universe 是**固定 10 只**（`US_SYMBOLS`）、
   期货 `("RB", "M")` —— 注册表扩到 90 后「注册表 ⊆ 日报 universe」不再成立；相应单测改为钉「基线 4 只仍被覆盖 +
   长度 = 10」（`test_us_universe_covers_baseline_us_instruments`）。是否把 9-14 日报 universe 也扩到 90 另议。
@@ -223,6 +229,12 @@ COST PANW CVX PG KO ORCL GE MRK HD BAC INTC UNH ANET PM NVS RTX TXN SHEL AZN TMO
   逐文件覆盖 0、改动行覆盖 0（均 ≥ 阈值）。
 - **待补**：D-D4 受影响变异批次复跑（`batch6 / batch14 / batch35 / batch37 / batch39 / batch40 / batch50 / batch57 / batch10b`）；
   B/C/D 的**真网联调样例**（本机 90 品种全量一轮超过 15 分钟被环境回收 → 改分批跑，读数见下一轮）。
+- **2026-12-23 追加（D-D4 进度 + B/C 真网联调）**：
+  - 变异复跑进行中：`batch50`（9-39）**304 变异体 / survived = 1 等价体**；`batch26`（9-40）**623 / survived = 29**
+    → 16 等价 + 13 真缺口（已补 3 例断言，见卡 9-40 §7.3）；`batch33` 跑到 428/1182 被环境回收（未跑完）；
+    `batch6 / batch14 / batch35 / batch37 / batch39 / batch40 / batch57 / batch10b` **仍待跑**。
+  - B/C 真网联调抽样 8 品种见 `docs/reports/card-9-36-stage-bc-real.md`（US 3 通 + `brk_b` `gex_root` 生效后 ERROR；
+    商品 4 个因本机到新浪期货源 TLS 中断全 ERROR，映射已核对）。
 
 ## 8. 拍板记录（2026-12-22）与待批
 

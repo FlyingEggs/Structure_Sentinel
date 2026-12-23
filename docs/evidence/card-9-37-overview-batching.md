@@ -2,7 +2,7 @@
 # 证据 · card-9-37-overview-batching
 
 - card: docs/task-cards/card-9-37-overview-batching.md
-- card_sha256: 6f9c46b8800e03a8703c9131ab34433ac056c39bce293348c51fa3f6d6142a03
+- card_sha256: f29db3881162b45e0546955bdebabd0e78b34751e4dfca401dc5511ed77ec83b
 - tool_version: 1
 - result: pass
 
@@ -21,9 +21,9 @@
 | 11 | 9-31 / 9-34 交付物零改动（`deepseek.py` / `market_packet.py` / `email_digest.py` / `monitor.py` / `thresholds.py`） | `git diff --quiet -- src/structure_sentinel/services/sources/deepseek.py src/structure_sentinel/services/market_packet.py src/structure_sentinel/services/email_digest.py scripts/monitor.py src/structure_sentinel/services/thresholds.py` | 0 | pass | e3b0c44298fc1c14 |
 | 12 | 引擎 / 模型 / 适配器 / 依赖零改动 | `git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/models/ src/structure_sentinel/services/adapters/ pyproject.toml uv.lock` | 0 | pass | e3b0c44298fc1c14 |
 | 13 | Lint 0 error | `uv run ruff check .` | 0 | pass | f0d0b1081d9d3ebb |
-| 14 | 格式检查通过 | `uv run ruff format --check .` | 0 | pass | d793d36e0d1f678e |
-| 15 | 类型检查通过 | `uv run mypy .` | 0 | pass | a8a48b66f47b1a50 |
-| 16 | 分层契约 0 broken | `uv run lint-imports` | 0 | pass | ff9f35f64544cec2 |
+| 14 | 格式检查通过 | `uv run ruff format --check .` | 0 | pass | 05a7c1aa4755ee86 |
+| 15 | 类型检查通过 | `uv run mypy .` | 0 | pass | 69ac08eaf0fddd59 |
+| 16 | 分层契约 0 broken | `uv run lint-imports` | 0 | pass | 8b161b7c7197344b |
 | 17 | 全量测试通过（分支覆盖 ≥97%） | `uv run pytest -q` | 0 | pass | 9ee9203ef08eee18 |
 
 ## 输出摘要
@@ -110,20 +110,20 @@
 
 ### 14. 格式检查通过
 - exit: 0
-- sha256: d793d36e0d1f678ed5f74b991b60cbfe284eceb740d775e01838ce2e1a7e6b99
-- 509 files already formatted
+- sha256: 05a7c1aa4755ee86ebaef2e0daedf8d57937c7b05b779e62ceae98ffc8ebaf32
+- 524 files already formatted
 
 ### 15. 类型检查通过
 - exit: 0
-- sha256: a8a48b66f47b1a50c5b385b5298f3adb556bf03d4a107d1a45172a1e15194120
-- Success: no issues found in 291 source files
+- sha256: 69ac08eaf0fddd59d1205df043da3d1ebee09c30c44e6920e93ee734a1473881
+- Success: no issues found in 293 source files
 
 ### 16. 分层契约 0 broken
 - exit: 0
-- sha256: ff9f35f64544cec27f0e2afed4752f9cc9b41a53a7508f1ece822225383f5414
-- =============
-- Import Linter
-- =============
+- sha256: 8b161b7c7197344bc013968c3b3290e845129de5547550c57023367bd35d885d
+- ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+- ╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+- ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
 
 ### 17. 全量测试通过（分支覆盖 ≥97%）
 - exit: 0

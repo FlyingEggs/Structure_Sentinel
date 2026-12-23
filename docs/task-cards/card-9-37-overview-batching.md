@@ -100,6 +100,10 @@
   `tests/test_ai_report.py` +5 例（分批调用 / 单批失败 / 全批失败 / `_run_layers` 分批 / dry-run 分批读数）
   +1 例（`--overview-batch` 校验），并修正 1 处既有断言（概览失败批现在会在 `problems` 里留一条）。
 - 样例：`docs/reports/card-9-37-overview-batching-sample.md`。
+- **变异 `batch62`（2026-12-23 本机复跑）**：首轮 **1435 变异体 / survived = 8**，其中 **2 个真缺口**
+  （`chunk_packets` 的报错文案被 `match=` 放过；`merge_overview` 顶层非对象项在**末尾**时 `break` 与否等价）→
+  已补断言；复跑 **survived = 6**，**全部是 9-31 / 9-34 已记录的既有等价体**（本卡新增的
+  `chunk_packets` / `merge_overview` 与 `ai_report` 的分批逻辑零幸存）。
 
 ## 8. 修订记录
 

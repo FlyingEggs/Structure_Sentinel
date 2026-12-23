@@ -118,6 +118,11 @@
 - 样例：`docs/reports/card-9-39-signal-credibility-sample.md`。
 - 单测：`tests/test_services_watchlist_report.py` +8 例（评级矩阵 4 档 + L3.6 SKIPPED/PARTIAL 边界 + `confidence=None` +
   `credibility_tag`）；md 金标 / JSON 金标 / 邮件金标（2 处）同步。
+- **变异 `batch50`（2026-12-23 本机复跑）**：**304 变异体 / survived = 1** →
+  `structure_sentinel.services.watchlist_report.x_render_json__mutmut_15`：
+  `json.dumps(..., ensure_ascii=False, ...)` → `ensure_ascii=None`。**等价体**：`json.encoder` 里 `ensure_ascii`
+  只按真值分支（`if self.ensure_ascii:`），`None` 与 `False` 走同一路径 → 任意输入下输出逐字相同，不可观测。
+  其余 303 个（含本卡新增的 `signal_credibility` / `credibility_tag` / md·JSON·邮件三处渲染）**全部被杀**。
 
 ## 8. 修订记录
 

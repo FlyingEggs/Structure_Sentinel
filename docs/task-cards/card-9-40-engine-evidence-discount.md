@@ -121,7 +121,28 @@
   **回放成交归零（10 例 IndexError）** → 已按 D3 收紧为只弃权 `SPECULATIVE` 后恢复）。
 - **遗留（诚实登记）**：① 卡 9-39 的 `SPECULATIVE` 4 个（bnb/eth/mstr_b/zec）走的是**加密代理口径**
   （`fuel_source="volume_profile"`）→ 现在会 `WAIT_CONFIRMATION`；这与卡 9-41（补 L4）合起来才完全合理；
-  ② `mutmut` `batch26` / `batch33`（`engine/pipeline.py`）**未复跑**（验收项留 `- [ ]`）。
+  ② `mutmut` `batch33`（`pipeline.py` + `exit.py`，1182 变异体）**未跑完**（本机跑到 428/1182 被环境回收）；
+  ③ 见下面 §7.3 的 `batch26` 复跑与随后补齐的 13 处断言。
+
+### 7.3 变异复跑（2026-12-23 本机）
+
+- **`batch26`（`engine/pipeline.py`，623 变异体）：survived = 29**，逐条用 `mutmut show` 取 diff 分类：
+  - **16 个等价体**（卡 8-14 §7.3 已逐条记录）：`_market_state(inp, thresholds)` 的 `thresholds` 形参在
+    `evaluate_market_state` 体内**从未使用**（`mut_10` / `_market_state__5` / `_market_state__7`）；
+    `assess_odds` 不读 `OddsInputs.pricing` / `scenarios`（`mut_92` / `mut_95`）；`discipline_reason=""` 与 `None`
+    同落 `SKIPPED`（`mut_180`）；`ExitRequest.params` 在已传 `stop` 时不被读（`mut_230`）；
+    `exit_gate` 告警分支在合法参数下**不可达**（`mut_241` 与该分支内 `_blocked(...)` 的 `mut_249…256` 共 8 个）。
+  - **13 个真缺口 —— 9-27「早退留痕」的断言只覆盖了退化输入**：
+    `run_pipeline__mutmut_{40,41,122,123,125,150,151,153}`、`_head_reasoning__mutmut_{6,9}`、
+    `_mid_reasoning__mutmut_{2,3,14}`。变异内容都是把 `state` / `event` / `flow` 换成 `None`，或把
+    `event is not None` / `flow is not None` 短路成 `… and False`（恒 `NO_EVENT` / 恒 `NO_FLOW`）。
+    既有早退用例的 bars 只有 1~3 根 → `state` 本来就是 `SKIPPED`、事件与资金也都没给，**区分不了**。
+  - **修法（只补测试，不改产品代码）**：`tests/test_engine_pipeline.py` 新增 3 例 —— 用「`2*ADX_PERIOD` 根 bars +
+    `PRICED` 事件 + 完整 `funding`」分别走 **预检早退**（`DATA_QUALITY_BELOW_GATE`）、**L3 无偏置早退**
+    （`L3_NO_DIRECTIONAL_BIAS`）、**L6 等确认**（`L6_NOT_CONFIRMED`），断言 `layer_0_5_state == "UP|ADX=100.0|TREND"`、
+    `layer_2_event == "priced"`、`layer_4_capital == "accumulation"`。
+- **`batch50`（`services/watchlist_report.py`）**属卡 9-39，读数见该卡 §7（1 个等价体）。
+- **`batch33`**：未跑完（见上「遗留 ②」）。
 
 ## 8. 修订记录
 

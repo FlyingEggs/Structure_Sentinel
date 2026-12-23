@@ -505,6 +505,75 @@ def test_early_exit_reasoning_keeps_only_evaluated_layers() -> None:
     }
 
 
+def test_precheck_early_exit_keeps_state_and_event_labels() -> None:
+    """卡 9-40 变异复跑：预检早退也要带出**真实** L0.5 状态与 L2 事件标签（不许退化成 SKIPPED/NO_EVENT）。"""
+    inp = _input(
+        quality=DataQuality(staleness_seconds=999.0),
+        bars=_rising_bars(2 * ADX_PERIOD),
+        event=PRICED,
+    )
+
+    plan = run_pipeline(inp, BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.no_trade_reason == "DATA_QUALITY_BELOW_GATE"
+    assert plan.reasoning == {
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_0_5_state": f"UP|ADX={RISING_ADX:.1f}|TREND",
+        "layer_2_event": "priced",
+    }
+
+
+def test_direction_early_exit_keeps_state_event_and_capital_labels() -> None:
+    """L3 无方向偏置早退时，L0.5 状态 / L2 事件 / L4 资金标签同样必须是真实值。"""
+    funding = FundingFlowSnapshot(
+        funding_rate=0.0001,
+        short_liquidation_share=0.20,
+        cvd=5_000_000.0,
+        etf_net_flow_usd=200_000_000.0,
+        etf_net_flow_positive_days=2,
+    )
+    base = _input(
+        zones=(LiquidationZone(price=110.0, notional_usd=1e8, side="short"),),
+        bars=_rising_bars(2 * ADX_PERIOD),
+        event=PRICED,
+    )
+    inp = replace(base, market=replace(base.market, funding=funding))
+
+    plan = run_pipeline(inp, BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.no_trade_reason == "L3_NO_DIRECTIONAL_BIAS"
+    assert plan.reasoning["layer_0_5_state"] == f"UP|ADX={RISING_ADX:.1f}|TREND"
+    assert plan.reasoning["layer_2_event"] == "priced"
+    assert plan.reasoning["layer_4_capital"] == "accumulation"
+
+
+def test_confirmation_wait_keeps_rich_mid_labels() -> None:
+    """L6 未确认（等确认）时，同一条 reasoning 里的 L0.5 / L2 / L4 标签也必须真实。"""
+    funding = FundingFlowSnapshot(
+        funding_rate=0.0001,
+        short_liquidation_share=0.20,
+        cvd=5_000_000.0,
+        etf_net_flow_usd=200_000_000.0,
+        etf_net_flow_positive_days=2,
+    )
+    flat_volume = tuple(
+        PriceBar(
+            close=100.0 + index, high=100.5 + index, low=99.5 + index, volume=100.0
+        )
+        for index in range(2 * ADX_PERIOD)
+    )
+    base = _input(bars=flat_volume, event=PRICED)
+    inp = replace(base, market=replace(base.market, funding=funding))
+
+    plan = run_pipeline(inp, BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.decision == "WAIT_CONFIRMATION"
+    assert plan.no_trade_reason == "L6_NOT_CONFIRMED"
+    assert plan.reasoning["layer_0_5_state"] == f"UP|ADX={RISING_ADX:.1f}|TREND"
+    assert plan.reasoning["layer_2_event"] == "priced"
+    assert plan.reasoning["layer_4_capital"] == "accumulation"
+
+
 def test_long_side_path_mirrors_short() -> None:
     """上方燃料更厚时反向成立：多单、止损在下、目标上方清算区。"""
     plan = run_pipeline(_input(zones=LONG_BIAS_ZONES), BTC_PARAMS, DEFAULT_THRESHOLDS)

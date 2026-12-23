@@ -2,7 +2,7 @@
 # 证据 · card-9-39-signal-credibility
 
 - card: docs/task-cards/card-9-39-signal-credibility.md
-- card_sha256: dcb866710e87300a2f5c25e5fac304b7fd4525d1fc0c64cc06ecbb997bcba8c3
+- card_sha256: 11f6a6915b1bff74c6b3cc5bb21c86f570b946795dc2ecd7d445376c6f2e248b
 - tool_version: 1
 - result: pass
 
@@ -17,9 +17,9 @@
 | 7 | 9-31 / 9-34 交付物零改动 | `git diff --quiet -- src/structure_sentinel/services/ai_narrative.py src/structure_sentinel/services/sources/deepseek.py scripts/ai_report.py` | 0 | pass | e3b0c44298fc1c14 |
 | 8 | 依赖零改动 | `git diff --quiet -- pyproject.toml uv.lock` | 0 | pass | e3b0c44298fc1c14 |
 | 9 | Lint 0 error | `uv run ruff check .` | 0 | pass | f0d0b1081d9d3ebb |
-| 10 | 格式检查通过 | `uv run ruff format --check .` | 0 | pass | 2ca71f3a881ecca8 |
-| 11 | 类型检查通过 | `uv run mypy .` | 0 | pass | a8a48b66f47b1a50 |
-| 12 | 分层契约 0 broken | `uv run lint-imports` | 0 | pass | ff9f35f64544cec2 |
+| 10 | 格式检查通过 | `uv run ruff format --check .` | 0 | pass | 05a7c1aa4755ee86 |
+| 11 | 类型检查通过 | `uv run mypy .` | 0 | pass | 69ac08eaf0fddd59 |
+| 12 | 分层契约 0 broken | `uv run lint-imports` | 0 | pass | 8b161b7c7197344b |
 | 13 | 全量测试通过（分支覆盖 ≥97%） | `uv run pytest -q` | 0 | pass | 9ee9203ef08eee18 |
 
 ## 输出摘要
@@ -75,20 +75,20 @@
 
 ### 10. 格式检查通过
 - exit: 0
-- sha256: 2ca71f3a881ecca83c062dab666904a7eda38036f753faf84779ae20e08f77f9
-- 516 files already formatted
+- sha256: 05a7c1aa4755ee86ebaef2e0daedf8d57937c7b05b779e62ceae98ffc8ebaf32
+- 524 files already formatted
 
 ### 11. 类型检查通过
 - exit: 0
-- sha256: a8a48b66f47b1a50c5b385b5298f3adb556bf03d4a107d1a45172a1e15194120
-- Success: no issues found in 291 source files
+- sha256: 69ac08eaf0fddd59d1205df043da3d1ebee09c30c44e6920e93ee734a1473881
+- Success: no issues found in 293 source files
 
 ### 12. 分层契约 0 broken
 - exit: 0
-- sha256: ff9f35f64544cec27f0e2afed4752f9cc9b41a53a7508f1ece822225383f5414
-- =============
-- Import Linter
-- =============
+- sha256: 8b161b7c7197344bc013968c3b3290e845129de5547550c57023367bd35d885d
+- ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+- ╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+- ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
 
 ### 13. 全量测试通过（分支覆盖 ≥97%）
 - exit: 0
