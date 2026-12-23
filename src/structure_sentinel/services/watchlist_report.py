@@ -15,6 +15,15 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 
 from structure_sentinel.services.daily_report import DISCLAIMER_LINES, ReportMeta
+from structure_sentinel.services.evidence import (
+    EVIDENCE_FACTORS,
+    EVIDENCE_HIGH,
+    EVIDENCE_LOW,
+    EVIDENCE_MEDIUM,
+    EVIDENCE_RATINGS,
+    EVIDENCE_SPECULATIVE,
+    grade,
+)
 from structure_sentinel.services.expectancy import SetupModel
 
 WHERE = "watchlist_report"
@@ -44,41 +53,25 @@ REST_HEADER = "| 品种 | 资产类 | 决策 | 方向 | 原因 | 闸门 | 缺失
 REST_RULE = "|---|---|---|---|---|---|---|---|"
 EMPTY = "（无）"
 # 卡 9-39：信号可信度（数据完整性折扣）——只影响呈现，不改引擎 `confidence` / `tier`
-RATING_HIGH = "HIGH"
-RATING_MEDIUM = "MEDIUM"
-RATING_LOW = "LOW"
-RATING_SPECULATIVE = "SPECULATIVE"
-SIGNAL_RATINGS: tuple[str, ...] = (
-    RATING_HIGH,
-    RATING_MEDIUM,
-    RATING_LOW,
-    RATING_SPECULATIVE,
-)
-# 折扣因子（暂定常量；P2 用 7-5 回测做 isotonic 校准，见卡 9-39 §9）
-CREDIBILITY_FACTORS: dict[str, float] = {
-    RATING_HIGH: 1.0,
-    RATING_MEDIUM: 0.70,
-    RATING_LOW: 0.45,
-    RATING_SPECULATIVE: 0.30,
-}
+# 卡 9-40：折扣表下沉到 `services/evidence.py`（唯一事实源；引擎/闸门/呈现层共用），此处只做别名
+RATING_HIGH = EVIDENCE_HIGH
+RATING_MEDIUM = EVIDENCE_MEDIUM
+RATING_LOW = EVIDENCE_LOW
+RATING_SPECULATIVE = EVIDENCE_SPECULATIVE
+SIGNAL_RATINGS = EVIDENCE_RATINGS
+CREDIBILITY_FACTORS = EVIDENCE_FACTORS
 ACTION_HINTS: dict[str, str] = {
     RATING_HIGH: "可按计划",
     RATING_MEDIUM: "可按计划（注意缺口）",
     RATING_LOW: "降半仓候选",
     RATING_SPECULATIVE: "仅候选（不下单）",
 }
-CRITICAL_LAYER_TOTAL = 3
-LABEL_L4 = "L4 资金面"
-LABEL_L36 = "L3.6 脆弱性"
-LABEL_L3_PROXY = "L3 代理"
 GAP_L4 = "capital"
 GAP_L36 = "fragility"
 PROXY_L3_MARKER = "volume_profile(proxy)"
 L36_REASONING_KEY = "layer_3_6_fragility"
 SKIPPED_MARKER = "SKIPPED"
 CREDIBILITY_DIGITS = 2
-# 缺这么多关键层就降到 LOW（含 L3 代理）
-LOW_GAP_THRESHOLD = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,43 +181,27 @@ def _l36_skipped(row: InstrumentRow) -> bool:
 
 
 def signal_credibility(row: InstrumentRow) -> SignalCredibility:
-    """按数据完整性折算信号可信度（卡 9-39 D1）：缺证据 → 降级，**不改 row.confidence**。"""
+    """按数据完整性折算信号可信度（卡 9-39 D1 / 9-40 D1）：缺证据 → 降级，**不改 row.confidence**。"""
     gaps = set(row.data_gaps)
-    l4_missing = GAP_L4 in gaps
-    l36_missing = GAP_L36 in gaps or _l36_skipped(row)
-    proxy = any(PROXY_L3_MARKER in note for note in row.notes)
-    missing: list[str] = []
-    if l4_missing:
-        missing.append(LABEL_L4)
-    if l36_missing:
-        missing.append(LABEL_L36)
-    if proxy:
-        missing.append(LABEL_L3_PROXY)
-    lacking = len(missing)
-    coverage = CRITICAL_LAYER_TOTAL - lacking
-    if l4_missing and proxy:
-        rating = RATING_SPECULATIVE
-    elif lacking >= LOW_GAP_THRESHOLD or proxy:
-        rating = RATING_LOW
-    elif lacking == 1:
-        rating = RATING_MEDIUM
-    else:
-        rating = RATING_HIGH
-    factor = CREDIBILITY_FACTORS[rating]
+    graded = grade(
+        l4_present=GAP_L4 not in gaps,
+        l36_present=GAP_L36 not in gaps and not _l36_skipped(row),
+        l3_proxy=any(PROXY_L3_MARKER in note for note in row.notes),
+    )
     discounted = (
         None
         if row.confidence is None
-        else round(row.confidence * factor, CREDIBILITY_DIGITS)
+        else round(row.confidence * graded.factor, CREDIBILITY_DIGITS)
     )
     return SignalCredibility(
-        rating=rating,
-        factor=factor,
-        missing=tuple(missing),
-        proxy_l3=proxy,
-        coverage=coverage,
-        coverage_total=CRITICAL_LAYER_TOTAL,
+        rating=graded.rating,
+        factor=graded.factor,
+        missing=graded.missing,
+        proxy_l3=graded.proxy_l3,
+        coverage=graded.coverage,
+        coverage_total=graded.coverage_total,
         discounted_confidence=discounted,
-        action_hint=ACTION_HINTS[rating],
+        action_hint=ACTION_HINTS[graded.rating],
     )
 
 

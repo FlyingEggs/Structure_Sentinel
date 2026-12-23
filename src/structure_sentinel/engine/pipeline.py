@@ -57,6 +57,11 @@ from structure_sentinel.models.contracts import (
 from structure_sentinel.models.market import FundamentalAnchor
 from structure_sentinel.services.anchor import evaluate_anchor, gamma_regime
 from structure_sentinel.services.event_pricing import classify_event_pricing
+from structure_sentinel.services.evidence import (
+    EVIDENCE_INCOMPLETE,
+    PROXY_FUEL_SOURCE,
+    grade,
+)
 from structure_sentinel.services.fuel_structure import analyze_fuel
 from structure_sentinel.services.funding_flow import (
     classify_capital_flow,
@@ -124,6 +129,12 @@ def run_pipeline(
     )
     # 卡 7-3：L3.6 脆弱性状态——只影响敞口乘数，不产生方向/早退（L3 之后、L5 之前）
     fragility = evaluate_fragility(inp.fragility, thresholds)
+    # 卡 9-40：证据折扣（缺 L4 / 缺 L3.6 / L3 代理 → 降级；LOW/SPECULATIVE 时 TRADE 弃权）
+    evidence = grade(
+        l4_present=inp.market.funding is not None or inp.capital is not None,
+        l36_present=fragility.reason != NO_INPUT,
+        l3_proxy=params.fuel_source == PROXY_FUEL_SOURCE,
+    )
     odds = assess_odds(
         OddsInputs(
             price=inp.market.price,
@@ -232,7 +243,7 @@ def run_pipeline(
         direction=direction,
         decision="TRADE",
         no_trade_reason=None,
-        confidence=min(1.0, odds_ratio / CONFIDENCE_SCALE),
+        confidence=min(1.0, odds_ratio / CONFIDENCE_SCALE) * evidence.factor,
         entry_price=inp.market.price,
         stop_loss=exits.stop_loss,
         take_profit=exits.take_profit,
@@ -258,8 +269,14 @@ def run_pipeline(
                 f"multiplier={tail_multiplier:.2f}" if tail is not None else "SKIPPED"
             ),
             "layer_11_portfolio": "SKIPPED",
+            "layer_evidence": evidence.label,
         },
     )
+    if evidence.abstain:
+        # 卡 9-40 D3：证据不足（LOW / SPECULATIVE）→ 弃权（等人工确认），价位与折扣后置信度仍保留
+        plan = replace(
+            plan, decision="WAIT_CONFIRMATION", no_trade_reason=EVIDENCE_INCOMPLETE
+        )
     return _with_portfolio(plan, inp.portfolio)
 
 

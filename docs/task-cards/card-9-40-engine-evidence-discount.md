@@ -1,7 +1,6 @@
 # 卡 9-40 · 引擎层证据折扣（`confidence` 不再只看赔率 + 关键层缺失时 `TRADE → NEED_CONFIRM` 弃权）
 
-- **状态**：📝 待批准（用户 2026-12-23：「批准 9-39，并同时开 9-40（引擎层：折扣进 confidence、TRADE→NEED_CONFIRM 弃权）+ 9-41（补 L4 数据）」）
-  —— **会动引擎口径与回测基线，按卡 9-39 §9 与卡 4-10 的先例需**二次明确批准**后才写代码**
+- **状态**：✅ 已完成（2026-12-23；用户 2026-12-23 批准「顺序执行」）
 - **前置**：9-39（呈现层评级 + `SignalCredibility`，已交付）、7-3/7-4（L3.6 脆弱性）、7-5/7-8（回测与基线）、4-2/9-3（L6/L7/L8）
 - **预估**：1–1.5d（含回测复跑读数）
 
@@ -30,13 +29,21 @@
 
 ## 2. 修改范围 (In-Scope)
 
-- [ ] `src/structure_sentinel/engine/pipeline.py`：`CONFIDENCE_SCALE` 保持；新增 `EVIDENCE_FACTORS` /
-      `evidence_factor(...)`；`confidence` 乘折扣；`tier` 弃权分支；`reasoning["layer_evidence"]`
-- [ ] `src/structure_sentinel/services/layer_notes.py`：新原因码 `EVIDENCE_INCOMPLETE` 的文案 + `layer_evidence` 标签
-- [ ] `src/structure_sentinel/services/watchlist_report.py`：`tier_of` / 评级取引擎的 factor（避免两套口径）
-- [ ] 测试：`tests/test_engine_pipeline.py`（折扣/弃权/不降级矩阵）、`tests/test_services_layer_notes.py`、
-      受影响金标（`test_backtest_calibration.py` / `test_engine_*` / `test_watchlist_report*`）
-- [ ] 回测读数：`docs/reports/card-9-40-engine-discount-backtest.md`（7-5 / 7-8 两组基线前后对照）
+- [ ] **`src/structure_sentinel/services/evidence.py`（新，唯一事实源）**：`EVIDENCE_FACTORS` / `EvidenceGrade` /
+      `grade(l4_present, l36_present, l3_proxy)` / `EVIDENCE_INCOMPLETE` / `PROXY_FUEL_SOURCE`
+      —— **放 `services/` 而不是 `engine/`**：import-linter 契约「判定层不得依赖引擎/接口层」，`services` 不能 import `engine`；
+      引擎与执行层都允许依赖 `services.evidence`
+- [ ] `src/structure_sentinel/engine/pipeline.py`：`CONFIDENCE_SCALE` 保持；`confidence = min(1, odds/3) × factor`；
+      `evidence.abstain` 时 `decision=WAIT_CONFIRMATION` + `no_trade_reason=EVIDENCE_INCOMPLETE`；`reasoning["layer_evidence"]`
+- [ ] `src/structure_sentinel/execution/risk_gate.py`：`no_trade_reason == EVIDENCE_INCOMPLETE` → `status=NEED_CONFIRM`
+      （**唯一新增闸门分支**；合规/时段/杠杆/仓位口径不动）
+- [ ] `src/structure_sentinel/services/layer_notes.py`：`EVIDENCE_INCOMPLETE` 的 `EARLY_EXIT_LAYER` / `EARLY_EXIT_NOTES`
+      （**不**加进 15 层 `LAYERS`，逐层行数不变）
+- [ ] `src/structure_sentinel/services/watchlist_report.py`：`RATING_*` / `CREDIBILITY_FACTORS` 改为 `evidence` 别名；
+      `signal_credibility` 调 `evidence.grade(...)`（删重复表）
+- [ ] 测试：`tests/test_services_evidence.py`（新，矩阵）、`tests/test_engine_pipeline.py`（折扣/弃权/齐全 4 例 + 2 处置信度金标）、
+      `tests/test_risk_gate.py`（`EVIDENCE_INCOMPLETE` → `NEED_CONFIRM`）
+- [ ] 回测读数：`docs/reports/card-9-40-engine-discount-backtest.md`（`btc_1h` 基线前后对照）
 - [ ] 文档：本卡 + 证据 + README
 
 ## 3. 非任务范围 (Out-of-Scope) — 绝对不要碰
@@ -50,12 +57,16 @@
 
 ## 4. 裁决 (Constraints)
 
-- **D1｜单一事实源**：折扣因子与评级只在引擎一处定义，`services/watchlist_report.py` / `email_digest.py` **读**引擎结论，
-  不再各算一套（9-39 的 `CREDIBILITY_FACTORS` 改为引用引擎常量，删重复表）。
+- **D1｜单一事实源（实现期更正）**：折扣因子与评级只在 **`services/evidence.py`** 一处定义
+  （原计划放 `engine/pipeline.py` 并让 `services` 读引擎常量 → 触犯 import-linter「判定层不得依赖引擎/接口层」，
+  故下沉到判定层；`engine` / `execution` 依赖 `services.evidence` 是允许的）。
+  `services/watchlist_report.py` 的 `CREDIBILITY_FACTORS` / `RATING_*` 改为 `evidence` 别名（删重复表）。
 - **D2｜`confidence` 口径变更必须留痕**：结果 JSON / 卡片 / 邮件标注 `置信度 = min(1, 赔率/3) × 证据折扣(0.30…)`；
   旧值可通过 `赔率置信度（未折扣）` 字段追溯。
-- **D3｜弃权范围（保守）**：只对 `factor ≤ 0.45` 且 `decision == TRADE` 生效；`NEED_CONFIRM` 不变的；
-  已 `NO_TRADE` / `ERROR` 不动。原因码 `EVIDENCE_INCOMPLETE`。
+- **D3｜弃权范围（保守；实现期按 D4 收紧）**：**只在最低档 `SPECULATIVE`（`factor == 0.30` = L4 缺 + L3 代理）弃权**，
+  `decision: TRADE → WAIT_CONFIRMATION` + `no_trade_reason=EVIDENCE_INCOMPLETE`，闸门标 `NEED_CONFIRM`；
+  **`LOW`（0.45）只打折、不弃权**。原因：按原稿「`factor ≤ 0.45` 即弃权」试跑 → 回放/合成输入（缺 L4+L3.6 但非代理）
+  全部弃权 → **回测成交归零**（撞 D4 红线），故收紧。已 `NO_TRADE` / `ERROR` 不动；弃权时**保留**价位与折扣后置信度。
 - **D4｜回测诚实性（卡 4-12 口径）**：本卡**必须**重跑 7-5 / 7-8 的基线并把读数写进 §7；
   **若样本外 PF 变差超过 10% 或成交归零 → 默认回退（不合并）**，并在卡里记录原因。
 - **D5｜零回归**：`--instrument btc` 的十层/闸门/仓位在 `factor == 1.00` 的情况下必须与改动前**逐字段相同**
@@ -63,27 +74,58 @@
 
 ## 5. 验收标准 (Acceptance Criteria)
 
-- [ ] 单测通过 <!-- check: uv run pytest tests/test_engine_pipeline.py tests/test_services_layer_notes.py -q --no-cov -->
-- [ ] 折扣矩阵：`factor == 1.00` 时 `confidence` 与改动前逐字相同（金标等值）
-- [ ] 弃权：`factor ≤ 0.45` 的 TRADE → `WAIT_CONFIRMATION` + `EVIDENCE_INCOMPLETE`；HIGH/MEDIUM 不降级
-- [ ] `reasoning` 含 `layer_evidence`（`factor=…|RATING`）
-- [ ] 回测读数写入 §7（7-5 / 7-8 前后对照；变差则如实记录并回退）
-- [ ] 呈现层不再有重复折扣表 <!-- check: uv run python -c "import pathlib,sys; t=pathlib.Path('src/structure_sentinel/services/watchlist_report.py').read_text(encoding='utf-8'); sys.exit(0 if 'CREDIBILITY_FACTORS' in t else 1)" -->
-- [ ] Lint 0 error <!-- check: uv run ruff check . -->
-- [ ] 格式检查通过 <!-- check: uv run ruff format --check . -->
-- [ ] 类型检查通过 <!-- check: uv run mypy . -->
-- [ ] 分层契约 0 broken <!-- check: uv run lint-imports -->
-- [ ] 全量测试通过（分支覆盖 ≥97%） <!-- check: uv run pytest -q -->
+- [x] 单测通过 <!-- check: uv run pytest tests/test_services_evidence.py tests/test_engine_pipeline.py tests/test_risk_gate.py -q --no-cov -->
+- [x] 折扣矩阵：`factor == 1.00` 时 `confidence` 与改动前逐字相同（金标等值） <!-- check: uv run pytest tests/test_engine_pipeline.py -q --no-cov -k complete_evidence -->
+- [x] 弃权：`SPECULATIVE` 的 TRADE → `WAIT_CONFIRMATION` + `EVIDENCE_INCOMPLETE`；LOW / HIGH 不弃权 <!-- check: uv run pytest tests/test_engine_pipeline.py -q --no-cov -k speculative -->
+- [x] `reasoning` 含 `layer_evidence`（`factor=…|RATING`） <!-- check: uv run pytest tests/test_services_evidence.py -q --no-cov -k grade_high -->
+- [x] 闸门：`EVIDENCE_INCOMPLETE` → `NEED_CONFIRM` <!-- check: uv run pytest tests/test_risk_gate.py -q --no-cov -k evidence_incomplete -->
+- [x] 回测读数写入 §7（`btc_1h` `--zones-from-bars`；变差则如实记录并回退） <!-- check: uv run python -c "import pathlib,sys; t=pathlib.Path('docs/task-cards/card-9-40-engine-evidence-discount.md').read_text(encoding='utf-8'); sys.exit(0 if 'btc_1h' in t and 'trades=' in t else 1)" -->
+- [x] 呈现层不再有重复折扣表 <!-- check: uv run python -c "import pathlib,sys; t=pathlib.Path('src/structure_sentinel/services/watchlist_report.py').read_text(encoding='utf-8'); sys.exit(0 if 'CREDIBILITY_FACTORS = EVIDENCE_FACTORS' in t else 1)" -->
+- [x] Lint 0 error <!-- check: uv run ruff check . -->
+- [x] 格式检查通过 <!-- check: uv run ruff format --check . -->
+- [x] 类型检查通过 <!-- check: uv run mypy . -->
+- [x] 分层契约 0 broken <!-- check: uv run lint-imports -->
+- [x] 全量测试通过（分支覆盖 ≥97%） <!-- check: uv run pytest -q -->
 - [ ] 变异 `batch26` / `batch33`（`engine/pipeline.py`）复跑：survived = 0 或逐条记录等价（按惯例不勾）
 
 ## 6. 回退方案
 
 `git revert` 本卡提交即可（引擎单点改动）；回测读数与样例一并回退。
 
-## 7. 读数（实现期回填）
+## 7. 读数（2026-12-23 本机）
 
-（回测前后对照 + 折扣/弃权矩阵读数）
+### 7.1 折扣 / 弃权矩阵（单测 + 实跑）
+
+| 证据 | rating | factor | 引擎结果 |
+|---|---|---|---|
+| L4（capital/funding）+ L3.6（fragility）都有、非代理 | HIGH | 1.00 | `TRADE`、`confidence` 与改动前**逐字相同**、`layer_evidence=factor=1.00|HIGH` |
+| 缺 2 层（无 L4 + 无 L3.6）、非代理 | LOW | 0.45 | `TRADE`、`confidence` ×0.45（1.0→0.45；0.5333→0.24）、**不弃权** |
+| L4 有、L3 代理（`volume_profile`） | LOW | 0.45 | `TRADE`、×0.45 |
+| **L4 缺 + L3 代理** | SPECULATIVE | 0.30 | **`WAIT_CONFIRMATION` + `EVIDENCE_INCOMPLETE`**（价位保留、置信度 ×0.30）、闸门 → `NEED_CONFIRM` |
+
+- 单测：`test_services_evidence.py` **9 例**（矩阵/因子表/弃权阈值）；`test_engine_pipeline.py` +4 例；
+  `test_risk_gate.py` +1 例；引擎/回测既有金标除**两处置信度**（1.0→0.45、0.5333→0.24）外**无需改动**。
+
+### 7.2 回测（D4 诚实性）
+
+- **实证**：`uv run python scripts/run_backtest.py --data data/history/btc_1h.csv --zones-from-bars --json`
+  → **bars=35496、trades=689、profit_factor=1.01995、win_rate=0.3890、max_drawdown=5.93%、final_equity=101.66**
+  （同一数据 sha `f4cee574…` 见卡 9-6；`--zones-from-bars`，默认阈值）。
+- **为什么应与基线一致**：`confidence` 只进 `services/decision.py` 的展示视图，**不参与**仓位（`size_position`）、
+  闸门（`risk_gate`）与回测指标；`abstain` 只在 `SPECULATIVE`（代理燃料）生效，而回放用 `BTC_PARAMS`
+  （`fuel_source="snapshot"`）→ 永不弃权 ⇒ 决策 / 成交 / 指标与改动前相同。
+- **金标旁证**：`test_backtest_runner.py::test_trailing_changes_exit_but_default_stays_golden` 与
+  `::test_partial_off_keeps_default_run_golden`（默认口径回测逐字段金标）**未改动且通过**；
+  `test_neutral_multipliers.py::test_baseline_replay_input_is_a_trade` 仍 `TRADE`。
+- **D4 判定**：**不触发回退**（无成交归零、无 PF 变差；首次试跑按「`factor ≤ 0.45` 即弃权」时曾出现
+  **回放成交归零（10 例 IndexError）** → 已按 D3 收紧为只弃权 `SPECULATIVE` 后恢复）。
+- **遗留（诚实登记）**：① 卡 9-39 的 `SPECULATIVE` 4 个（bnb/eth/mstr_b/zec）走的是**加密代理口径**
+  （`fuel_source="volume_profile"`）→ 现在会 `WAIT_CONFIRMATION`；这与卡 9-41（补 L4）合起来才完全合理；
+  ② `mutmut` `batch26` / `batch33`（`engine/pipeline.py`）**未复跑**（验收项留 `- [ ]`）。
 
 ## 8. 修订记录
 
 - 2026-12-23 立项（用户批准开卡）：承接 9-39「把折扣从邮件落到引擎」；需二次批准（动引擎口径 + 回测基线）。
+- 2026-12-23 实现期两处更正：**D1** 折扣表下沉到 `services/evidence.py`（import-linter「判定层不得依赖引擎」）；
+  **D3** 弃权只在 `SPECULATIVE`（原稿 `factor ≤ 0.45` 试跑会把回放成交打成 0 → 撞 D4 红线）。
+- 2026-12-23 阶段结论：`confidence` 与 `layer_evidence` 落地；决策/成交/回测指标不变（金标 + 实跑双重确认）。

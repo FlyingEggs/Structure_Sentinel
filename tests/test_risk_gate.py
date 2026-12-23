@@ -349,3 +349,17 @@ def test_default_engine_plan_is_auto_approved(make_trade_plan: Any) -> None:
     assert position.size_pct == pytest.approx(BTC_PARAMS.max_position_pct)
     assert result.status == "APPROVE"
     assert result.reason == APPROVED
+
+
+def test_evidence_incomplete_requires_manual_confirmation(make_trade_plan: Any) -> None:
+    """卡 9-40：证据不足（引擎已弃权）的计划过闸 → NEED_CONFIRM（不是 APPROVE）。"""
+    plan = replace(
+        make_trade_plan(),
+        decision="WAIT_CONFIRMATION",
+        no_trade_reason="EVIDENCE_INCOMPLETE",
+    )
+
+    result = evaluate_gate(plan, BASE_CONTEXT)
+
+    assert (result.status, result.reason) == ("NEED_CONFIRM", "EVIDENCE_INCOMPLETE")
+    assert result.adjusted_plan == plan

@@ -14,6 +14,7 @@ from structure_sentinel.models.contracts import (
     InstrumentParams,
     TradePlan,
 )
+from structure_sentinel.services.evidence import EVIDENCE_INCOMPLETE
 from structure_sentinel.services.gates import effective_leverage_cap
 
 COMPLIANCE_NOT_FILED = "COMPLIANCE_NOT_FILED"
@@ -66,6 +67,11 @@ def _apply_limits(plan: TradePlan, *, context: GateContext, reason: str) -> Gate
 
     if size is None:
         return GateResult(status="APPROVE", reason=reason, adjusted_plan=adjusted)
+
+    if plan.no_trade_reason == EVIDENCE_INCOMPLETE:
+        return GateResult(
+            status="NEED_CONFIRM", reason=EVIDENCE_INCOMPLETE, adjusted_plan=adjusted
+        )
 
     if context.blackout:
         shrunk = replace(adjusted, position_size_pct=size * BLACKOUT_MULTIPLIER)

@@ -72,9 +72,12 @@ EARLY_EXIT_LAYER: dict[str, str] = {
     "L5_ODDS_BELOW_THRESHOLD": "layer_5_odds",
     "L6_NOT_CONFIRMED": "layer_6_confirmation",
     "L8_REWARD_RISK_BELOW_MIN": "layer_8_exit",
+    # 卡 9-40：证据不足弃权（不落在 15 层的某一行，归到证据折扣这一层）
+    "EVIDENCE_INCOMPLETE": "layer_evidence",
 }
 EARLY_EXIT_NOTES: dict[str, str] = {
     "DATA_QUALITY_BELOW_GATE": "数据质量不达标（过旧 / 缺口过大）",
+    "EVIDENCE_INCOMPLETE": "证据不足（关键层缺失 / L3 代理）→ 弃权，等人工确认",
     "L0_TREND_BLOCKS": "大趋势层不允许开单（多空都不允许）",
     "L0_DIRECTION_NOT_ALLOWED": "方向与趋势层允许的方向冲突",
     "L2_UNPRICED_EVENT": "存在未定价事件 → 回避",
