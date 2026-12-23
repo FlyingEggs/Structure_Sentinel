@@ -1,6 +1,6 @@
 # 卡 9-42 · `ERROR` 行不该评 `HIGH`：`signal_credibility` 对无信号行给 `N/A`
 
-- **状态**：📝 待批准（2026-12-23 由阶段 B/C 真网联调暴露）
+- **状态**：✅ 已完成（2026-12-23；用户 2026-12-23「1批准」）
 - **前置**：9-39（信号可信度评级）、9-40（`services/evidence.py` 唯一事实源）、9-36 阶段 B/C（注册表扩到 90）
 - **预估**：0.25d
 
@@ -55,24 +55,39 @@
 
 ## 5. 验收标准 (Acceptance Criteria)
 
-- [ ] 单测通过 <!-- check: uv run pytest tests/test_services_watchlist_report.py -q --no-cov -->
-- [ ] `ERROR` 行评级为 `N/A` 且 `coverage=0` <!-- check: uv run pytest tests/test_services_watchlist_report.py -q --no-cov -k error_row_credibility -->
-- [ ] `WAIT` / `TRADE` / `NO_TRADE` 评级不变（9-39 矩阵回归） <!-- check: uv run pytest tests/test_services_watchlist_report.py -q --no-cov -k credibility -->
-- [ ] 引擎 / 模型 / 适配器 / 阈值零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/models/ src/structure_sentinel/services/adapters/ src/structure_sentinel/services/evidence.py src/structure_sentinel/services/thresholds.py -->
-- [ ] Lint 0 error <!-- check: uv run ruff check . -->
-- [ ] 格式检查通过 <!-- check: uv run ruff format --check . -->
-- [ ] 类型检查通过 <!-- check: uv run mypy . -->
-- [ ] 分层契约 0 broken <!-- check: uv run lint-imports -->
-- [ ] 全量测试通过（分支覆盖 ≥97%） <!-- check: uv run pytest -q -->
+- [x] 单测通过 <!-- check: uv run pytest tests/test_services_watchlist_report.py -q --no-cov -->
+- [x] `ERROR` 行评级为 `N/A` 且 `coverage=0` <!-- check: uv run pytest tests/test_services_watchlist_report.py -q --no-cov -k error_row_credibility -->
+- [x] `WAIT` / `TRADE` / `NO_TRADE` 评级不变（9-39 矩阵回归） <!-- check: uv run pytest tests/test_services_watchlist_report.py -q --no-cov -k credibility -->
+- [x] 引擎 / 模型 / 适配器 / 阈值零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/models/ src/structure_sentinel/services/adapters/ src/structure_sentinel/services/evidence.py src/structure_sentinel/services/thresholds.py -->
+- [x] Lint 0 error <!-- check: uv run ruff check . -->
+- [x] 格式检查通过 <!-- check: uv run ruff format --check . -->
+- [x] 类型检查通过 <!-- check: uv run mypy . -->
+- [x] 分层契约 0 broken <!-- check: uv run lint-imports -->
+- [x] 全量测试通过（分支覆盖 ≥97%） <!-- check: uv run pytest -q -->
 
 ## 6. 回退方案
 
 删掉 `TIER_ERROR` 短路与两个常量，恢复 9-39 的单一 `grade()` 口径；删本卡新增用例；README 去 9-42 行。
 
-## 7. 读数（实现期回填）
+## 7. 读数（2026-12-23 本机）
 
-（复跑 `--instruments brk_b,silver` 的 `rating` 前后对照：`HIGH → N/A`；`coverage 3/3 → 0/3`）
+- **实现**：`services/watchlist_report.py`
+  - 新增 `RATING_NOT_APPLICABLE = "N/A"` / `ACTION_HINT_ERROR = "无信号（ERROR）"`（并注册进 `ACTION_HINTS`）；
+  - 新增 `_error_credibility()`：`rating=N/A`、`factor=0.0`、`missing=()`、`proxy_l3=False`、`coverage=0`、
+    `coverage_total=CRITICAL_LAYER_TOTAL(3)`、`discounted_confidence=None`、`action_hint=ACTION_HINT_ERROR`；
+  - `signal_credibility(row)` 首行 `if tier_of(row) == TIER_ERROR: return _error_credibility()`（其余行口径不变）；
+  - `SignalCredibility` 字段**一个没增没减**（消费者不用改）；`services/evidence.py` **未改**。
+- **单测**：`tests/test_services_watchlist_report.py` **+3 例** ——
+  `error_row_credibility_is_not_applicable`（`N/A` / ×0.00 / `0/3` / `[N/A]` 标签）、
+  `error_row_json_payload_uses_not_applicable`（JSON 里 `tier=ERROR` 不再配 `rating=HIGH`）、
+  `non_error_rows_keep_gap_based_rating`（非 ERROR 行仍是缺口口径：齐全 → `HIGH`）。
+- **受影响面（实测）**：`tests/test_services_watchlist_report.py` + `test_watchlist_report.py` +
+  `test_services_email_digest.py` 共 **190 passed**（既有 md / JSON / 邮件金标**无需改动** ——
+  ERROR 行本来就不进卡片、邮件里也已折叠，`N/A` 只出现在 JSON 与 `credibility_tag`）。
+- **对照实例**：`docs/reports/card-9-36-stage-bc-real.md` 的 `brk_b` / 4 个商品行，`signal_credibility.rating`
+  由 `HIGH`（`coverage 3/3`）改为 `N/A`（`coverage 0/3`）。
 
 ## 8. 修订记录
 
 - 2026-12-23 立项：阶段 B/C 真网联调发现 `ERROR` 行被评 `HIGH`（`docs/reports/card-9-36-stage-bc-real.md` §B）。
+- 2026-12-23 实现：零产品逻辑改动以外的口径修正；`coverage_total` 复用 `evidence.CRITICAL_LAYER_TOTAL`（不写死 3）。

@@ -437,3 +437,45 @@ def test_credibility_without_confidence_keeps_discounted_none() -> None:
 def test_credibility_tag_is_bracketed_rating() -> None:
     assert wr.credibility_tag(_trade_row()) == "[LOW]"
     assert wr.credibility_tag(replace(_trade_row(), data_gaps=(), notes=())) == "[HIGH]"
+
+
+# ---------------------------------------- 卡 9-42：ERROR 行没有信号 → 评级 N/A
+
+ERROR_ROW = wr.InstrumentRow("silver", "COMMODITY", "AG", error="DataSourceError: down")
+
+
+def test_error_row_credibility_is_not_applicable() -> None:
+    """卡 9-42：取数失败的行 `data_gaps` / `reasoning` 都是空 → 不许因此被评成 HIGH。"""
+    assert wr.tier_of(ERROR_ROW) == wr.TIER_ERROR
+
+    cred = wr.signal_credibility(ERROR_ROW)
+
+    assert cred.rating == wr.RATING_NOT_APPLICABLE
+    assert cred.factor == 0.0
+    assert cred.missing == ()
+    assert cred.proxy_l3 is False
+    assert (cred.coverage, cred.coverage_total) == (0, 3)
+    assert cred.discounted_confidence is None
+    assert cred.action_hint == wr.ACTION_HINT_ERROR
+    assert wr.credibility_tag(ERROR_ROW) == "[N/A]"
+
+
+def test_error_row_json_payload_uses_not_applicable() -> None:
+    """JSON 消费者看到的也是 `N/A`（不是 `tier=ERROR` + `rating=HIGH` 这种自相矛盾组合）。"""
+    payload = json.loads(wr.render_json(_report((ERROR_ROW,))))
+    first = payload["instruments"][0]
+
+    assert first["tier"] == wr.TIER_ERROR
+    assert first["signal_credibility"]["rating"] == wr.RATING_NOT_APPLICABLE
+    assert first["signal_credibility"]["factor"] == 0.0
+    assert first["signal_credibility"]["discounted_confidence"] is None
+
+
+def test_non_error_rows_keep_gap_based_rating() -> None:
+    """卡 9-42 只短路 ERROR 行：齐全的 TRADE / 有缺口行的评级口径一字不变。"""
+    assert wr.signal_credibility(
+        replace(_trade_row(), data_gaps=(), notes=())
+    ).rating == (wr.RATING_HIGH)
+    assert wr.signal_credibility(
+        replace(ERROR_ROW, error=None, decision="NO_TRADE")
+    ).rating == (wr.RATING_HIGH)

@@ -16,6 +16,7 @@ from dataclasses import asdict, dataclass
 
 from structure_sentinel.services.daily_report import DISCLAIMER_LINES, ReportMeta
 from structure_sentinel.services.evidence import (
+    CRITICAL_LAYER_TOTAL,
     EVIDENCE_FACTORS,
     EVIDENCE_HIGH,
     EVIDENCE_LOW,
@@ -60,11 +61,15 @@ RATING_LOW = EVIDENCE_LOW
 RATING_SPECULATIVE = EVIDENCE_SPECULATIVE
 SIGNAL_RATINGS = EVIDENCE_RATINGS
 CREDIBILITY_FACTORS = EVIDENCE_FACTORS
+# 卡 9-42：`ERROR` 行（没跑出信号）**没有**可信度可评——不许因为「缺口为空」被判成 HIGH
+RATING_NOT_APPLICABLE = "N/A"
+ACTION_HINT_ERROR = "无信号（ERROR）"
 ACTION_HINTS: dict[str, str] = {
     RATING_HIGH: "可按计划",
     RATING_MEDIUM: "可按计划（注意缺口）",
     RATING_LOW: "降半仓候选",
     RATING_SPECULATIVE: "仅候选（不下单）",
+    RATING_NOT_APPLICABLE: ACTION_HINT_ERROR,
 }
 GAP_L4 = "capital"
 GAP_L36 = "fragility"
@@ -180,8 +185,28 @@ def _l36_skipped(row: InstrumentRow) -> bool:
     )
 
 
+def _error_credibility() -> SignalCredibility:
+    """卡 9-42：`ERROR` 行没有信号 → 评级 `N/A`（`coverage 0/3`、`factor 0.0`、无参考置信度）。"""
+    return SignalCredibility(
+        rating=RATING_NOT_APPLICABLE,
+        factor=0.0,
+        missing=(),
+        proxy_l3=False,
+        coverage=0,
+        coverage_total=CRITICAL_LAYER_TOTAL,
+        discounted_confidence=None,
+        action_hint=ACTION_HINT_ERROR,
+    )
+
+
 def signal_credibility(row: InstrumentRow) -> SignalCredibility:
-    """按数据完整性折算信号可信度（卡 9-39 D1 / 9-40 D1）：缺证据 → 降级，**不改 row.confidence**。"""
+    """按数据完整性折算信号可信度（卡 9-39 D1 / 9-40 D1）：缺证据 → 降级，**不改 row.confidence**。
+
+    卡 9-42：`ERROR`（取数/判定失败、没跑出信号）先短路成 `N/A`——它的 `data_gaps` / `reasoning`
+    都是空的，按缺口口径会被误判成「三层齐全 → HIGH」。
+    """
+    if tier_of(row) == TIER_ERROR:
+        return _error_credibility()
     gaps = set(row.data_gaps)
     graded = grade(
         l4_present=GAP_L4 not in gaps,
