@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import date, timedelta
 from typing import Any, cast
 
 from structure_sentinel.services.sources import DataSourceError
@@ -31,6 +32,7 @@ DEFAULT_CACHE_TTL_S = 0.0
 WHERE = "eastmoney"
 CONTINUOUS_SUFFIX = "0"
 LENGTH_DATE = 8
+DATE_FALLBACK_DAYS = 2
 # 品种代码 → 新浪 mark（2026-12-23 实测 qihuohangqing.js，93 条里逐个核到 19 个）。
 # **聚丙烯 PP 在 marks 里没核到** ⇒ 不列（该品种降级「无席位」）。
 SYMBOL_MARKS: dict[str, str] = {
@@ -70,12 +72,21 @@ class EastmoneyClient(DataSourceBase):
         self._transport = transport
 
     def fetch(self, symbol: str, *, trade_date: str | None = None) -> Mapping[str, Any]:
-        """取回某品种的席位（``seats[]`` 形状，与 `sina_positions` 一致）。"""
+        """取回某品种的席位（``seats[]`` 形状，与 `sina_positions` 一致）。
+
+        实测（2026-12-23）：**当天**的持仓页还没有数据行（交易所当晚才发布）⇒ 从 `trade_date`
+        往回最多 `DATE_FALLBACK_DAYS` 天找最近一个有数据的交易日，都拿不到才抛。
+        """
         contract = self.main_contract(symbol)
         day = compact_date(trade_date)
-        return SinaPositionsClient(cast(HttpTextTransport, self._transport)).fetch(
-            contract, day
-        )
+        client = SinaPositionsClient(cast(HttpTextTransport, self._transport))
+        last: DataSourceError | None = None
+        for offset in range(DATE_FALLBACK_DAYS + 1):
+            seats = _try_seats(client, contract, shift_date(day, offset))
+            if seats is not None:
+                return seats
+            last = DataSourceError(f"{WHERE}.seats 取不到：{contract}")
+        raise last if last is not None else DataSourceError(f"{WHERE}.seats 取不到")
 
     def main_contract(self, symbol: str) -> str:
         """主力合约 = 持仓量最大的**具体月份**合约（排除 `RB0` 这类连续合约）。"""
@@ -87,6 +98,22 @@ class EastmoneyClient(DataSourceBase):
             cast(SinaContractsTransport, self._transport)
         ).fetch_contracts(mark)
         return _main_contract(contracts, code)
+
+
+def _try_seats(
+    client: SinaPositionsClient, contract: str, day: str
+) -> Mapping[str, Any] | None:
+    """取某日席位；当天还没发布（表无数据行）等失败 → ``None``（交给上层换日期）。"""
+    try:
+        return client.fetch(contract, day)
+    except DataSourceError:
+        return None
+
+
+def shift_date(day: str, days: int) -> str:
+    """``YYYYMMDD`` 往回挪 ``days`` 天（席位页当天常还没发布）。"""
+    parsed = date(int(day[:4]), int(day[4:6]), int(day[6:8]))
+    return (parsed - timedelta(days=days)).strftime("%Y%m%d")
 
 
 def compact_date(trade_date: str | None) -> str:

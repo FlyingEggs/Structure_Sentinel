@@ -71,17 +71,17 @@ FAIL https://exchange.example.test/futures/quote -> DataSourceError: 网络请�
 
 ## 5. 验收标准 (Acceptance Criteria)
 
-- [ ] 单测通过 <!-- check: uv run pytest tests/test_sources_exchange.py tests/test_sources_eastmoney.py tests/test_adapters_commodity.py -q --no-cov -->
-- [ ] `secid` 映射：`SHFE HC → 113.hcm`、`DCE I → 114.im`、`CZCE MA → 115.mam` <!-- check: uv run pytest tests/test_sources_exchange.py -q --no-cov -k secid -->
-- [ ] 字段顺序（开/收/高/低）用真实数字钉住 <!-- check: uv run pytest tests/test_sources_exchange.py -q --no-cov -k field_order -->
-- [ ] 源失败 → 不填 0（`None` + gaps） <!-- check: uv run pytest tests/test_sources_exchange.py -q --no-cov -k failure_keeps_none -->
-- [ ] 4 个商品真网读数写入报告 <!-- check: uv run python -c "import pathlib,sys; t=pathlib.Path('docs/reports/card-9-36-stage-bc-real.md').read_text(encoding='utf-8'); sys.exit(0 if 'hot_rolled_coil' in t and '2026-12-23' in t and 'push2his' in t else 1)" -->
-- [ ] 引擎 / 模型 / 阈值 / 依赖零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/models/ src/structure_sentinel/services/evidence.py src/structure_sentinel/services/thresholds.py pyproject.toml uv.lock -->
-- [ ] Lint 0 error <!-- check: uv run ruff check . -->
-- [ ] 格式检查通过 <!-- check: uv run ruff format --check . -->
-- [ ] 类型检查通过 <!-- check: uv run mypy . -->
-- [ ] 分层契约 0 broken <!-- check: uv run lint-imports -->
-- [ ] 全量测试通过（分支覆盖 ≥97%） <!-- check: uv run pytest -q -->
+- [x] 单测通过 <!-- check: uv run pytest tests/test_sources_exchange.py tests/test_sources_eastmoney.py tests/test_adapters_commodity.py -q --no-cov -->
+- [x] `secid` 映射：`SHFE HC → 113.hcm`、`DCE I → 114.im`、`CZCE MA → 115.mam` <!-- check: uv run pytest tests/test_sources_exchange.py -q --no-cov -k secid -->
+- [x] 字段顺序（开/收/高/低）用真实数字钉住 <!-- check: uv run pytest tests/test_sources_exchange.py -q --no-cov -k field_order -->
+- [x] 源失败 → 不填 0（`None` + gaps） <!-- check: uv run pytest tests/test_sources_exchange.py -q --no-cov -k failure_keeps_none -->
+- [x] 4 个商品真网读数写入报告 <!-- check: uv run python -c "import pathlib,sys; t=pathlib.Path('docs/reports/card-9-36-stage-bc-real.md').read_text(encoding='utf-8'); sys.exit(0 if 'hot_rolled_coil' in t and '2026-12-23' in t and 'push2his' in t else 1)" -->
+- [x] 引擎 / 模型 / 阈值 / 依赖零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/models/ src/structure_sentinel/services/evidence.py src/structure_sentinel/services/thresholds.py pyproject.toml uv.lock -->
+- [x] Lint 0 error <!-- check: uv run ruff check . -->
+- [x] 格式检查通过 <!-- check: uv run ruff format --check . -->
+- [x] 类型检查通过 <!-- check: uv run mypy . -->
+- [x] 分层契约 0 broken <!-- check: uv run lint-imports -->
+- [x] 全量测试通过（分支覆盖 ≥97%） <!-- check: uv run pytest -q -->
 
 ## 6. 回退方案
 
@@ -208,3 +208,22 @@ FAIL https://exchange.example.test/futures/quote -> DataSourceError: 网络请�
   + `main_contract` 由新浪全合约按持仓量最大派生 + `term_structure` 暂留空（`roll_yield=None`）。
 - 2026-12-23 实现首版后回退：52 个既有断言依赖旧「quote 内含 rules/term_structure」契约（见 §7.2），
   按仓库纪律先保绿、再迁移；卡状态置 🚧 进行中。
+
+### 7.7 真网跑通（2026-12-23 晚）：
+
+- **席位链修复两处**：① 当天持仓页还没数据行（交易所当晚才发布）⇒ 从 `trade_date` 往回最多
+  `DATE_FALLBACK_DAYS=2` 天找最近有交易日（`shift_date()` + `_try_seats()`）；
+  ② 报价走 `push2` 快照时 `trade_date=None` ⇒ 适配器回落 **注入时钟的当日**（`self._clock().date()`）。
+- **真网读数**（`--instruments hot_rolled_coil,silver,iron_ore,methanol --workers 1`）：
+
+  | instrument | tier | no_trade_reason | data_gaps | 评级 |
+  |---|---|---|---|---|
+  | hot_rolled_coil / silver / iron_ore / methanol | NO_TRADE | `L3_NO_DIRECTIONAL_BIAS` | **`macro, events`** | **HIGH** |
+
+  ⇒ `capital` 已从 `data_gaps` **消失**（席位 + 主力合约接上了）；评级由 MEDIUM → **HIGH**；
+  原因从 `DATA_QUALITY_BELOW_GATE` 变成 `L3_NO_DIRECTIONAL_BIAS`（燃料没有方向偏置，如实 NO_TRADE）。
+- **新** `tests/test_sources_eastmoney.py`（6 例）：19 个 mark 表与 PP 缺位、主力合约=持仓最大且跳过 `RB0`、
+  未知品种报错、`compact_date` / `shift_date`、当天无数据→回退到前一日、全空→抛错。
+- **遗留（不在本卡）**：`tick_size` 目前**没有任何代码使用**（只在 `TradingConstraints` 定义），
+  「tick → 手数」换算未实现，需另开卡；`PP` 无 mark ⇒ 该品种永远降级无席位。
+

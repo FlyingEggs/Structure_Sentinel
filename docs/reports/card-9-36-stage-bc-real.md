@@ -66,3 +66,11 @@
 
 - 全部 90 品种整轮（本机 15 分钟未跑完、多次被环境回收）；
 - `CZCE`/`DCE` 品种（`methanol` / `iron_ore` / `urea` …）的**夜盘时段**与 **L3 席位**仍是已知限制（卡 9-36 §7.2）。
+
+## D. 2026-12-23 晚：卡 9-43 之后的商品真网读数
+
+- `--instruments hot_rolled_coil,silver,iron_ore,methanol --workers 1` →
+  4 个商品 **`NO_TRADE / L3_NO_DIRECTIONAL_BIAS`**，`data_gaps=['macro','events']`（`capital` 已不再缺），
+  信号可信度 **HIGH**（此前是 `DATA_QUALITY_BELOW_GATE` + MEDIUM）。
+- 行情源顺序：`push2his` kline → `push2` 快照（`f59` 缩放）→ **新浪日线**（东财限流时兜底）；
+  席位 = 新浪全合约（按持仓量最大派生主力合约）→ 持仓页（当天未发布时往回最多 2 天）。

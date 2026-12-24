@@ -374,7 +374,10 @@ class CommodityAdapter:
                 transport,
                 attempts=ATTEMPTS,
                 cache_ttl_s=CACHE_TTL_S,
-            ).fetch(self._params.symbol, trade_date=quote.get("trade_date"))
+            ).fetch(
+                self._params.symbol,
+                trade_date=quote.get("trade_date") or self._clock().date().isoformat(),
+            )
         except DataSourceError as exc:
             _LOGGER.warning("期货席位不可用，L4 席位项本轮降级为缺：%s", exc)
             return {}

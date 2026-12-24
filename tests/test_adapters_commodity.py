@@ -880,7 +880,7 @@ def test_clients_are_wired_with_exact_symbols_and_options(
         ("exchange-kwargs", {"exchange": "SHFE"}),
         ("eastmoney-options", (3, 30.0)),
         ("eastmoney-symbol", "RB"),
-        ("eastmoney-kwargs", {"trade_date": None}),
+        ("eastmoney-kwargs", {"trade_date": "2026-01-06"}),
         ("exchange-options", (3, 30.0)),
         ("exchange-symbol", "RB"),
         ("exchange-kwargs", {"exchange": "SHFE"}),
