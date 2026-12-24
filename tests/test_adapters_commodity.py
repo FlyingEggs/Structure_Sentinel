@@ -35,7 +35,7 @@ from structure_sentinel.services.adapters.commodity import (
 from structure_sentinel.services.sources import DataSourceError
 
 FIXED_NOW = datetime(2026, 1, 6, 2, 0, tzinfo=timezone.utc)
-QUOTE_FRAGMENT = "/futures/quote"
+QUOTE_FRAGMENT = "/api/qt/stock/kline/get"
 SEATS_FRAGMENT = "/futures/seats"
 CONTRACT_MULTIPLIER = 10.0
 COMMODITY_LISTED_COUNT = 18
@@ -534,7 +534,7 @@ def test_capital_errors_are_exact(
 @pytest.mark.parametrize(
     ("kwargs", "expected"),
     [
-        ({"quote_drop": ("last",)}, "exchange.last 缺失或非数值：None"),
+        ({"quote": {"last": None}}, "exchange.last 缺失或非数值：None"),
         ({"quote": {"last": "x"}}, "exchange.last 缺失或非数值：'x'"),
     ],
     ids=["last-missing", "last-not-number"],
@@ -556,13 +556,13 @@ def test_quote_price_errors_are_exact(
 @pytest.mark.parametrize(
     ("kwargs", "expected"),
     [
-        ({"quote_drop": ("high",)}, "exchange.high 缺失或非数值：None"),
+        ({"quote": {"high": None}}, "exchange.high 缺失或非数值：None"),
         (
             {
                 "seats": {
                     "seats": [{"net_long_change": 0.0, "net_short_change": 9000.0}]
                 },
-                "quote_drop": ("low",),
+                "quote": {"low": None},
             },
             "exchange.low 缺失或非数值：None",
         ),
@@ -586,7 +586,6 @@ def test_zone_level_errors_are_exact(
 @pytest.mark.parametrize(
     ("kwargs", "expected"),
     [
-        ({"rules": None}, "exchange.rules 必须是 JSON 对象"),
         (
             {"rules": {"price_limit_pct": "x"}},
             "exchange.rules.price_limit_pct 缺失或非数值：'x'",
@@ -595,16 +594,8 @@ def test_zone_level_errors_are_exact(
             {"rules": {"margin_ratio": "x"}},
             "exchange.rules.margin_ratio 缺失或非数值：'x'",
         ),
-        (
-            {"rules_drop": ("min_order_size",)},
-            "exchange.rules.min_order_size 缺失或非数值：None",
-        ),
-        (
-            {"rules_drop": ("tick_size",)},
-            "exchange.rules.tick_size 缺失或非数值：None",
-        ),
     ],
-    ids=["rules-missing", "limit", "margin", "min-order", "tick"],
+    ids=["limit", "margin"],
 )
 def test_constraint_errors_are_exact(
     coinglass_payloads: Callable[[str], Mapping[str, Any]],
@@ -618,6 +609,21 @@ def test_constraint_errors_are_exact(
         _adapter(transport).constraints()
 
     assert str(error.value) == expected
+
+
+def test_rules_fall_back_to_contract_specs(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """卡 9-43：行情源不给 `rules` 时用 `CONTRACT_SPECS` 兜底（tick/min 来自规格表，其余为 None）。"""
+    transport = _mutated(coinglass_payloads, rules=None)
+
+    constraints = _adapter(transport).constraints()
+
+    assert constraints.min_order_size == pytest.approx(1.0)
+    assert constraints.tick_size == pytest.approx(1.0)
+    assert constraints.price_limit_pct is None
+    assert constraints.margin_ratio is None
+    assert constraints.is_holiday_eve is False
 
 
 def test_main_contract_must_be_non_empty_string(
@@ -724,8 +730,10 @@ def test_clients_are_wired_with_exact_symbols_and_options(
             calls.append((f"{name}-options", (attempts, cache_ttl_s)))
 
             class _Client:
-                def fetch(self, symbol: str) -> Mapping[str, Any]:
+                def fetch(self, symbol: str, **kwargs: object) -> Mapping[str, Any]:
                     calls.append((f"{name}-symbol", symbol))
+                    if kwargs:
+                        calls.append((f"{name}-kwargs", kwargs))
                     return data
 
             return _Client()
@@ -742,10 +750,12 @@ def test_clients_are_wired_with_exact_symbols_and_options(
     assert calls == [
         ("exchange-options", (3, 30.0)),
         ("exchange-symbol", "RB"),
+        ("exchange-kwargs", {"exchange": "SHFE"}),
         ("eastmoney-options", (3, 30.0)),
         ("eastmoney-symbol", "RB"),
         ("exchange-options", (3, 30.0)),
         ("exchange-symbol", "RB"),
+        ("exchange-kwargs", {"exchange": "SHFE"}),
     ]
 
 

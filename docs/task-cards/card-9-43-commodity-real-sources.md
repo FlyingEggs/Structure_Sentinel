@@ -120,6 +120,31 @@ FAIL https://exchange.example.test/futures/quote -> DataSourceError: 网络请�
 - **下一步（一轮内可完成）**：① 迁移上述夹具与断言；② 接 `sina_contracts` 派生主力合约 + `sina_positions` 取席位；
   ③ 4 个商品真网跑通并写入 `docs/reports/card-9-36-stage-bc-real.md`。
 
+### 7.3 本轮落地（2026-12-23 第二轮，方案 A 第一段）
+
+- **已改并提交**：
+  - `services/sources/exchange.py`：东财 `push2his` kline 真源（`exchange_secid` = `113./114./115.` + `<品种小写>m`；
+    行字段序 **日期, 开, 收, 高, 低, 量**；`PASSTHROUGH_KEYS` 把 `last/high/low/rules/term_structure/taker_buy_ratio/volume_change_pct`
+    原样带回，供旧探测源/未来端点使用）；请求头加浏览器 UA（实测不带 UA 时 push2his 会断连）。
+  - `services/adapters/commodity.py`：`CONTRACT_SPECS`（20 品种 `tick_size` / `min_order_size=1`，逐条注释交易所合约表）、
+    `rules()` = 规格表 + 行情源 `rules` 覆盖 + `is_holiday_eve` 缺省 `False`、`_quote()` 传 `exchange=`、
+    席位 `DataSourceError` → 降级 `{}`（`_seats`）、`_seat_totals` 无席位 → `(0, 0, None)`、
+    `_capital.seat_net_long_change` 无席位时为 `None`（不填 0）。
+  - 夹具迁移：4 份 `tests/fixtures/exchange_quote_*.json` 补 `klines`/`name`；3 个测试文件 `QUOTE_FRAGMENT`
+    → `/api/qt/stock/kline/get`；`quote_drop=("last"|"high"|"low")` 3 处改为 `quote={...: None}`（新客户端恒有 kline）；
+    `test_constraint_errors_are_exact` 去掉 3 个「rules 缺字段」不可达参数、新增 `test_rules_fall_back_to_contract_specs`；
+    两个 fake client 的 `fetch(symbol)` 改 `fetch(symbol, **kwargs)` 并断言 `exchange=SHFE`；
+    `test_adapters_internals.py` 把 `ExchangeClient` 从通用 wiring/cache 参数化里拆出（新增
+    `test_exchange_client_wiring` / `test_exchange_client_forwards_cache_ttl_to_base`）。
+  - **新** `tests/test_sources_exchange.py`：9 例（`secid` 4 组 + 未知交易所报错 + **字段序实测值** 3108/3120/3129/3106 +
+    空数组/字段不足/非数值三条错误路径 + passthrough + 市场表冻结）。
+- **门禁**：ruff / format / mypy / lint-imports **0**；全量 pytest **0**；逐文件覆盖 **126/126 ≥90%**（`exchange.py` 89.87% → 补测后达标）；改动行覆盖 0。
+- **仍然未通（如实登记，卡保持 🚧）**：`watchlist_report --instruments hot_rolled_coil,silver,iron_ore,methanol`
+  真网跑 → 4 个商品仍 `ERROR`，报 `网络请求失败：Server disconnected without sending a response`
+  （逐 URL 追踪确认就是 `push2his` 的 kline 请求；同一 URL 用裸 httpx 200）。已试：加浏览器 UA（无效）。
+  下一步排查方向：① `HttpxTransport` 的 keep-alive/超时参数 vs 裸 httpx（后者用 per-call Client）；
+  ② 是否 `accept-encoding`/`fqt`/`lmt` 组合差异；③ 必要时降级到 `push2`（`f43/f44/f45` 快照，今日 200）。
+
 ## 8. 修订记录
 
 - 2026-12-23 立项：根因追踪（`exchange.example.test` 占位）＋替代源实测（东财 push2his / SHFE 日行情 200）。

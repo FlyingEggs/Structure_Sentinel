@@ -55,11 +55,19 @@ from structure_sentinel.services.sources.exchange import DEFAULT_BASE_URL as EX_
 from structure_sentinel.services.sources.exchange import ExchangeClient
 
 FIXED_NOW = datetime(2026, 1, 6, 2, 0, tzinfo=timezone.utc)
-QUOTE_FRAGMENT = "/futures/quote"
+QUOTE_FRAGMENT = "/api/qt/stock/kline/get"
 SEATS_FRAGMENT = "/futures/seats"
 CFTC_FRAGMENT = "/cftc/positions"
 ETF_FRAGMENT = "/etf/flows"
 PRICE_GOLD = 2680.0
+# 卡 9-43：东财 kline 载荷（`lmt=1` 只回一行；行序 = 日期, 开, 收, 高, 低, 量）
+KLINE_LAST = 3450.0
+KLINE_HIGH = 3520.0
+KLINE_LOW = 3380.0
+KLINE_ROW = f"2026-01-05,{KLINE_LAST},{KLINE_LAST},{KLINE_HIGH},{KLINE_LOW},1000"
+KLINE_PAYLOAD: dict[str, object] = {
+    "data": {"name": "螺纹钢主连", "klines": [KLINE_ROW]}
+}
 
 
 class _Transport:
@@ -294,13 +302,12 @@ class _Recorder:
     [
         (CftcClient, CFTC_URL, "/cftc/positions", "cftc"),
         (EastmoneyClient, EM_URL, "/futures/seats", "eastmoney"),
-        (ExchangeClient, EX_URL, "/futures/quote", "exchange"),
     ],
 )
 def test_client_wiring(
     factory: Callable[..., Any], default_url: str, path: str, section: str
 ) -> None:
-    """三个客户端必须用默认 base_url + 正确路径 + symbol 参数 + accept 头。"""
+    """客户端必须用默认 base_url + 正确路径 + symbol 参数 + accept 头。"""
     transport = _Recorder()
 
     client = factory(transport)
@@ -311,6 +318,26 @@ def test_client_wiring(
     assert params == {"symbol": "RB"}
     assert headers == {"accept": "application/json"}
     assert data == {"ok": 1}
+
+
+def test_exchange_client_wiring() -> None:
+    """卡 9-43：`ExchangeClient` 走东财 `push2his` kline（`secid` 由交易所 + 品种派生）。"""
+    transport = _Recorder(KLINE_PAYLOAD)
+
+    data = ExchangeClient(transport).fetch("RB", exchange="SHFE")
+
+    url, params, headers = transport.requests[0]
+    assert url == f"{EX_URL}/api/qt/stock/kline/get"
+    assert params["secid"] == "113.rbm"
+    assert params["klt"] == "101"
+    assert headers == {
+        "accept": "application/json",
+        "referer": "https://quote.eastmoney.com/",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+    }
+    assert data["last"] == KLINE_LAST
+    assert data["high"] == KLINE_HIGH
+    assert data["low"] == KLINE_LOW
 
 
 def test_client_returns_data_section() -> None:
@@ -495,7 +522,7 @@ def test_client_forwards_attempts_to_base(factory: Callable[..., Any]) -> None:
     assert transport.calls == 1
 
 
-@pytest.mark.parametrize("factory", [CftcClient, EastmoneyClient, ExchangeClient])
+@pytest.mark.parametrize("factory", [CftcClient, EastmoneyClient])
 def test_client_forwards_cache_ttl_to_base(factory: Callable[..., Any]) -> None:
     """``cache_ttl_s`` 必须转发给基类：不转发就没有缓存（同参请求打两次网络）。"""
     transport = _Recorder()
@@ -503,6 +530,17 @@ def test_client_forwards_cache_ttl_to_base(factory: Callable[..., Any]) -> None:
 
     client.fetch("X")
     client.fetch("X")
+
+    assert len(transport.requests) == 1
+
+
+def test_exchange_client_forwards_cache_ttl_to_base() -> None:
+    """卡 9-43：`ExchangeClient` 同样把 ``cache_ttl_s`` 转发给基类（同参第二次命中缓存）。"""
+    transport = _Recorder(KLINE_PAYLOAD)
+    client = ExchangeClient(transport, cache_ttl_s=10.0)
+
+    client.fetch("RB")
+    client.fetch("RB")
 
     assert len(transport.requests) == 1
 

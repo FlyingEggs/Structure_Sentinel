@@ -110,6 +110,42 @@ CONTRACT_MULTIPLIERS: dict[str, float] = {
     "hog": 16.0,  # DCE 生猪（LH）合约表：16 吨/手
 }
 
+# 卡 9-43 D1（用户 2026-12-23 选 A）：合约规格静态表——`tick_size`（最小变动价位，元/吨或元/千克）
+# 与 `min_order_size`（最小下单量，恒 1 手）。**数值取自交易所合约表**；`price_limit_pct` / `margin_ratio`
+# / `next_rollover_date` / `main_contract` 不在表内（交易所无稳定公开端点，缺则 None / 由 `main_contract()`
+# 显式报错，绝不猜）。
+CONTRACT_SPECS: dict[str, dict[str, float]] = {
+    "rebar": {"tick_size": 1.0, "min_order_size": 1.0},  # SHFE 螺纹钢 RB：1 元/吨
+    "soybean_meal": {"tick_size": 1.0, "min_order_size": 1.0},  # DCE 豆粕 M：1 元/吨
+    "hot_rolled_coil": {
+        "tick_size": 1.0,
+        "min_order_size": 1.0,
+    },  # SHFE 热卷 HC：1 元/吨
+    "silver": {"tick_size": 1.0, "min_order_size": 1.0},  # SHFE 白银 AG：1 元/千克
+    "aluminum": {"tick_size": 5.0, "min_order_size": 1.0},  # SHFE 铝 AL：5 元/吨
+    "copper": {"tick_size": 10.0, "min_order_size": 1.0},  # SHFE 铜 CU：10 元/吨
+    "methanol": {"tick_size": 1.0, "min_order_size": 1.0},  # CZCE 甲醇 MA：1 元/吨
+    "pta": {"tick_size": 2.0, "min_order_size": 1.0},  # CZCE PTA TA：2 元/吨
+    "soda_ash": {"tick_size": 1.0, "min_order_size": 1.0},  # CZCE 纯碱 SA：1 元/吨
+    "glass": {"tick_size": 1.0, "min_order_size": 1.0},  # CZCE 玻璃 FG：1 元/吨
+    "cotton": {"tick_size": 5.0, "min_order_size": 1.0},  # CZCE 棉花 CF：5 元/吨
+    "sugar": {"tick_size": 1.0, "min_order_size": 1.0},  # CZCE 白糖 SR：1 元/吨
+    "rapeseed_oil": {"tick_size": 1.0, "min_order_size": 1.0},  # CZCE 菜油 OI：1 元/吨
+    "urea": {"tick_size": 1.0, "min_order_size": 1.0},  # CZCE 尿素 UR：1 元/吨
+    "pvc": {"tick_size": 1.0, "min_order_size": 1.0},  # DCE PVC V：1 元/吨
+    "polypropylene": {
+        "tick_size": 1.0,
+        "min_order_size": 1.0,
+    },  # DCE 聚丙烯 PP：1 元/吨
+    "ethylene_glycol": {
+        "tick_size": 1.0,
+        "min_order_size": 1.0,
+    },  # DCE 乙二醇 EG：1 元/吨
+    "iron_ore": {"tick_size": 0.5, "min_order_size": 1.0},  # DCE 铁矿石 I：0.5 元/吨
+    "coking_coal": {"tick_size": 0.5, "min_order_size": 1.0},  # DCE 焦煤 JM：0.5 元/吨
+    "hog": {"tick_size": 5.0, "min_order_size": 1.0},  # DCE 生猪 LH：5 元/吨
+}
+
 
 def _commodity_params(
     instrument: str, symbol: str, *, exchange: str = DEFAULT_EXCHANGE
@@ -197,11 +233,7 @@ class CommodityAdapter:
         """取行情/席位/规则/日线并翻译成引擎输入（卡 9-13 增补日线 bars 与 L3.6 fragility）。"""
         transport = self._transport or HttpxTransport()
         quote = self._quote()
-        seats = EastmoneyClient(
-            transport,
-            attempts=ATTEMPTS,
-            cache_ttl_s=CACHE_TTL_S,
-        ).fetch(self._params.symbol)
+        seats = self._seats(transport)
         bars = self._bars(transport)
         price = require_number(quote, "last", "exchange")
         return EngineInput(
@@ -268,9 +300,16 @@ class CommodityAdapter:
         )
 
     def rules(self) -> Mapping[str, Any]:
-        """交易所规则段（首次调用取一次并缓存，避免反复打网络）。"""
+        """交易所规则段（卡 9-43 D1/A）：**本地规格表**为准；行情源若附带 ``rules`` 则覆盖（兼容探测源）。"""
         if self._rules is None:
-            self._rules = as_mapping(self._quote().get("rules"), "exchange.rules")
+            provided = self._quote().get("rules")
+            merged: dict[str, Any] = dict(
+                CONTRACT_SPECS.get(self._params.instrument, {})
+            )
+            if isinstance(provided, Mapping):
+                merged.update(provided)
+            merged.setdefault("is_holiday_eve", False)
+            self._rules = merged
         return self._rules
 
     def holiday_eve(self) -> bool:
@@ -303,7 +342,19 @@ class CommodityAdapter:
             self._transport or HttpxTransport(),
             attempts=ATTEMPTS,
             cache_ttl_s=CACHE_TTL_S,
-        ).fetch(self._params.symbol)
+        ).fetch(self._params.symbol, exchange=self._params.exchange)
+
+    def _seats(self, transport: HttpTransport) -> Mapping[str, Any]:
+        """席位（龙虎榜）：取不到就**降级为无席位**（卡 9-43 D5）——记 ``{}``，不填 0 冒充。"""
+        try:
+            return EastmoneyClient(
+                transport,
+                attempts=ATTEMPTS,
+                cache_ttl_s=CACHE_TTL_S,
+            ).fetch(self._params.symbol)
+        except DataSourceError as exc:
+            _LOGGER.warning("期货席位不可用，L4 席位项本轮降级为缺：%s", exc)
+            return {}
 
 
 def _zones(
@@ -338,8 +389,10 @@ def _zones(
 
 
 def _seat_totals(seats: Mapping[str, Any]) -> tuple[float, float, float | None]:
-    """汇总席位净多/净空与最大集中度；缺字段直接报错（不填 0）。"""
+    """汇总席位净多/净空与最大集中度；**无席位（降级）→ (0, 0, None)**，缺字段仍报错（不填 0 冒充）。"""
     rows = seats.get("seats")
+    if rows is None:
+        return 0.0, 0.0, None
     if not isinstance(rows, list) or not rows:
         raise SnapshotValidationError(f"{WHERE}.seats", "席位数据为空")
     net_long = 0.0
@@ -368,10 +421,11 @@ def _capital(*, quote: Mapping[str, Any], seats: Mapping[str, Any]) -> CapitalFl
     """资金面：展期收益/期限结构/席位净多/一致度/主动买盘/放量。"""
     term = as_mapping(quote.get("term_structure"), "exchange.term_structure")
     net_long, net_short, _ = _seat_totals(seats)
+    has_seats = bool(seats.get("seats"))
     return CapitalFlow(
         roll_yield=optional_number(term, "annualized_roll_yield", "exchange"),
         term_structure=_term_type(term),
-        seat_net_long_change=net_long - net_short,
+        seat_net_long_change=(net_long - net_short) if has_seats else None,
         seat_consensus=_consensus(net_long, net_short),
         net_buy_ratio=optional_number(quote, "taker_buy_ratio", "exchange"),
         volume_change_pct=optional_number(quote, "volume_change_pct", "exchange"),

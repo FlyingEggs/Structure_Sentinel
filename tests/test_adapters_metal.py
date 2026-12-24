@@ -22,7 +22,7 @@ from structure_sentinel.services.adapters.metal import METAL_INSTRUMENTS, MetalA
 from structure_sentinel.services.sources import DataSourceError
 
 FIXED_NOW = datetime(2026, 1, 6, 12, 0, tzinfo=timezone.utc)
-QUOTE_FRAGMENT = "/futures/quote"
+QUOTE_FRAGMENT = "/api/qt/stock/kline/get"
 CFTC_FRAGMENT = "/cftc/positions"
 ETF_FRAGMENT = "/etf/flows"
 CONTRACT_SIZE_OZ = 100.0
@@ -265,7 +265,7 @@ def _mutated(  # noqa: PLR0913  # reason: 测试辅助逐维列出「可改哪�
 @pytest.mark.parametrize(
     ("kwargs", "expected"),
     [
-        ({"quote_drop": ("last",)}, "exchange.last 缺失或非数值：None"),
+        ({"quote": {"last": None}}, "exchange.last 缺失或非数值：None"),
         ({"quote": {"last": "x"}}, "exchange.last 缺失或非数值：'x'"),
     ],
     ids=["last-missing", "last-not-number"],
@@ -296,9 +296,9 @@ def test_quote_price_errors_are_exact(
             "cftc.net_long_change 缺失或非数值：'x'",
         ),
         ({"cftc": {"top_share": "x"}}, "cftc.top_share 缺失或非数值：'x'"),
-        ({"quote_drop": ("high",)}, "exchange.high 缺失或非数值：None"),
+        ({"quote": {"high": None}}, "exchange.high 缺失或非数值：None"),
         (
-            {"cftc": {"net_long_change": -4000.0}, "quote_drop": ("low",)},
+            {"cftc": {"net_long_change": -4000.0}, "quote": {"low": None}},
             "exchange.low 缺失或非数值：None",
         ),
     ],
@@ -446,8 +446,10 @@ def test_clients_are_wired_with_exact_symbols_and_options(
             calls[name] = {"attempts": attempts, "cache_ttl_s": cache_ttl_s}
 
             class _Client:
-                def fetch(self, symbol: str) -> Mapping[str, Any]:
+                def fetch(self, symbol: str, **kwargs: object) -> Mapping[str, Any]:
                     calls[name]["symbol"] = symbol
+                    if kwargs:
+                        calls[name]["kwargs"] = kwargs
                     return data
 
             return _Client()
