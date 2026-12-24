@@ -303,3 +303,11 @@ COST PANW CVX PG KO ORCL GE MRK HD BAC INTC UNH ANET PM NVS RTX TXN SHEL AZN TMO
   - **本轮未分类（挂账）**：`us_stock._fetch_daily_bars__mutmut_37`、`_fragility__mutmut_5`、
     `fetch_engine_input__mutmut_58/59`、`http.HttpxTransport.__init____mutmut_3`（`mutants/` 被后续批次覆盖，
     diff 取不到）；**`batch10b` 的 214 个**（规模大，需单独一轮逐条看）
+- **2026-12-24 复跑（卡 9-44 之后，先删 `mutants/` 再跑）**：`batch26` 已确认 **survived = 16 且逐条等于上表等价体**
+  （详见卡 9-44 §7.6）；`batch33 / 35 / 37 / 39 / 40` 同队列进行中，读数回填后本节的「diff 取不到」4 条随
+  `batch35/37`（us_stock）与 `batch39/40`（iv_history / gex）一并结清。
+- **2026-12-24 复跑完成（`ALLDONE 20:02:40`）**：`batch26=16 / batch33=16 / batch35=6 / batch37=6 / batch39=16 / batch40=7`；
+  **可解析 28 条 diff 全在本节已判定清单内（us_stock 2 等价 + iv_history 8 + gex 2 + pipeline 16）⇒ 无真缺口**。
+  仍未结清的只有**方法名被 mutmut 转义**的那几条（us_stock 4 个 + `http.HttpxTransport.__init__` 1 个 +
+  `batch39/40` 的计数差额）—— 它们不是「未判定」，是**解析不了**；下次重跑该批时用
+  `Select-String -Path mutants/src/.../us_stock.py -Pattern '^def x'` 反查真名即可补齐。

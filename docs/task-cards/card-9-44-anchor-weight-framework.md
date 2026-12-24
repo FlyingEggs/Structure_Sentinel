@@ -162,6 +162,22 @@ GEX 与标普 500 日度回报**显著正相关**（Linköping 2025；IMF：负 
 - **仍挂账（下一轮）**：受影响变异批次复跑（`batch26 / batch33 / batch35 / batch37 / batch39 / batch40`，
   因为 `engine/pipeline.py` 与 `services/anchor_table.py` 是新增依赖）—— 按 9-36 §7.4 的坑先删 `mutants/` 再跑。
 
+### 7.6 受影响变异批次复跑（2026-12-24，先删 `mutants/` 再跑）
+
+- **`batch26`（`engine/pipeline.py`，623 变异体）：survived = 16** —— 与 9-40 §7.3 **逐条相同**
+  （`run_pipeline mut_10 / 92 / 95 / 180 / 230 / 241 / 249…256` + `_market_state 5 / 7`；全是 8-14 §7.3
+  已记录的等价体）⇒ **B 段（`_anchor_primaries` + 4 个 `layer_*_anchor_primary` 键）零新增幸存、零真缺口**。
+- **`batch33`（`pipeline.py` + `exit.py`）：survived = 16** —— dump 去重后与 `batch26` **同一 16 个**（无新增幸存者）
+  ⇒ 与上一条同结论（`exit.py` 未被 9-44 动过）。
+- **`batch35` / `batch37`（us_stock）：6 / 6** —— 与 9-36 §7.4 同一批（`_nth_sunday 13`、`_zone_of 30` 已判等价；
+  另 4 个方法级幸存者名字带 mutmut 分隔符转义，解析不出 diff，**仍挂账**）。
+- **`batch39`（`iv_history`）16 / `batch40`（`gex`）7**：可解析 diff 8 + 2 条，**全部落在 9-36 §7.4 已判定清单内**
+  （`iv_history` 5 条平台相关等价 + 3 条 `utf-8/UTF-8`/`ensure_ascii=None` 等价；`gex` 2 条等价）⇒ **无新增真缺口**。
+  计数大于可解析数（`batch39` 16 vs 8、`batch40` 7 vs 2）的差额来自**方法名被 mutmut 转义**（`x<sep>Class<sep>method`）
+  导致 `get_diff_for_mutant` 解析失败，与 us_stock 那 4 个同一根因 → **统一挂账（不可解析，需重跑该批后用 `^def x` 反查真名）**。
+- **汇总（6 批 = 67 次幸存计数）**：**可解析 28 条全部为既有等价体（零真缺口）** ⇒ **9-44 无回归**；
+  `mut_rest5` `ALLDONE 20:02:40`，`post5.ps1` 已自动 `--restore` 并删除 `mutants/`。
+
 ## 8.5 修订记录（续）
 
 - 2026-12-23 C 段落地：校准模块 + 8 例单测；`anchor_table.clean_layers()` 供校准/呈现共用四层顺序。
