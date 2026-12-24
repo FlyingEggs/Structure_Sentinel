@@ -38,6 +38,11 @@ ANCHOR_KEY_SEPARATOR = "_"
 UNKNOWN_ANCHOR = "UNKNOWN"
 
 
+def clean_layers() -> tuple[str, ...]:
+    """四层的固定顺序（`L0 / L3_5 / L4 / L5`）—— 校准与呈现都按这个序走。"""
+    return (LAYER_L0, LAYER_L3_5, LAYER_L4, LAYER_L5)
+
+
 def default_table_path() -> Path:
     """仓库根（`src/structure_sentinel/services/anchor_table.py` 往上 3 层）下的表。"""
     return Path(__file__).resolve().parents[REPO_ROOT_DEPTH] / TABLE_RELATIVE
@@ -128,6 +133,7 @@ __all__ = [
     "LAYER_L5",
     "UNKNOWN_ANCHOR",
     "calibration_of",
+    "clean_layers",
     "default_table_path",
     "flag_of",
     "load_table",

@@ -80,19 +80,19 @@ GEX 与标普 500 日度回报**显著正相关**（Linköping 2025；IMF：负 
 
 ## 5. 验收标准 (Acceptance Criteria)
 
-- [ ] `anchor_weight_table.json` 四个品类齐全、每层秩唯一且 ∈{1,2,3} <!-- check: uv run pytest tests/test_services_anchor_table.py -q --no-cov -k rank_values -->
-- [ ] 表里**没有品种名**、只有品类标识 <!-- check: uv run pytest tests/test_services_anchor_table.py -q --no-cov -k no_instrument_names -->
-- [ ] `engine/**` 无 `asset_class ==` 分支 <!-- check: uv run python -c "import pathlib,sys; bad=[p for p in pathlib.Path('src/structure_sentinel/engine').rglob('*.py') if 'asset_class ==' in p.read_text(encoding='utf-8')]; sys.exit(0 if not bad else 1)" -->
-- [ ] 三处修正：币圈含 `cme_share` 且 `basis_carry_retention` 标 `decayed`；黄金 L0= `term_premium`、`cb_gold_buying` 在 L3.5 <!-- check: uv run pytest tests/test_services_anchor_table.py -q --no-cov -k three_corrections -->
-- [ ] 校准规则阈值均为可观测观测量（无主观量） <!-- check: uv run pytest tests/test_services_anchor_calibration.py -q --no-cov -k observable_thresholds -->
-- [ ] 缺品类/缺层显式报错（不猜默认） <!-- check: uv run pytest tests/test_services_anchor_table.py -q --no-cov -k missing_class_raises -->
-- [ ] 依赖零改动 <!-- check: git diff --quiet -- pyproject.toml uv.lock -->
-- [ ] 引擎 / 证据折扣表 / 闸门零改动（B 段落地前此条保持） <!-- check: git diff --quiet -- src/structure_sentinel/services/evidence.py src/structure_sentinel/execution/risk_gate.py -->
-- [ ] Lint 0 error <!-- check: uv run ruff check . -->
-- [ ] 格式检查通过 <!-- check: uv run ruff format --check . -->
-- [ ] 类型检查通过 <!-- check: uv run mypy . -->
-- [ ] 分层契约 0 broken <!-- check: uv run lint-imports -->
-- [ ] 全量测试通过（分支覆盖 ≥97%） <!-- check: uv run pytest -q -->
+- [x] `anchor_weight_table.json` 四个品类齐全、每层秩唯一且 ∈{1,2,3} <!-- check: uv run pytest tests/test_services_anchor_table.py -q --no-cov -k rank_values -->
+- [x] 表里**没有品种名**、只有品类标识 <!-- check: uv run pytest tests/test_services_anchor_table.py -q --no-cov -k no_instrument_names -->
+- [x] `engine/**` 无 `asset_class ==` 分支 <!-- check: uv run python -c "import pathlib,sys; bad=[p for p in pathlib.Path('src/structure_sentinel/engine').rglob('*.py') if 'asset_class ==' in p.read_text(encoding='utf-8')]; sys.exit(0 if not bad else 1)" -->
+- [x] 三处修正：币圈含 `cme_share` 且 `basis_carry_retention` 标 `decayed`；黄金 L0= `term_premium`、`cb_gold_buying` 在 L3.5 <!-- check: uv run pytest tests/test_services_anchor_table.py -q --no-cov -k three_corrections -->
+- [x] 校准规则阈值均为可观测观测量（无主观量） <!-- check: uv run pytest tests/test_services_anchor_calibration.py -q --no-cov -k observable_thresholds -->
+- [x] 缺品类/缺层显式报错（不猜默认） <!-- check: uv run pytest tests/test_services_anchor_table.py -q --no-cov -k missing_class_raises -->
+- [x] 依赖零改动 <!-- check: git diff --quiet -- pyproject.toml uv.lock -->
+- [x] 引擎 / 证据折扣表 / 闸门零改动（B 段落地前此条保持） <!-- check: git diff --quiet -- src/structure_sentinel/services/evidence.py src/structure_sentinel/execution/risk_gate.py -->
+- [x] Lint 0 error <!-- check: uv run ruff check . -->
+- [x] 格式检查通过 <!-- check: uv run ruff format --check . -->
+- [x] 类型检查通过 <!-- check: uv run mypy . -->
+- [x] 分层契约 0 broken <!-- check: uv run lint-imports -->
+- [x] 全量测试通过（分支覆盖 ≥97%） <!-- check: uv run pytest -q -->
 
 ## 6. 回退方案
 
@@ -145,3 +145,23 @@ GEX 与标普 500 日度回报**显著正相关**（Linköping 2025；IMF：负 
   **纠正**：CME 份额 0.539（非垄断）、央行购金=支撑底（非方向锚）、币圈基差套利退出**已发生**（非待触发）。
 
 - 2026-12-23 实现期更正：nchor_table 的报错类型改为 models.errors.SnapshotValidationError（原计划用 services.sources.DataSourceError，会撞 import-linter「回测不得依赖数据层」：backtest → engine → anchor_table → sources）。
+
+
+### 7.5 C 段（品类内校准，2026-12-23）
+
+- **`services/anchor_calibration.py`**：`evaluate(asset_class, observables) -> CalibrationResult`
+  - **R1** 证伪触发（`falsification`）→ **L0** 末位（战术锚）提到最前；
+  - **R2** 动量极端（`momentum_extreme`）→ **L4** 末位（动量锚）提到最前；
+  - **R3** 跨品类不可比：API 只吃一个 `asset_class`；
+  - 约定「每层末位 = 战术/动量锚」由 `test_l0_tactical_and_l4_momentum_are_last` 钉住；
+  - 阈值全部取自表里的 `observable`（`lt/gt/eq/ge/le`）；**缺观测量 / 非数值 → 显式报错**（不猜「大概没触发」）。
+- **单测** `tests/test_services_anchor_calibration.py` **8 例**：`promote_last` 轮转 / 末位约定 ×4 品类 /
+  `observable_thresholds_drive_calibration`（不触发→秩不变；双触发→L0·L4 各提末位）/ 只动量只动 L4 /
+  `eq` 走曲线形态（BACKWARDATION 不触发、CONTANGO 触发）/ 缺观测量报错 / 非数值报错 / 跨品类不可比。
+- **门禁**：`ruff check` / `ruff format --check` / `mypy`（301 files）/ `lint-imports` **0**。
+- **仍挂账（下一轮）**：受影响变异批次复跑（`batch26 / batch33 / batch35 / batch37 / batch39 / batch40`，
+  因为 `engine/pipeline.py` 与 `services/anchor_table.py` 是新增依赖）—— 按 9-36 §7.4 的坑先删 `mutants/` 再跑。
+
+## 8.5 修订记录（续）
+
+- 2026-12-23 C 段落地：校准模块 + 8 例单测；`anchor_table.clean_layers()` 供校准/呈现共用四层顺序。
