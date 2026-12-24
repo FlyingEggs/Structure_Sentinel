@@ -50,6 +50,9 @@ VERDICTS: tuple[str, ...] = (
     VERDICT_UNKNOWN,
 )
 FOCUS_TIERS: tuple[str, ...] = ("TRADE", "NEED_CONFIRM", "WAIT")
+# 卡 9-45：不适做档不进「规则概览表」，只在表尾一行计数（前缀固定，便于机读与金标）
+TIER_ERROR = "ERROR"
+SKIPPED_PREFIX = "已略过"
 FOCUS_LIMIT = 12
 TAIL_ROWS = 5
 MIN_PRIORITY = 1
@@ -223,9 +226,15 @@ def classify_packets(
 
 
 def render_table(packets: Sequence[Mapping[str, object]]) -> tuple[str, ...]:
-    """全品种规则概览表（卡 9-34：0 token、确定性；缺数据照实写 ``MISSING`` / ``-``）。"""
+    """可做档规则概览表（卡 9-34 / 9-45：0 token、确定性；缺数据照实写 ``MISSING`` / ``-``）。
+
+    卡 9-45：**只渲染可做档**（`_is_focus` 为真 = `tier ∈ FOCUS_TIERS`，或 `ten_layer` 缺但 bars 有数据）；
+    `NO_TRADE` / `ERROR` 不进表，只在表尾留**一行计数**（`SKIPPED_PREFIX`）——资源用在需要的地方。
+    """
+    keep = tuple(packet for packet in packets if _is_focus(packet))
+    dropped = tuple(packet for packet in packets if not _is_focus(packet))
     lines = [TABLE_HEADER, TABLE_RULE]
-    for packet in packets:
+    for packet in keep:
         row = compact_row(packet)
         lines.append(
             f"| {_text(row.get('symbol'))} | {_text(row.get('asset'))} "
@@ -234,7 +243,38 @@ def render_table(packets: Sequence[Mapping[str, object]]) -> tuple[str, ...]:
             f"| {_text(row.get('decision'))} | {_text(row.get('gate'))} "
             f"| {_join(row.get('data_gaps'))} |"
         )
+    if dropped:
+        lines.append(
+            _skipped_note(
+                dropped, kept_assets={_text(compact_row(p).get("asset")) for p in keep}
+            )
+        )
     return tuple(lines)
+
+
+def _skipped_note(
+    dropped: Sequence[Mapping[str, object]], *, kept_assets: set[str]
+) -> str:
+    """表尾计数行：分档个数 + **整类 ERROR** 的品类（整类不出现明细，只在这里点名）。"""
+    tiers: dict[str, int] = {}
+    by_asset: dict[str, list[str]] = {}
+    for packet in dropped:
+        row = compact_row(packet)
+        tier = _text(row.get("tier"))
+        tiers[tier] = tiers.get(tier, 0) + 1
+        by_asset.setdefault(_text(row.get("asset")), []).append(tier)
+    parts = " / ".join(f"{tier} {tiers[tier]}" for tier in sorted(tiers))
+    notes = [f"{SKIPPED_PREFIX} {len(dropped)} 个不适做品种（{parts}）"]
+    whole = sorted(
+        f"{asset} {len(tiers_of_asset)}"
+        for asset, tiers_of_asset in by_asset.items()
+        if asset not in kept_assets
+        and tiers_of_asset
+        and set(tiers_of_asset) == {TIER_ERROR}
+    )
+    if whole:
+        notes.append(f"整类 ERROR：{'、'.join(whole)}")
+    return "> " + "；".join(notes)
 
 
 def _messages(user: str) -> list[dict[str, str]]:

@@ -20,6 +20,7 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 
 from structure_sentinel.models.errors import SnapshotValidationError
+from structure_sentinel.services.ai_narrative import SKIPPED_PREFIX
 from structure_sentinel.services.expectancy import MODEL_DISCLAIMER, SetupModel
 from structure_sentinel.services.layer_notes import describe_layers, early_exit_note
 from structure_sentinel.services.watchlist_report import (
@@ -324,22 +325,16 @@ def _detail_blocks(rows: Sequence[InstrumentRow]) -> list[str]:
             lines.extend([DIGEST_SEPARATOR, ""])
         lines.extend(_card(row))
     if compact:
-        lines.append(
-            f"- 未展开（{' / '.join(t for t in DETAIL_TIERS if t not in EXPAND_TIERS)}）："
-        )
-        lines.extend(_compact_row(row) for row in compact)
+        # 卡 9-45：NO_TRADE / ERROR **不进总结正文**，只留一行计数（D4：不能静默少行）
+        counts: dict[str, int] = {}
+        for row in compact:
+            tier = tier_of(row)
+            counts[tier] = counts.get(tier, 0) + 1
+        parts = " / ".join(f"{tier} {counts[tier]}" for tier in sorted(counts))
+        lines.append(f"- {SKIPPED_PREFIX} {len(compact)} 个不适做品种（{parts}）")
     if lines and not lines[-1]:
         lines.pop()
     return lines
-
-
-def _compact_row(row: InstrumentRow) -> str:
-    """未展开档的一行摘要：品种 · tier · decision ·（错误 / 闸门）——卡 9-36 D-D3。"""
-    tail = row.error if row.error else f"{row.gate_status} / {row.gate_reason}"
-    return (
-        f"- {row.instrument}（{row.asset_class} · {row.symbol}）"
-        f"· {tier_of(row)} · {row.decision} · {tail}"
-    )
 
 
 def _detail_key(row: InstrumentRow) -> int:

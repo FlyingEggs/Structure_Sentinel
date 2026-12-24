@@ -496,9 +496,7 @@ def test_render_digest_body_verbatim() -> None:
             "  - L11 组合：—（未评估）",
             "- 备注：l2",
             "",
-            "- 未展开（NO_TRADE / ERROR）：",
-            "- btc（CRYPTO · BTCUSDT）· NO_TRADE · NO_TRADE · APPROVE / APPROVED",
-            "- gold（METAL · XAUUSD）· ERROR · - · DataSourceError: HTTP 500",
+            "- 已略过 2 个不适做品种（ERROR 1 / NO_TRADE 1）",
             "",
             "三、AI 叙事（DeepSeek）",
             "",
@@ -514,7 +512,7 @@ def test_render_digest_body_verbatim() -> None:
 
 
 def test_detail_blocks_expand_focus_tiers_only() -> None:
-    """卡 9-36 D-D3：详情段只展开重点档（TRADE / NEED_CONFIRM / WAIT），其余档收成「未展开」两行。"""
+    """卡 9-36 D-D3 + 9-45：详情段只展开重点档，其余档收成**一行计数**（不再逐品种一行）。"""
     rows = ed.parse_report(_payload(ROW, TRADE_ROW, NO_TRADE_ROW, ERROR_ROW))
 
     _, body = ed.render_digest(rows, now=NOW)
@@ -522,9 +520,8 @@ def test_detail_blocks_expand_focus_tiers_only() -> None:
     assert body.count(ed.DIGEST_SEPARATOR) == ONE_SEPARATOR
     assert "### btc" not in body
     assert "### gold" not in body
-    assert "- 未展开（NO_TRADE / ERROR）：" in body
-    assert "- btc（CRYPTO · BTCUSDT）· NO_TRADE · NO_TRADE · APPROVE / APPROVED" in body
-    assert "- gold（METAL · XAUUSD）· ERROR · - · DataSourceError: HTTP 500" in body
+    assert "- 已略过 2 个不适做品种（ERROR 1 / NO_TRADE 1）" in body
+    assert "· NO_TRADE · NO_TRADE ·" not in body
 
 
 def test_detail_blocks_without_focus_tiers_have_no_separator() -> None:
@@ -535,8 +532,7 @@ def test_detail_blocks_without_focus_tiers_have_no_separator() -> None:
 
     assert ed.DIGEST_SEPARATOR not in body
     assert "### " not in body
-    assert "- 未展开（NO_TRADE / ERROR）：" in body
-    assert "- btc（CRYPTO · BTCUSDT）· NO_TRADE · NO_TRADE · APPROVE / APPROVED" in body
+    assert "- 已略过 2 个不适做品种（ERROR 1 / NO_TRADE 1）" in body
 
 
 def test_render_digest_summary_lists_multiple_names() -> None:
@@ -899,3 +895,14 @@ def test_name_list_is_untagged_by_default() -> None:
     assert untagged == "btc（CRYPTO · BTCUSDT）"
     assert tagged.startswith(untagged)
     assert tagged.endswith("]")
+
+
+def test_compact_rows_collapsed_to_count() -> None:
+    """卡 9-45：NO_TRADE / ERROR 的逐品种行全部消失，只剩一行计数（不能静默少行）。"""
+    rows = ed.parse_report(_payload(ROW, TRADE_ROW, NO_TRADE_ROW, ERROR_ROW))
+
+    _, body = ed.render_digest(rows, now=NOW)
+
+    assert "- 已略过 2 个不适做品种（ERROR 1 / NO_TRADE 1）" in body
+    assert "BTCUSDT" not in body.split("二、")[1].split("三、")[0]
+    assert "XAUUSD" not in body.split("二、")[1].split("三、")[0]

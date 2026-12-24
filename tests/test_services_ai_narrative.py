@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from datetime import datetime, timezone
+from typing import Any, cast
 
 import pytest
 
@@ -1415,10 +1416,9 @@ def test_render_table_golden_rows() -> None:
     assert lines[2] == (
         "| NVDA | us | OK | 115 | 9.5 | WAIT | WAIT_CONFIRMATION | APPROVE | - |"
     )
-    assert lines[3] == (
-        "| ETHUSDT | crypto | MISSING | - | - | MISSING | MISSING | MISSING "
-        "| bars, ten_layer |"
-    )
+    # 卡 9-45：`ten_layer` 与 bars 全缺 → 不进表，只在表尾留一行计数
+    assert lines[3] == "> 已略过 1 个不适做品种（MISSING 1）"
+    assert len(lines) == TABLE_WITH_MISSING_LINES
 
 
 def test_focus_batch_prompt_carries_every_packet_and_asset() -> None:
@@ -1753,3 +1753,63 @@ def test_merge_overview_keeps_first_duplicate_and_orders_problems() -> None:
     assert [item["symbol"] for item in payload["items"]] == ["AAA", "BBB", "CCC"]
     assert problems == ("p1", "p2", "p3")
     assert payload["items"][1] == _row("BBB")
+
+
+# ------------------------------------------------------ 卡 9-45：只呈现可做档
+
+TABLE_WITH_MISSING_LINES = 4  # 表头 + 分隔 + 1 行可做档 + 1 行计数
+
+
+def _variant(
+    packet: Mapping[str, Any], *, asset: str | None = None, tier: str | None = None
+) -> dict[str, Any]:
+    """深拷贝一份 packet，按需改 `asset` / `ten_layer.tier`（构造 NO_TRADE / ERROR 行）。"""
+    copy = cast("dict[str, Any]", json.loads(json.dumps(packet)))
+    if asset is not None:
+        copy["asset"] = asset
+    if tier is not None:
+        copy["ten_layer"]["tier"] = tier
+    return copy
+
+
+def _rows(lines: tuple[str, ...]) -> list[str]:
+    return [line.split("|")[1].strip() for line in lines[2:] if line.startswith("|")]
+
+
+def test_render_table_drops_unsuitable() -> None:
+    """卡 9-45：`NO_TRADE` / `ERROR` 不进规则表，只在表尾一行计数（分档个数）。"""
+    packets = [
+        _full("NVDA"),
+        _variant(_full("AMD"), tier="NO_TRADE"),
+        _variant(_full("BTC"), tier="ERROR"),
+    ]
+
+    lines = an.render_table(packets)
+
+    assert _rows(lines) == ["NVDA"]
+    assert lines[-1].startswith("> ")
+    assert "已略过 2 个不适做品种" in lines[-1]
+    assert "NO_TRADE 1" in lines[-1] and "ERROR 1" in lines[-1]
+
+
+def test_whole_class_error_is_counted() -> None:
+    """整类 ERROR（该品类全被略过）只在计数行点名品类与个数，不出任何明细行。"""
+    packets = [
+        _full("NVDA"),
+        _variant(_full("HC"), asset="commodity", tier="ERROR"),
+        _variant(_full("RB"), asset="commodity", tier="ERROR"),
+    ]
+
+    lines = an.render_table(packets)
+
+    assert _rows(lines) == ["NVDA"]
+    assert "整类 ERROR：commodity 2" in lines[-1]
+    assert not any("HC" in line for line in lines)
+
+
+def test_speculative_stays_in_table() -> None:
+    """卡 9-45 D3（用户拍板）：`WAIT`（含 SPECULATIVE 评级的）仍留在总结表里，不被剔除。"""
+    lines = an.render_table([_full("COIN")])
+
+    assert _rows(lines) == ["COIN"]
+    assert not lines[-1].startswith("> ")
