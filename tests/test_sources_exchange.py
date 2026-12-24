@@ -9,11 +9,23 @@ import pytest
 
 from structure_sentinel.services.sources import DataSourceError
 from structure_sentinel.services.sources.exchange import (
+    BACKOFF_S,
+    BREAKER_SKIPPED,
     EXCHANGE_MARKETS,
+    FAIL_THRESHOLD,
+    KLINE_SOURCE,
+    OPEN_SECONDS,
+    SINA_SOURCE,
+    SNAPSHOT_SOURCE,
+    SOURCE_ORDER,
+    SOURCE_ORDER_ENV,
     ExchangeClient,
+    SourceHealth,
     exchange_secid,
     quote_from_payload,
     quote_from_snapshot,
+    resolve_source_order,
+    source_health,
 )
 
 # 实测（2026-12-23，`113.hcm`）：日期, 开, 收, 高, 低, 量 —— 与新浪 `o,h,l,c` **不同序**
@@ -253,3 +265,261 @@ def test_client_reports_all_three_sources_when_everything_fails() -> None:
     assert "push2his:" in message
     assert "push2:" in message
     assert "sina:" in message
+
+
+# ---------------------------------------------------------------- 卡 9-46：熔断 / 重试 / 标注
+
+KLINE_PAYLOAD = {"data": {"name": "热卷主连", "klines": [HC_ROW]}}
+TLS_EOF = "网络请求失败：SSL: UNEXPECTED_EOF_WHILE_READING"
+# 东财两级（push2his / push2）；新浪那级在「传输没有 get_text」时直接失败
+EASTMONEY_LEVELS = 2
+# 总尝试 2 次 = 首试 + 一次重试
+SINGLE_RETRY_ATTEMPTS = 2
+
+
+class _Clock:
+    """可拨动的单调时钟（D3：不真等 120 s）。"""
+
+    def __init__(self, now: float = 1_000.0) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class _DownTransport:
+    """三级源全断连（复刻 2026-12-24：东财限流 + 新浪 TLS EOF）。"""
+
+    def __init__(self) -> None:
+        self.urls: list[str] = []
+
+    def get_json(
+        self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
+    ) -> Mapping[str, Any]:
+        self.urls.append(url)
+        raise DataSourceError(TLS_EOF)
+
+
+class _FlakyKlineTransport:
+    """`push2his` 前 ``failures`` 次断连、之后正常（其余地址一律给 kline 载荷）。"""
+
+    def __init__(self, failures: int) -> None:
+        self._failures = failures
+        self.calls = 0
+
+    def get_json(
+        self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
+    ) -> Mapping[str, Any]:
+        if "push2his" in url:
+            self.calls += 1
+            if self.calls <= self._failures:
+                raise DataSourceError(TLS_EOF)
+        return KLINE_PAYLOAD
+
+
+def _breaker_client(transport: object, clock: _Clock, **kwargs: Any) -> ExchangeClient:
+    """带注入时钟/睡眠的客户端（`attempts=1`：先只看熔断，不掺重试）。"""
+    return ExchangeClient(transport, attempts=1, clock=clock, **kwargs)  # type: ignore[arg-type]  # reason: 结构替身
+
+
+def test_breaker_opens_after_threshold() -> None:
+    """连续 2 次失败 → 该源熔断 120 s：后面的品种**连请求都不再打它**（D1：只影响先试谁）。"""
+    clock = _Clock()
+    transport = _DownTransport()
+    client = _breaker_client(transport, clock)
+
+    for _ in range(FAIL_THRESHOLD):
+        with pytest.raises(DataSourceError):
+            client.fetch("HC", exchange="SHFE")
+
+    assert source_health(KLINE_SOURCE) == SourceHealth(
+        failures=FAIL_THRESHOLD, open_until=clock.now + OPEN_SECONDS
+    )
+    transport.urls.clear()
+    with pytest.raises(DataSourceError) as error:
+        client.fetch("HC", exchange="SHFE")
+    assert transport.urls == []  # 三个源都熔断：本轮一个请求都不发
+    assert f"{KLINE_SOURCE}: {BREAKER_SKIPPED}" in str(error.value)
+
+
+def test_breaker_half_open_recovers() -> None:
+    """熔断到点自动半开：再试一次成功即恢复（计数清零、主源重新可用）。"""
+    clock = _Clock()
+    client = _breaker_client(_DownTransport(), clock)
+    for _ in range(FAIL_THRESHOLD):
+        with pytest.raises(DataSourceError):
+            client.fetch("HC", exchange="SHFE")
+
+    clock.advance(OPEN_SECONDS)
+    quote = _breaker_client(_Recorder(KLINE_PAYLOAD), clock).fetch(
+        "HC", exchange="SHFE"
+    )
+
+    assert quote["source"] == KLINE_SOURCE
+    assert source_health(KLINE_SOURCE) == SourceHealth()
+
+
+def test_half_open_failure_reopens_breaker() -> None:
+    """半开探测再失败 → 立刻重新上锁 120 s（不能因为「到点了」就放行整轮）。"""
+    clock = _Clock()
+    client = _breaker_client(_DownTransport(), clock)
+    for _ in range(FAIL_THRESHOLD):
+        with pytest.raises(DataSourceError):
+            client.fetch("HC", exchange="SHFE")
+
+    clock.advance(OPEN_SECONDS)
+    with pytest.raises(DataSourceError):
+        client.fetch("HC", exchange="SHFE")
+
+    assert source_health(KLINE_SOURCE).open_until == clock.now + OPEN_SECONDS
+
+
+class _SinaDownTransport:
+    """东财两源断连、新浪取文本也断连（TLS EOF 同时命中时的那一轮）。"""
+
+    def __init__(self) -> None:
+        self.text_calls = 0
+
+    def get_json(
+        self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
+    ) -> Mapping[str, Any]:
+        raise DataSourceError(TLS_EOF)
+
+    def get_text(
+        self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
+    ) -> str:
+        self.text_calls += 1
+        raise DataSourceError(TLS_EOF)
+
+
+def test_transport_error_retries_structure_error_does_not() -> None:
+    """限流/断连 → 按 BACKOFF_S 退避重试；`klines 为空`（结构错）→ 不重试、立刻降级（D2）。"""
+    waits: list[float] = []
+    flaky = _FlakyKlineTransport(failures=2)
+
+    quote = ExchangeClient(
+        flaky, attempts=len(BACKOFF_S) + 1, clock=_Clock(), sleeper=waits.append
+    ).fetch("HC", exchange="SHFE")
+
+    assert quote["source"] == KLINE_SOURCE
+    assert (flaky.calls, waits) == (len(BACKOFF_S) + 1, list(BACKOFF_S))
+
+    broken = _Recorder({"data": {"name": "热卷主连", "klines": []}})
+    sleeps: list[float] = []
+    with pytest.raises(DataSourceError) as error:
+        ExchangeClient(
+            broken, attempts=len(BACKOFF_S) + 1, clock=_Clock(), sleeper=sleeps.append
+        ).fetch("HC", exchange="SHFE")
+
+    assert sleeps == []  # 结构错一次都不睡（不重试）
+    assert (
+        len(broken.requests) == EASTMONEY_LEVELS
+    )  # 东财两级各一次（新浪无 get_text，不重试）
+    assert "exchange.klines 为空" in str(error.value)
+
+
+def test_backoff_falls_back_to_last_step_beyond_table() -> None:
+    """重试次数多于 BACKOFF_S 刻度 → 多出来的几次沿用末档（不退化成 0 秒狂打）。"""
+    waits: list[float] = []
+    client = ExchangeClient(
+        _DownTransport(),
+        attempts=len(BACKOFF_S) + 2,
+        clock=_Clock(),
+        sleeper=waits.append,
+    )
+
+    with pytest.raises(DataSourceError):
+        client.fetch("HC", exchange="SHFE")
+
+    # 新浪这一级因「传输不支持 get_text」直接失败（结构错，不重试），故只有东财两级在睡
+    assert waits == [*BACKOFF_S, BACKOFF_S[-1]] * 2
+
+
+def test_sina_transport_error_also_retries() -> None:
+    """新浪的 TLS 断连属传输层 → 同样退避重试（别被「解析错不重试」一起免掉）。"""
+    transport = _SinaDownTransport()
+    waits: list[float] = []
+
+    with pytest.raises(DataSourceError) as error:
+        ExchangeClient(
+            transport,
+            attempts=SINGLE_RETRY_ATTEMPTS,
+            clock=_Clock(),
+            sleeper=waits.append,
+        ).fetch("HC", exchange="SHFE")
+
+    assert transport.text_calls == SINGLE_RETRY_ATTEMPTS
+    assert waits == [BACKOFF_S[0]] * len(SOURCE_ORDER)
+    assert TLS_EOF in str(error.value)
+
+
+def test_sina_empty_rows_is_a_structure_error() -> None:
+    """新浪返回空数组 → 结构错（不吞成 IndexError，也不重试）。"""
+    with pytest.raises(DataSourceError) as error:
+        ExchangeClient(_SinaOnlyTransport("var _RB0=([]);"), attempts=3).fetch("HC")
+
+    assert "exchange.sina 日线为空：HC" in str(error.value)
+
+
+def test_source_is_declared_for_every_level() -> None:
+    """每份报价都带 `source`，且是**真正**用了的那一级（D4：来源诚实标注）。"""
+    kline = ExchangeClient(_Recorder(KLINE_PAYLOAD), attempts=1).fetch(
+        "HC", exchange="SHFE"
+    )
+    snapshot = ExchangeClient(_KlineDownTransport(HC_SNAPSHOT), attempts=1).fetch(
+        "HC", exchange="SHFE"
+    )
+    sina = ExchangeClient(_SinaOnlyTransport(SINA_JSONP), attempts=1).fetch(
+        "HC", exchange="SHFE"
+    )
+
+    assert (kline["source"], snapshot["source"], sina["source"]) == (
+        KLINE_SOURCE,
+        SNAPSHOT_SOURCE,
+        SINA_SOURCE,
+    )
+
+
+def test_source_order_is_configurable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`SENTINEL_EXCHANGE_SOURCE_ORDER` 可切主源（逗号分隔）；默认三级序一字不变（D5）。"""
+    assert SOURCE_ORDER == (KLINE_SOURCE, SNAPSHOT_SOURCE, SINA_SOURCE)
+    assert resolve_source_order({}) == SOURCE_ORDER
+    assert resolve_source_order({SOURCE_ORDER_ENV: " SINA , push2his "}) == (
+        SINA_SOURCE,
+        KLINE_SOURCE,
+    )
+    assert resolve_source_order({SOURCE_ORDER_ENV: "sina,sina,push2"}) == (
+        SINA_SOURCE,
+        SNAPSHOT_SOURCE,
+    )
+    assert resolve_source_order({SOURCE_ORDER_ENV: "bogus"}) == SOURCE_ORDER
+    assert resolve_source_order({SOURCE_ORDER_ENV: "bogus,sina"}) == (SINA_SOURCE,)
+
+    monkeypatch.setenv(SOURCE_ORDER_ENV, "sina,push2his,push2")
+    transport = _SinaOnlyTransport(SINA_JSONP)
+    quote = ExchangeClient(transport, attempts=1).fetch("HC", exchange="SHFE")
+
+    assert quote["source"] == SINA_SOURCE
+    assert transport.json_urls == []  # 切了主源：东财两级一次都没打
+
+
+def test_constructor_order_overrides_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """构造参数优先于环境变量；未知名字被丢弃、全无效时回落默认（不会把源链弄空）。"""
+    monkeypatch.setenv(SOURCE_ORDER_ENV, SINA_SOURCE)
+    transport = _KlineDownTransport(HC_SNAPSHOT)
+    quote = ExchangeClient(
+        transport, attempts=1, source_order=(SNAPSHOT_SOURCE, KLINE_SOURCE)
+    ).fetch("HC", exchange="SHFE")
+
+    assert quote["source"] == SNAPSHOT_SOURCE
+    assert [url for url in transport.urls if "push2his" in url] == []
+
+    fallback = ExchangeClient(
+        _Recorder(KLINE_PAYLOAD), attempts=1, source_order=("bogus",)
+    ).fetch("HC", exchange="SHFE")
+    assert fallback["source"] == KLINE_SOURCE

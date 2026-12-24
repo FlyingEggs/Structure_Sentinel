@@ -968,6 +968,19 @@ def test_bars_failure_degrades_to_empty(
     assert engine_input.market.price == pytest.approx(PRICE)
 
 
+def test_source_is_declared_in_row_notes(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """卡 9-46 D4：行备注写清本轮行情真用了哪一级源（`bars_source=push2his`），没取到数就不写。"""
+    adapter = _adapter(_Transport(_payloads(coinglass_payloads)))
+
+    assert adapter.notes() == ()  # 还没取过报价：不假装有来源
+
+    adapter.fetch_engine_input()
+
+    assert adapter.notes() == ("bars_source=push2his",)
+
+
 def test_commodity_listed_are_registered_with_exchange() -> None:
     """卡 9-36 阶段 C：18 个商品进注册表、交易所按品种填、走 CommodityAdapter。"""
     assert len(COMMODITY_LISTED) == COMMODITY_LISTED_COUNT

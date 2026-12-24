@@ -1,6 +1,6 @@
 # 卡 9-46 · 行情源「健康记忆 + 退避重试」：三级降级别再整段挂掉（22/90 ERROR 的收尾）
 
-- **状态**：📝 待批准（2026-12-24 用户「开卡」）
+- **状态**：✅ 已完成（2026-12-24 实现 + 证据；用户「继续」＝批准实现）
 - **前置**：9-43（`exchange.py` 三级行情源 + 席位两跳）、9-45（总结只呈现可做档）
 - **预估**：0.5–1d
 
@@ -38,11 +38,15 @@
 
 ## 2. 修改范围 (In-Scope)
 
-- [ ] `src/structure_sentinel/services/sources/exchange.py`：健康记忆 + 退避重试 + `SOURCE_ORDER` + `quote["source"]`
-- [ ] `src/structure_sentinel/services/adapters/commodity.py`：`notes` 里追加 `bars_source=<source>`（只加 notes）
-- [ ] `tests/test_sources_exchange.py`：熔断/半开、限流重试 vs 结构错不重试、顺序可配置、source 标注
-- [ ] `tests/test_adapters_commodity.py`：`notes` 含 `bars_source=…`
-- [ ] 文档：本卡 + 证据 + README；样例 `docs/reports/card-9-46-source-health-sample.md`
+- [x] `src/structure_sentinel/services/sources/exchange.py`：健康记忆 + 退避重试 + `SOURCE_ORDER` + `quote["source"]`
+- [x] `src/structure_sentinel/services/adapters/commodity.py`：`notes` 里追加 `bars_source=<source>`（只加 notes）
+- [x] `src/structure_sentinel/app/decision.py`：把适配器的 `notes()` 并进 `DecisionView.notes`（**实现期补**：
+      行 `notes` 只有这一条通路，见 §8 修订 2）
+- [x] `tests/test_sources_exchange.py`：熔断/半开、限流重试 vs 结构错不重试、顺序可配置、source 标注
+- [x] `tests/test_adapters_commodity.py`：`notes` 含 `bars_source=…`
+- [x] `tests/test_decision.py`：适配器 `notes()` 并入视图备注（**实现期补**）
+- [x] `tests/conftest.py`：熔断记忆逐用例清零 + `DEFAULT_SLEEPER` 静音 + env 隔离名单加一项（**实现期补**）
+- [x] 文档：本卡 + 证据 + README；样例 `docs/reports/card-9-46-source-health-sample.md`
 
 ## 3. 非任务范围 (Out-of-Scope) — 绝对不要碰
 
@@ -62,18 +66,18 @@
 
 ## 5. 验收标准 (Acceptance Criteria)
 
-- [ ] 单测通过 <!-- check: uv run pytest tests/test_sources_exchange.py tests/test_adapters_commodity.py -q --no-cov -->
-- [ ] 连续 2 次失败 → 该源熔断 120 s（本轮其余品种不再试它） <!-- check: uv run pytest tests/test_sources_exchange.py -q --no-cov -k breaker_opens_after_threshold -->
-- [ ] 熔断到点后半开：再试一次成功即恢复 <!-- check: uv run pytest tests/test_sources_exchange.py -q --no-cov -k breaker_half_open_recovers -->
-- [ ] 限流/断连会退避重试，结构错不重试 <!-- check: uv run pytest tests/test_sources_exchange.py -q --no-cov -k transport_error_retries_structure_error_does_not -->
-- [ ] `SOURCE_ORDER` 可经环境变量切主源（默认不变） <!-- check: uv run pytest tests/test_sources_exchange.py -q --no-cov -k source_order_is_configurable -->
-- [ ] quote 带 `source`、行 `notes` 有 `bars_source=` <!-- check: uv run pytest tests/test_sources_exchange.py tests/test_adapters_commodity.py -q --no-cov -k source_is_declared -->
-- [ ] 引擎 / 阈值 / 闸门 / 依赖零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/services/evidence.py src/structure_sentinel/services/thresholds.py src/structure_sentinel/execution/risk_gate.py pyproject.toml uv.lock -->
-- [ ] Lint 0 error <!-- check: uv run ruff check . -->
-- [ ] 格式检查通过 <!-- check: uv run ruff format --check . -->
-- [ ] 类型检查通过 <!-- check: uv run mypy . -->
-- [ ] 分层契约 0 broken <!-- check: uv run lint-imports -->
-- [ ] 全量测试通过（分支覆盖 ≥97%） <!-- check: uv run pytest -q -->
+- [x] 单测通过 <!-- check: uv run pytest tests/test_sources_exchange.py tests/test_adapters_commodity.py -q --no-cov -->
+- [x] 连续 2 次失败 → 该源熔断 120 s（本轮其余品种不再试它） <!-- check: uv run pytest tests/test_sources_exchange.py -q --no-cov -k breaker_opens_after_threshold -->
+- [x] 熔断到点后半开：再试一次成功即恢复 <!-- check: uv run pytest tests/test_sources_exchange.py -q --no-cov -k breaker_half_open_recovers -->
+- [x] 限流/断连会退避重试，结构错不重试 <!-- check: uv run pytest tests/test_sources_exchange.py -q --no-cov -k transport_error_retries_structure_error_does_not -->
+- [x] `SOURCE_ORDER` 可经环境变量切主源（默认不变） <!-- check: uv run pytest tests/test_sources_exchange.py -q --no-cov -k source_order_is_configurable -->
+- [x] quote 带 `source`、行 `notes` 有 `bars_source=` <!-- check: uv run pytest tests/test_sources_exchange.py tests/test_adapters_commodity.py -q --no-cov -k source_is_declared -->
+- [x] 引擎 / 阈值 / 闸门 / 依赖零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/services/evidence.py src/structure_sentinel/services/thresholds.py src/structure_sentinel/execution/risk_gate.py pyproject.toml uv.lock -->
+- [x] Lint 0 error <!-- check: uv run ruff check . -->
+- [x] 格式检查通过 <!-- check: uv run ruff format --check . -->
+- [x] 类型检查通过 <!-- check: uv run mypy . -->
+- [x] 分层契约 0 broken <!-- check: uv run lint-imports -->
+- [x] 全量测试通过（分支覆盖 ≥97%） <!-- check: uv run pytest -q -->
 
 ## 6. 回退方案
 
@@ -83,6 +87,40 @@
 
 （熔断前后：一轮 90 品种里对失败源的尝试次数；真网复跑 20 商品 + gold/xag 是否恢复 NO_TRADE/WAIT）
 
+### 7.1 实现期读数（2026-12-24 本机，离线替身复刻同一刻故障）
+
+同一轮故障（东财两级断连 + 新浪 TLS EOF，三级全挂）、20 个商品、`attempts=3`（= `BACKOFF_S` 两刻度 + 首试）：
+
+| 口径 | 9-43 行为（无记忆） | 9-46（熔断 120 s） |
+|---|---|---|
+| `ExchangeClient.fetch` 对失败源的请求数 | **180**（60 / 60 / 60） | **18**（6 / 6 / 6，−90%） |
+| 判定结果 | 20/20 ERROR | 20/20 ERROR（**不变**：D1 不猜数据） |
+| 每品种白等 | 每源 3 次 × 三源 | 前 2 个品种各 9 次后，第 3 个起 0 次 |
+
+- 依据：`docs/reports/card-9-46-source-health-sample.md`（离线读数脚本，读数后删除）；
+- 熔断不改产出：三级全挂仍抛 `exchange 全部行情源失败（push2his: … / push2: … / sina: …）`（原文案，
+  单测 `test_client_reports_all_three_sources_when_everything_fails` 保持绿）；
+- 该卡未做真网复跑（故障在供应商侧、本机此刻不一定重现）：**沿用 9-43 的真网结论 + 单测替身**。
+
+### 7.2 门禁读数（2026-12-24 本机）
+
+- `uv run pytest -q`：**4498 passed**（本卡新增 12 例：`test_sources_exchange.py` 10 例 /
+  `test_adapters_commodity.py` 1 例 / `test_decision.py` 1 例；既有用例与金标**零改动、零 skip**）、
+  分支覆盖 **99.47%**（阈值 97%）；
+- `exchange.py`：217 stmts / 44 branches / **100%**；`app/decision.py` 116 stmts / 24 branches / **100%**；
+- ruff check / ruff format --check / mypy / lint-imports：**0 error**（11 契约 KEPT）。
+
 ## 8. 修订记录
 
 - 2026-12-24 立项（用户「开卡」）：承接 9-45 扫描暴露的 22 条 `exchange.py` 源抖动 ERROR。
+- 2026-12-24 修订 1（用户「继续」＝批准实现）：开卡时状态为「📝 待批准」，本轮按批准执行。
+- 2026-12-24 修订 2（**实现期发现的两处接口现实，先改卡再改代码**）：
+  1. 行 `notes` **只能**从 `app/decision.py` 的 `DecisionView.notes` 出来（`InstrumentRow.notes` ←
+     `DecisionOutcome.notes` ← `DecisionView.notes`），适配器没有通路 ⇒ §2 补
+     `src/structure_sentinel/app/decision.py`：新增可选能力协议 `_SourceNotes`（`notes()`），
+     **未改** `models/ports.InstrumentAdapter` 端口（其余适配器零改动）；
+  2. 熔断记忆是**进程级**模块状态，会让用例之间互相熔断 ⇒ §2 补 `tests/conftest.py`：
+     逐用例 `reset_source_health()` + `DEFAULT_SLEEPER` 静音 + `SENTINEL_EXCHANGE_SOURCE_ORDER`
+     进 env 隔离名单。
+- 2026-12-24 修订 3（重试与基类重试**不叠加**）：`ExchangeClient` 给基类传 `attempts=1`，把重试/退避
+  全收在本类（否则 `attempts=3` × `BACKOFF_S` 会变成 9 次请求）；基类仍负责 TTL 缓存与时钟注入。

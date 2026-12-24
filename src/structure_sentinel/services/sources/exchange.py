@@ -1,5 +1,16 @@
 """交易所行情客户端（卡 9-43）：东方财富 ``push2his`` 主连日线 → 报价（零 key）。
 
+卡 9-46 追加（三级源的健康记忆 + 分类重试，**不猜数据**）：
+
+- **源健康记忆**：进程内 ``_SOURCE_HEALTH`` 按源名记「连续失败次数 + 熔断到期时刻」；连续
+  ``FAIL_THRESHOLD=2`` 次失败 → 该源熔断 ``OPEN_SECONDS=120`` 秒（本轮其余品种直接跳过，省掉
+  每品种白等的 3 次 attempts）；到点自动半开（再试一次，成功即清零恢复）。熔断只影响「先试谁」，
+  三级全挂照样抛 ``全部行情源失败``（D1）。
+- **分类重试**：限流/断连/SSL（传输层，收敛成 ``_RetryableError``）→ 短退避 ``BACKOFF_S`` 重试；
+  响应结构错（``klines 为空`` / ``数值非法`` / 字段不足）→ **不重试**，立刻降级下一源（D2）。
+- **诚实标注**：每份报价带 ``source``（``push2his`` / ``push2`` / ``sina``），见 ``fetch``。
+- **顺序可配**：默认 ``SOURCE_ORDER``；只有 ``SENTINEL_EXCHANGE_SOURCE_ORDER`` 能改主源（D5）。
+
 口径（本机实测 2026-12-23）：
 
 - 请求：``GET https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=113.hcm&klt=101&fqt=0&lmt=1…``；
@@ -13,7 +24,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import logging
+import os
+import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import Any, cast
 
 from structure_sentinel.services.sources import DataSourceError
@@ -65,6 +80,19 @@ HIGH_INDEX = 3
 LOW_INDEX = 4
 VOLUME_INDEX = 5
 KLINE_ARITY = 6
+# —— 卡 9-46：源健康记忆（熔断）+ 分类重试 + 顺序可配 ——
+SINGLE_ATTEMPT = 1
+FAIL_THRESHOLD = 2
+OPEN_SECONDS = 120.0
+# 第 1/2 次重试前的等待（秒）；重试次数多于刻度时沿用最后一档
+BACKOFF_S: tuple[float, ...] = (0.5, 1.5)
+SOURCE_ORDER_ENV = "SENTINEL_EXCHANGE_SOURCE_ORDER"
+SOURCE_ORDER_SEPARATOR = ","
+# 默认顺序（D5）：改主源只允许经环境变量，不在代码里写死另一套
+SOURCE_ORDER: tuple[str, ...] = (KLINE_SOURCE, SNAPSHOT_SOURCE, SINA_SOURCE)
+BREAKER_SKIPPED = "熔断中（跳过）"
+DEFAULT_SLEEPER: Callable[[float], None] = time.sleep
+_LOGGER = logging.getLogger(__name__)
 # 旧「探测源」载荷与未来扩展端点的附加段：原样带回给适配器（真实东财 kline 没有这些键）
 PASSTHROUGH_KEYS: tuple[str, ...] = (
     "last",
@@ -77,6 +105,85 @@ PASSTHROUGH_KEYS: tuple[str, ...] = (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class SourceHealth:
+    """一级行情源的熔断记忆（卡 9-46）：连续失败次数 + 熔断到期时刻（monotonic 秒）。"""
+
+    failures: int = 0
+    open_until: float | None = None
+
+
+# 进程内熔断记忆（按**源名**）：商品全量扫描时 90 个品种共用一个进程，
+# 每个品种都新建 ExchangeClient —— 记忆必须放模块级，否则跨品种不生效。
+# 无锁：条目是 frozen dataclass 整体替换，最坏情况是并发下多试一次（宁多问一次，不误判健康）。
+_SOURCE_HEALTH: dict[str, SourceHealth] = {}
+
+
+def source_health(name: str) -> SourceHealth:
+    """某源当前的熔断记忆（缺省 = 从未失败）。"""
+    return _SOURCE_HEALTH.get(name, SourceHealth())
+
+
+def reset_source_health() -> None:
+    """清空熔断记忆（只给单测用：避免用例之间互相熔断）。"""
+    _SOURCE_HEALTH.clear()
+
+
+def _known_order(names: Sequence[str]) -> tuple[str, ...]:
+    """只留已知源名并去重（保持原顺序）。"""
+    return tuple(dict.fromkeys(name for name in names if name in SOURCE_ORDER))
+
+
+def resolve_source_order(env: Mapping[str, str] | None = None) -> tuple[str, ...]:
+    """主源顺序（D5）：默认 ``SOURCE_ORDER``；``SENTINEL_EXCHANGE_SOURCE_ORDER`` 可切主源。
+
+    形如 ``sina,push2his,push2``（逗号分隔，大小写/空白不敏感）；未知源名告警后忽略，
+    一个有效名字都没有 → 回落默认（绝不因为写错 env 让行情源链凭空消失）。
+    """
+    raw = (os.environ if env is None else env).get(SOURCE_ORDER_ENV)
+    if raw is None:
+        return SOURCE_ORDER
+    names = [part.strip().lower() for part in raw.split(SOURCE_ORDER_SEPARATOR)]
+    known = _known_order(names)
+    if not known:
+        _LOGGER.warning("%s 没有有效源名（%r），回落默认顺序", SOURCE_ORDER_ENV, raw)
+        return SOURCE_ORDER
+    unknown = [name for name in names if name and name not in SOURCE_ORDER]
+    if unknown:
+        _LOGGER.warning("%s 含未知源名 %s，已忽略", SOURCE_ORDER_ENV, "/".join(unknown))
+    return known
+
+
+def _pauses(tries: int) -> tuple[float, ...]:
+    """总尝试 ``tries`` 次时，每次重试前的等待（刻度取 ``BACKOFF_S``，超出沿用末档）。"""
+    if tries <= SINGLE_ATTEMPT:
+        return ()
+    last = BACKOFF_S[-1]
+    return tuple(
+        BACKOFF_S[index] if index < len(BACKOFF_S) else last
+        for index in range(tries - SINGLE_ATTEMPT)
+    )
+
+
+class _RetryableError(DataSourceError):
+    """传输层失败（限流/断连/SSL）：可退避重试；解析类错误保持纯 ``DataSourceError``（D2）。"""
+
+
+class _TextFetch:
+    """把「取文本」阶段的失败标成可重试（新浪日线把抓取与解析放在同一个调用里）。"""
+
+    def __init__(self, inner: HttpTextTransport) -> None:
+        self._inner = inner
+
+    def get_text(
+        self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
+    ) -> str:
+        try:
+            return self._inner.get_text(url, params=params, headers=headers)
+        except DataSourceError as exc:
+            raise _RetryableError(str(exc)) from exc
+
+
 def exchange_secid(exchange: str, symbol: str) -> str:
     """交易所 + 品种代码 → 东财 ``secid``：``("SHFE", "HC") → "113.hcm"``（主连）。"""
     market = EXCHANGE_MARKETS.get(exchange.strip().upper())
@@ -86,9 +193,14 @@ def exchange_secid(exchange: str, symbol: str) -> str:
 
 
 class ExchangeClient(DataSourceBase):
-    """商品期货日线行情（东财主连）数据源。"""
+    """商品期货日线行情（东财主连）数据源。
 
-    def __init__(
+    卡 9-46：三级源带**健康记忆**（连续 ``FAIL_THRESHOLD`` 次失败 → 熔断 ``OPEN_SECONDS`` 秒，
+    本轮其余品种直接跳过；到点自动半开）与**分类重试**（限流/断连退避 ``BACKOFF_S``，
+    结构错立刻降级）。重试与等待都收在本类：基类只负责「一次传输」，时钟/睡眠可注入（D3）。
+    """
+
+    def __init__(  # noqa: PLR0913  # reason: 公开构造器：4 个既有参数 + 3 个卡 9-46 注入点（顺序/时钟/睡眠）
         self,
         transport: HttpTransport,
         *,
@@ -96,10 +208,24 @@ class ExchangeClient(DataSourceBase):
         snapshot_base_url: str = SNAPSHOT_BASE_URL,
         attempts: int = DEFAULT_ATTEMPTS,
         cache_ttl_s: float = DEFAULT_CACHE_TTL_S,
+        source_order: tuple[str, ...] | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        sleeper: Callable[[float], None] | None = None,
     ) -> None:
-        super().__init__(transport, attempts=attempts, cache_ttl_s=cache_ttl_s)
+        # 基类只给「一次传输」：重试/退避归本类（否则 attempts 会与 BACKOFF_S 叠加成 9 次请求）
+        super().__init__(
+            transport,
+            attempts=SINGLE_ATTEMPT,
+            cache_ttl_s=cache_ttl_s,
+            monotonic=clock,
+        )
         self._base_url = base_url
         self._snapshot_base_url = snapshot_base_url
+        self._tries = attempts
+        self._order = (
+            None if source_order is None else _known_order(source_order) or SOURCE_ORDER
+        )
+        self._sleeper = DEFAULT_SLEEPER if sleeper is None else sleeper
 
     def fetch(
         self, symbol: str, *, exchange: str = DEFAULT_EXCHANGE
@@ -109,46 +235,106 @@ class ExchangeClient(DataSourceBase):
         三级源，**逐级降级**（实测 2026-12-23：东财对本机 IP 限流时 ``push2his`` 与 ``push2`` 都会
         ``Server disconnected``）：① ``push2his`` 日线；② ``push2`` 快照（按 ``f59`` 小数位缩放）；
         ③ **新浪期货日线**（另一家，复用 `SinaFuturesClient` 的 JSONP 解析）。全部失败 → 抛出（不编造价格）。
+
+        卡 9-46：返回的报价多带一个 ``source``（本轮真正用了哪一级源，D4）；被熔断的源直接跳过。
         """
         failures: list[str] = []
-        for name, source in (
-            (KLINE_SOURCE, self._from_kline),
-            (SNAPSHOT_SOURCE, self._from_snapshot),
-            (SINA_SOURCE, self._from_sina),
-        ):
-            quote = self._attempt(name, source, symbol, exchange, failures)
+        for name in self._sources():
+            quote, failure = self._attempt(name, symbol, exchange)
             if quote is not None:
-                return quote
+                return {**quote, "source": name}
+            failures.append(f"{name}: {failure}")
         raise DataSourceError(f"{WHERE} 全部行情源失败（{' / '.join(failures)}）")
 
+    def _sources(self) -> tuple[str, ...]:
+        """本轮按什么顺序试源（D5）：构造参数 > 环境变量 > 默认 ``SOURCE_ORDER``。"""
+        return resolve_source_order() if self._order is None else self._order
+
     def _attempt(
+        self, name: str, symbol: str, exchange: str
+    ) -> tuple[Mapping[str, Any] | None, str | None]:
+        """跑一级源：熔断中 → 跳过；成功 → 记健康；失败 → 记失败并给出原因（D1：绝不猜数据）。"""
+        if not self._available(name):
+            return None, BREAKER_SKIPPED
+        quote, error = self._with_retries(name, symbol, exchange)
+        if error is None:
+            self._record_success(name)
+            return quote, None
+        self._record_failure(name)
+        return None, str(error)
+
+    def _with_retries(
+        self, name: str, symbol: str, exchange: str
+    ) -> tuple[Mapping[str, Any] | None, DataSourceError | None]:
+        """限流/断连 → 退避重试；响应结构错 → 立刻收手去降级（D2：源变了，重试只是浪费）。"""
+        source = self._source(name)
+        quote, error = self._try_once(source, symbol, exchange)
+        for wait in _pauses(self._tries):
+            if not isinstance(error, _RetryableError):
+                return quote, error
+            self._sleeper(wait)
+            quote, error = self._try_once(source, symbol, exchange)
+        return quote, error
+
+    def _try_once(
         self,
-        name: str,
         source: Callable[[str, str], Mapping[str, Any]],
         symbol: str,
         exchange: str,
-        failures: list[str],
-    ) -> Mapping[str, Any] | None:
-        """跑一级源：成功返回报价，失败把「源名 + 原因」记进 ``failures`` 并返回 ``None``。"""
+    ) -> tuple[Mapping[str, Any] | None, DataSourceError | None]:
         try:
-            return source(symbol, exchange)
+            return source(symbol, exchange), None
         except DataSourceError as exc:
-            failures.append(f"{name}: {exc}")
-            return None
+            return None, exc
+
+    def _source(self, name: str) -> Callable[[str, str], Mapping[str, Any]]:
+        """源名 → 抓取函数（名字集合由 ``SOURCE_ORDER`` 钉死，查表不会缺）。"""
+        return {
+            KLINE_SOURCE: self._from_kline,
+            SNAPSHOT_SOURCE: self._from_snapshot,
+            SINA_SOURCE: self._from_sina,
+        }[name]
+
+    def _available(self, name: str) -> bool:
+        """该源现在能不能试：熔断中（未到半开时刻）→ False；到点自动半开（只试一次）。"""
+        open_until = source_health(name).open_until
+        if open_until is None:
+            return True
+        return self._monotonic() >= open_until
+
+    def _record_failure(self, name: str) -> None:
+        """记一次源级失败：连续 ``FAIL_THRESHOLD`` 次 → 熔断 ``OPEN_SECONDS`` 秒（半开失败会重新上锁）。"""
+        health = source_health(name)
+        failures = health.failures + 1
+        open_until = (
+            self._monotonic() + OPEN_SECONDS
+            if failures >= FAIL_THRESHOLD
+            else health.open_until
+        )
+        _SOURCE_HEALTH[name] = replace(health, failures=failures, open_until=open_until)
+
+    def _record_success(self, name: str) -> None:
+        """成功即清零（半开探测成功 → 恢复；健康源的连续计数也归零）。"""
+        _SOURCE_HEALTH[name] = SourceHealth()
+
+    def _get_json(self, url: str, *, params: Mapping[str, str]) -> Mapping[str, Any]:
+        """打传输层：失败（限流/断连/SSL）标成可重试；结构错不经过这里（D2）。"""
+        try:
+            return self.get_json(url, params=params, headers=dict(ACCEPT_JSON))
+        except DataSourceError as exc:
+            raise _RetryableError(str(exc)) from exc
 
     def _from_kline(self, symbol: str, exchange: str) -> Mapping[str, Any]:
-        payload = self.get_json(
+        payload = self._get_json(
             f"{self._base_url}{KLINE_PATH}",
             params=_kline_params(exchange, symbol),
-            headers=dict(ACCEPT_JSON),
         )
         return quote_from_payload(payload)
 
     def _from_snapshot(self, symbol: str, exchange: str) -> Mapping[str, Any]:
-        payload = self.get_json(
+        payload = self._get_json(
             f"{self._snapshot_base_url}{SNAPSHOT_PATH}",
             params=_snapshot_params(exchange, symbol),
-            headers=dict(ACCEPT_JSON),
         )
         return quote_from_snapshot(payload)
 
@@ -157,8 +343,11 @@ class ExchangeClient(DataSourceBase):
         if not hasattr(self._transport, "get_text"):
             raise DataSourceError(f"{WHERE}.sina 传输不支持 get_text")
         rows = SinaFuturesClient(
-            cast(HttpTextTransport, self._transport)
+            _TextFetch(cast(HttpTextTransport, self._transport)),
+            attempts=SINGLE_ATTEMPT,
         ).fetch_daily_bars(symbol, SINA_LAST_ROWS)
+        if not rows:
+            raise DataSourceError(f"{WHERE}.sina 日线为空：{symbol}")
         row = rows[-1]
         return {
             "name": None,
@@ -261,13 +450,23 @@ def _scaled(data: Mapping[str, Any], key: str, scale: int) -> float:
 
 
 __all__ = [
+    "BACKOFF_S",
+    "BREAKER_SKIPPED",
     "DEFAULT_BASE_URL",
     "EXCHANGE_MARKETS",
+    "FAIL_THRESHOLD",
     "KLINE_PATH",
+    "OPEN_SECONDS",
     "SNAPSHOT_BASE_URL",
     "SNAPSHOT_PATH",
+    "SOURCE_ORDER",
+    "SOURCE_ORDER_ENV",
     "ExchangeClient",
+    "SourceHealth",
     "exchange_secid",
     "quote_from_payload",
     "quote_from_snapshot",
+    "reset_source_health",
+    "resolve_source_order",
+    "source_health",
 ]

@@ -84,6 +84,8 @@ FRAGILITY_SOURCE_BARS = "bars:bbw"
 FRAGILITY_SOURCE_DEVIATION = "bars:deviation"
 
 DEFAULT_EXCHANGE = "SHFE"
+# 卡 9-46：行情来源诚实标注（行 notes 里的键名，与 `--bars-source` 同一命名先例）
+BARS_SOURCE_NOTE = "bars_source"
 
 # 合约乘数（每手对应的标的数量/吨数）：改这里即可，不许在适配器里散落。
 # 卡 9-36 阶段 C：18 个新商品按交易所公开合约表填（逐条注明来源；核对手续见卡 §5C D-C1）。
@@ -223,6 +225,7 @@ class CommodityAdapter:
         self._clock = clock
         self._events = events
         self._rules: Mapping[str, Any] | None = None
+        self._source: str | None = None
 
     @property
     def params(self) -> InstrumentParams:
@@ -355,12 +358,24 @@ class CommodityAdapter:
             contract_month=main_contract or self.main_contract(),
         )
 
+    def notes(self) -> tuple[str, ...]:
+        """数据源诚实标注（卡 9-46 D4）：本轮行情用了哪一级源 → ``bars_source=<source>``。
+
+        只有真取到过报价才报（取不到时返回空，不假装有来源）。
+        """
+        if self._source is None:
+            return ()
+        return (f"{BARS_SOURCE_NOTE}={self._source}",)
+
     def _quote(self) -> Mapping[str, Any]:
-        return ExchangeClient(
+        quote = ExchangeClient(
             self._transport or HttpxTransport(),
             attempts=ATTEMPTS,
             cache_ttl_s=CACHE_TTL_S,
         ).fetch(self._params.symbol, exchange=self._params.exchange)
+        source = quote.get("source")
+        self._source = source if isinstance(source, str) and source else None
+        return quote
 
     def _seats(
         self, transport: HttpTransport, quote: Mapping[str, Any]

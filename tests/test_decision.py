@@ -104,6 +104,13 @@ class _StubAdapter:
         )
 
 
+class _NotesAdapter(_StubAdapter):
+    """带数据源备注的桩适配器（卡 9-46：目前只有商品适配器实现这个可选能力）。"""
+
+    def notes(self) -> tuple[str, ...]:
+        return ("bars_source=push2his",)
+
+
 class _StubTransport:
     """传输替身：只用于验证「注入是否原样透传」（真发请求就报错）。"""
 
@@ -269,6 +276,25 @@ def test_run_decision_maps_every_field(
     assert view.gate_status == "NEED_CONFIRM"
     assert view.gate_reason == "NEED_HUMAN"
     assert view.notes == ()
+
+
+def test_run_decision_merges_adapter_source_notes(
+    sample_snapshot_path: Path,
+    make_trade_plan: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """卡 9-46 D4：适配器的 `notes()`（数据源标注）并入决策视图备注，报告行才看得见来源。"""
+    plan = _distinct_plan(make_trade_plan)
+    gate = GateResult(status="NEED_CONFIRM", reason="NEED_HUMAN", adjusted_plan=None)
+    monkeypatch.setattr(app_decision, "run_pipeline", lambda *a, **k: plan)
+    monkeypatch.setattr(app_decision, "evaluate_gate", lambda *a, **k: gate)
+    monkeypatch.setattr(app_decision, "adapter_for", lambda *a, **k: _NotesAdapter())
+
+    view = run_decision(
+        DecisionRequest(snapshot_path=sample_snapshot_path, clock=lambda: FIXED_NOW)
+    )
+
+    assert view.notes == ("bars_source=push2his",)
 
 
 def test_run_decision_uses_adjusted_plan(
