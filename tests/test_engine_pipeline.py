@@ -10,6 +10,7 @@ import pytest
 
 from structure_sentinel.engine.layers.market_state import ADX_PERIOD
 from structure_sentinel.engine.pipeline import (
+    _anchor_primaries,
     _exit_gate,
     _flip_level,
     _resolve_direction,
@@ -1253,3 +1254,38 @@ def test_speculative_evidence_abstains_to_wait_confirmation() -> None:
     assert plan.confidence == pytest.approx(0.30)
     assert plan.reasoning["layer_evidence"] == "factor=0.30|SPECULATIVE"
     assert plan.entry_price == pytest.approx(PRICE)
+
+
+# ------------------------------------------ 卡 9-44：引擎读「品类内秩 #1 的主锚」（查表，零品种分支）
+
+
+def test_anchor_primaries_come_from_table() -> None:
+    """TRADE 的 reasoning 带本品类四层**秩 #1 主锚**（BTC_PARAMS = CRYPTO）。"""
+    plan = run_pipeline(_input(), BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.reasoning["layer_0_anchor_primary"] == "cme_share"
+    assert plan.reasoning["layer_3_5_anchor_primary"] == "etf_allocation"
+    assert plan.reasoning["layer_4_anchor_primary"] == "etf_flow"
+    assert plan.reasoning["layer_5_anchor_primary"] == "tactical_odds"
+
+
+def test_anchor_primaries_unknown_class_is_unknown() -> None:
+    """未登记品类 → 四层都写 `UNKNOWN`（不阻断流水线，也不编一个锚出来）。"""
+    assert _anchor_primaries("BOND") == {
+        "layer_0_anchor_primary": "UNKNOWN",
+        "layer_3_5_anchor_primary": "UNKNOWN",
+        "layer_4_anchor_primary": "UNKNOWN",
+        "layer_5_anchor_primary": "UNKNOWN",
+    }
+
+
+def test_early_exit_reasoning_has_no_anchor_primaries() -> None:
+    """早退 reasoning 不带锚主键（那是 TRADE 路径的追加键；早退仍是「只写已评估层」）。"""
+    plan = run_pipeline(
+        _input(bars=(PriceBar(close=100.0, volume=100.0),)),
+        BTC_PARAMS,
+        DEFAULT_THRESHOLDS,
+    )
+
+    assert plan.no_trade_reason == "L6_NOT_CONFIRMED"
+    assert "layer_0_anchor_primary" not in plan.reasoning

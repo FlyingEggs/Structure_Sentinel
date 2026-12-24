@@ -99,11 +99,49 @@ GEX 与标普 500 日度回报**显著正相关**（Linköping 2025；IMF：负 
 删 `data/anchors/anchor_weight_table.json` + `services/anchor_table.py` + `services/anchor_calibration.py` 与对应测试；
 `engine/**` 回退到不做「主锚」读取（`reasoning` 去掉新键）；README 去 9-44 行。
 
-## 7. 读数（实现期回填）
+## 7. 读数（2026-12-23 本机，A + B 段）
 
-（四品类秩表快照；校准三规则各触发一次的读数；引擎 `reasoning` 样例；D6 三处修正的机读断言）
+### 7.1 A 段（配置 + 查询层）
+
+- `data/anchors/anchor_weight_table.json`：4 品类 × 4 层，每层**有序锚 key 列表**（秩 ≤3、无浮点权重）；
+- 三处修正的机读断言（`tests/test_services_anchor_table.py::test_three_corrections_are_encoded`）：
+  币圈 `L0 = [cme_share, basis_carry_retention, usd_rates_event_transmission]`、`flags.basis_carry_retention=decayed`、
+  `flags.basis_below_risk_free=triggered`、`evidence_notes.cme_information_share=0.539`（离岸 0.46）；
+  黄金 `L0[0]=term_premium_fiscal_credit`、`cb_gold_buying` 只在 `L3_5`、`gold_real_rate_r2_2022_plus=0.16`（1990–2021=0.85）。
+- 查询层：`rank_of` / **`primary_anchor`** / `primary_anchor_or_unknown`（引擎用安全版）/ `flag_of` / `calibration_of`；
+  未知品类·未知层 → `DataSourceError`（不猜默认）。
+
+### 7.2 B 段（引擎读「秩 #1 主锚」，零品种分支）
+
+- `engine/pipeline.py`：新增 `_anchor_primaries(asset_class)`（**查表**，无 `asset_class ==`），
+  在 TRADE 的 `reasoning` 追加四键：`layer_0_anchor_primary` / `layer_3_5_anchor_primary` /
+  `layer_4_anchor_primary` / `layer_5_anchor_primary`；
+- 实测（`BTC_PARAMS` = CRYPTO）：`cme_share` / `etf_allocation` / `etf_flow` / `tactical_odds`；
+  未登记品类 → 四层 `UNKNOWN`（不阻断、不编锚）；**早退 reasoning 不加这四键**（保持「只写已评估层」）。
+- 单测：`tests/test_engine_pipeline.py` +3（主锚来自表 / 未知品类 `UNKNOWN` / 早退不带主锚）；
+  `tests/test_anchor_table_guard.py` 5 例；`tests/test_services_anchor_table.py` 7 例。
+
+### 7.3 D7 回测诚实性对照（`btc_1h --zones-from-bars`）
+
+| 指标 | 基线（9-40） | 本卡 B 段后 | 判定 |
+|---|---|---|---|
+| `trades` | 689 | **689** | 一致 |
+| `profit_factor` | 1.0199546729911075 | **1.0199546729911075** | 一致 |
+| `win_rate` | 0.3889695210449927 | **0.3889695210449927** | 一致 |
+| `max_drawdown` | 0.05925184663449655 | **0.05925184663449655** | 一致 |
+| `final_equity` | 101.664404562494 | **101.664404562494** | 一致 |
+
+⇒ **逐位相同、不触发回退**（本段只追加 `reasoning` 键，判定/仓位/成交未变）。
+
+### 7.4 仍待（C 段 + 收尾）
+
+`services/anchor_calibration.py` 三条规则（证伪触发 → 结构锚降秩/战术锚升秩；动量极端分位 → 动量升秩/结构流降秩；
+跨品类不比较）+ `tests/test_services_anchor_calibration.py`（含 `observable_thresholds`）+ 受影响变异批次
+（`batch26/33/35/37/39/40`）复跑 + 证据生成 + 卡转 ✅。
 
 ## 8. 修订记录
 
 - 2026-12-23 立项（用户提供框架 + 三处外网核实修正）：共享十层字段名 + 品类内「秩」权重表 + 可观测动态校准；
   **纠正**：CME 份额 0.539（非垄断）、央行购金=支撑底（非方向锚）、币圈基差套利退出**已发生**（非待触发）。
+
+- 2026-12-23 实现期更正：nchor_table 的报错类型改为 models.errors.SnapshotValidationError（原计划用 services.sources.DataSourceError，会撞 import-linter「回测不得依赖数据层」：backtest → engine → anchor_table → sources）。

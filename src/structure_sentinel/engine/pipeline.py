@@ -56,6 +56,13 @@ from structure_sentinel.models.contracts import (
 )
 from structure_sentinel.models.market import FundamentalAnchor
 from structure_sentinel.services.anchor import evaluate_anchor, gamma_regime
+from structure_sentinel.services.anchor_table import (
+    LAYER_L0,
+    LAYER_L3_5,
+    LAYER_L4,
+    LAYER_L5,
+    primary_anchor_or_unknown,
+)
 from structure_sentinel.services.event_pricing import classify_event_pricing
 from structure_sentinel.services.evidence import (
     EVIDENCE_INCOMPLETE,
@@ -270,6 +277,7 @@ def run_pipeline(
             ),
             "layer_11_portfolio": "SKIPPED",
             "layer_evidence": evidence.label,
+            **_anchor_primaries(params.asset_class),
         },
     )
     if evidence.abstain:
@@ -278,6 +286,19 @@ def run_pipeline(
             plan, decision="WAIT_CONFIRMATION", no_trade_reason=EVIDENCE_INCOMPLETE
         )
     return _with_portfolio(plan, inp.portfolio)
+
+
+def _anchor_primaries(asset_class: str) -> dict[str, str]:
+    """卡 9-44：本品类四层**秩 #1 的主锚**（查表，不按 asset_class 分支、不读品种名）。
+
+    未登记的品类/层 → ``UNKNOWN``（不阻断流水线，也不编一个锚出来）。
+    """
+    return {
+        "layer_0_anchor_primary": primary_anchor_or_unknown(asset_class, LAYER_L0),
+        "layer_3_5_anchor_primary": primary_anchor_or_unknown(asset_class, LAYER_L3_5),
+        "layer_4_anchor_primary": primary_anchor_or_unknown(asset_class, LAYER_L4),
+        "layer_5_anchor_primary": primary_anchor_or_unknown(asset_class, LAYER_L5),
+    }
 
 
 def _flip_level(inp: EngineInput) -> float | None:

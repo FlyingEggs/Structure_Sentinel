@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
+from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.services import anchor_table as at
-from structure_sentinel.services.sources import DataSourceError
 
 ASSET_CLASSES: tuple[str, ...] = ("CRYPTO", "US_STOCK", "COMMODITY", "METAL")
 LAYERS: tuple[str, ...] = (at.LAYER_L0, at.LAYER_L3_5, at.LAYER_L4, at.LAYER_L5)
@@ -90,10 +90,12 @@ def test_primary_anchor_is_rank_one() -> None:
 def test_missing_class_raises() -> None:
     """未登记品类 / 未登记层 → 显式报错（不猜默认锚）。"""
     with pytest.raises(
-        DataSourceError, match=r"anchor_table\.asset_class 未登记：BOND"
+        SnapshotValidationError, match=r"anchor_table\.asset_class: 未登记：BOND"
     ):
         at.primary_anchor("BOND", at.LAYER_L0)
-    with pytest.raises(DataSourceError, match=r"anchor_table\.layer 未登记：CRYPTO/L9"):
+    with pytest.raises(
+        SnapshotValidationError, match=r"anchor_table\.layer: 未登记：CRYPTO/L9"
+    ):
         at.rank_of("CRYPTO", "L9")
 
 
@@ -110,16 +112,18 @@ def test_calibration_thresholds_are_observables() -> None:
 
 
 def test_broken_table_raises(tmp_path: Path) -> None:
-    """坏表（缺文件 / 坏 JSON / 顶层不是对象）→ `DataSourceError`（不静默回默认）。"""
-    with pytest.raises(DataSourceError, match=r"anchor_table\.table 无法读取"):
+    """坏表（缺文件 / 坏 JSON / 顶层不是对象）→ `SnapshotValidationError`（不静默回默认）。"""
+    with pytest.raises(SnapshotValidationError, match=r"anchor_table\.table: 无法读取"):
         at.load_table(tmp_path / "nope.json")
     broken = tmp_path / "broken.json"
     broken.write_text("{not json", encoding="utf-8")
-    with pytest.raises(DataSourceError, match=r"anchor_table\.table JSON 解析失败"):
+    with pytest.raises(
+        SnapshotValidationError, match=r"anchor_table\.table: JSON 解析失败"
+    ):
         at.load_table(broken)
     array = tmp_path / "array.json"
     array.write_text("[1, 2]", encoding="utf-8")
     with pytest.raises(
-        DataSourceError, match=r"anchor_table\.table 顶层必须是 JSON 对象"
+        SnapshotValidationError, match=r"anchor_table\.table: 顶层必须是 JSON 对象"
     ):
         at.load_table(array)
