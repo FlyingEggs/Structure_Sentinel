@@ -184,6 +184,23 @@ FAIL https://exchange.example.test/futures/quote -> DataSourceError: 网络请�
 - **仍待办（卡保持 🚧）**：① 席位（`sina_positions` 需主力合约 + 日期：用 `sina_contracts` 按持仓量最大派生）；
   ② `main_contract()` 现在必然报错（规格表里没有月份合约）；③ 仓位层要用 `tick_size` 才能算手数（当前 `NO_TRADE`，尚未触及）。
 
+### 7.6 席位（第五轮，预研 + 回退）
+
+- **新品种映射已核到（实测 `qihuohangqing.js`，93 条）**：`RB→lwg_qh(螺纹钢)`、`HC→rzjb_qh(热轧卷板)`、
+  `AG→by_qh(白银)`、`AL→lv_qh(沪铝)`、`CU→tong_qh(沪铜)`、**`MA→zc_qh(郑醇)`**、`TA→pta_qh`、`SA→cj_qh(纯碱)`、
+  `FG→bl_qh(玻璃)`、`CF→mh_qh(棉花)`、`SR→bst_qh(白糖)`、`OI→czy_qh(菜油)`、`UR→ns_qh(尿素)`、`V→pvc_qh`、
+  `EG→yec_qh(乙二醇)`、`I→tks_qh(铁矿石)`、`JM→jm_qh(焦煤)`、`LH→lh_qh(生猪)`、`M→dp_qh(豆粕)`；
+  **`PP`（聚丙烯）在 marks 里没核到** ⇒ 暂不列（该品种降级「无席位」）。
+- **实现思路（已写、已回退）**：`eastmoney.py` 改「新浪两跳」——`SYMBOL_MARKS` → `SinaContractsClient.fetch_contracts(mark)`
+  → **持仓量最大且非连续（不以 `0` 结尾）= 主力合约** → `SinaPositionsClient.fetch(contract, trade_date)`；
+  交易日取行情源的 `trade_date`（快照源无日期 → 自动降级）。
+- **为什么回退**：改完 `pytest` → **32 failed**。根因是测试替身与夹具：`_Transport`/`_Recorder` 只有 `get_json`(+`get_text`)，
+  **没有 `get_json_value` / `get_bytes`**；席位夹具 `eastmoney_seats_rb.json` 是占位源形状（`{"data":{"seats":[…]}}`），
+  要改成「contracts 数组 + positions HTML」两份新夹具；连带 `test_client_wiring`/`attempts`/`cache_ttl` 的
+  EastmoneyClient 行与 `commodity` 的 `eastmoney-*` 断言（多一个 `trade_date` kwarg）。
+- **下一轮（一次提交可完成）**：① 给替身补 `get_json_value`/`get_bytes`；② 换两份席位夹具；
+  ③ 改 ~8 处断言；④ 把 `main_contract`（主力合约）也接上同一链并填进 `rules()`；⑤ tick→手数。
+
 ## 8. 修订记录
 
 - 2026-12-23 立项：根因追踪（`exchange.example.test` 占位）＋替代源实测（东财 push2his / SHFE 日行情 200）。
