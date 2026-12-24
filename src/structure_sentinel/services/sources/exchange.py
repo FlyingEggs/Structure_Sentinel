@@ -22,6 +22,17 @@ from structure_sentinel.services.sources.http import HttpTransport
 
 DEFAULT_BASE_URL = "https://push2his.eastmoney.com"
 KLINE_PATH = "/api/qt/stock/kline/get"
+# 降级源（卡 9-43）：`push2his` 被限流时用另一个 host 的实时快照
+SNAPSHOT_BASE_URL = "https://push2.eastmoney.com"
+SNAPSHOT_PATH = "/api/qt/stock/get"
+SNAPSHOT_FIELDS = "f43,f44,f45,f46,f57,f58,f59,f161"
+SNAPSHOT_LAST = "f43"
+SNAPSHOT_HIGH = "f44"
+SNAPSHOT_LOW = "f45"
+SNAPSHOT_OPEN = "f46"
+SNAPSHOT_NAME = "f58"
+SNAPSHOT_DECIMALS = "f59"
+SNAPSHOT_VOLUME = "f161"
 DEFAULT_ATTEMPTS = 3
 DEFAULT_CACHE_TTL_S = 0.0
 ACCEPT_JSON = {
@@ -76,22 +87,45 @@ class ExchangeClient(DataSourceBase):
         transport: HttpTransport,
         *,
         base_url: str = DEFAULT_BASE_URL,
+        snapshot_base_url: str = SNAPSHOT_BASE_URL,
         attempts: int = DEFAULT_ATTEMPTS,
         cache_ttl_s: float = DEFAULT_CACHE_TTL_S,
     ) -> None:
         super().__init__(transport, attempts=attempts, cache_ttl_s=cache_ttl_s)
         self._base_url = base_url
+        self._snapshot_base_url = snapshot_base_url
 
     def fetch(
         self, symbol: str, *, exchange: str = DEFAULT_EXCHANGE
     ) -> Mapping[str, Any]:
-        """取回某品种主连的**最近一根日线**（``trade_date/open/last/high/low/volume/name``）。"""
+        """取回某品种主连的**最近一根日线**（``trade_date/open/last/high/low/volume/name``）。
+
+        主源 = ``push2his`` 日线。实测（2026-12-23）该端点会周期性 ``Server disconnected``（同一 URL
+        裸 httpx 也会，属对端限流）⇒ **降级**到 ``push2`` 快照（另一个 host，字段 ``f43/f44/f45/f46/f161``，
+        按 ``f59`` 小数位缩放）。两个源都失败 → 抛出（不编造价格）。
+        """
+        return self._from_kline(symbol, exchange) or self._from_snapshot(
+            symbol, exchange
+        )
+
+    def _from_kline(self, symbol: str, exchange: str) -> Mapping[str, Any] | None:
+        try:
+            payload = self.get_json(
+                f"{self._base_url}{KLINE_PATH}",
+                params=_kline_params(exchange, symbol),
+                headers=dict(ACCEPT_JSON),
+            )
+        except DataSourceError:
+            return None
+        return quote_from_payload(payload)
+
+    def _from_snapshot(self, symbol: str, exchange: str) -> Mapping[str, Any]:
         payload = self.get_json(
-            f"{self._base_url}{KLINE_PATH}",
-            params=_kline_params(exchange, symbol),
+            f"{self._snapshot_base_url}{SNAPSHOT_PATH}",
+            params=_snapshot_params(exchange, symbol),
             headers=dict(ACCEPT_JSON),
         )
-        return quote_from_payload(payload)
+        return quote_from_snapshot(payload)
 
 
 def _kline_params(exchange: str, symbol: str) -> dict[str, str]:
@@ -148,11 +182,49 @@ def _number(text: str, row: str) -> float:
         raise DataSourceError(f"{WHERE}.klines 数值非法：{row}") from exc
 
 
+def _snapshot_params(exchange: str, symbol: str) -> dict[str, str]:
+    return {"secid": exchange_secid(exchange, symbol), "fields": SNAPSHOT_FIELDS}
+
+
+def quote_from_snapshot(payload: Mapping[str, Any]) -> Mapping[str, Any]:
+    """``push2`` 快照（``f43/f44/f45/f46/f161``，按 ``f59`` 小数位缩放）→ 同形报价。
+
+    实测 2026-12-23：``113.hcm`` → ``f43=3120 f44=3129 f45=3106 f46=3108 f59=0 f161=178929``；
+    ``114.im`` → ``f43=6215 … f59=1``（⇒ 621.5，**必须按小数位缩放**）。
+    """
+    data = payload.get("data")
+    if not isinstance(data, Mapping):
+        raise DataSourceError(f"{WHERE}.snapshot.data 必须是 JSON 对象")
+    decimals = data.get(SNAPSHOT_DECIMALS)
+    if isinstance(decimals, bool) or not isinstance(decimals, int) or decimals < 0:
+        raise DataSourceError(f"{WHERE}.snapshot.f59 非法小数位：{decimals!r}")
+    scale = 10**decimals
+    return {
+        "name": data.get(SNAPSHOT_NAME),
+        "trade_date": None,
+        "open": _scaled(data, SNAPSHOT_OPEN, scale),
+        "last": _scaled(data, SNAPSHOT_LAST, scale),
+        "high": _scaled(data, SNAPSHOT_HIGH, scale),
+        "low": _scaled(data, SNAPSHOT_LOW, scale),
+        "volume": _scaled(data, SNAPSHOT_VOLUME, scale),
+    }
+
+
+def _scaled(data: Mapping[str, Any], key: str, scale: int) -> float:
+    value = data.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise DataSourceError(f"{WHERE}.snapshot.{key} 缺失或非数值：{value!r}")
+    return float(value) / scale
+
+
 __all__ = [
     "DEFAULT_BASE_URL",
     "EXCHANGE_MARKETS",
     "KLINE_PATH",
+    "SNAPSHOT_BASE_URL",
+    "SNAPSHOT_PATH",
     "ExchangeClient",
     "exchange_secid",
     "quote_from_payload",
+    "quote_from_snapshot",
 ]

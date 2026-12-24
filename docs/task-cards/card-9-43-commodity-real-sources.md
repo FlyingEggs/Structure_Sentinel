@@ -145,6 +145,21 @@ FAIL https://exchange.example.test/futures/quote -> DataSourceError: 网络请�
   下一步排查方向：① `HttpxTransport` 的 keep-alive/超时参数 vs 裸 httpx（后者用 per-call Client）；
   ② 是否 `accept-encoding`/`fqt`/`lmt` 组合差异；③ 必要时降级到 `push2`（`f43/f44/f45` 快照，今日 200）。
 
+### 7.4 降级源（2026-12-23 第三轮）
+
+- **定位**：把「客户端参数 vs 探测参数 / 头 / 复用连接」四种组合全跑一遍（含 19:37 成功过的那组参数）→
+  **全部 `RemoteProtocolError: Server disconnected`** ⇒ 不是代码差异，是**对端对本机 IP 的限流**。
+- **实现**：`exchange.py` 增降级源 `https://push2.eastmoney.com/api/qt/stock/get`
+  （`fields=f43,f44,f45,f46,f58,f59,f161`），按 **`f59` 小数位缩放**（实测 `113.hcm` f59=0 → 3120；
+  `114.im` f59=1 → `6215/10 = 621.5`，**不缩放会差 10 倍**）；`fetch()` = 主源 kline → 失败退快照 → 两源都失败才抛。
+- **测试**：`tests/test_sources_exchange.py` +3（`test_snapshot_scales_by_decimals`、
+  `test_snapshot_rejects_bad_fields`、`test_client_falls_back_to_snapshot_when_kline_is_throttled`）；
+  `test_adapters_internals.py` 的 `attempts` 参数化把 ExchangeClient 拆出（`attempts=1` → **kline 1 次 + 快照 1 次 = 2 次**）。
+- **仍未通（如实登记）**：本轮真网跑 `watchlist_report` 4 商品仍 `ERROR` —— 因为**限流覆盖两个 host**
+  （`push2his` 与 `push2` 都断连，裸 httpx 也一样）。所以「降级生效」只在单测证明，真网要等限流解除。
+  下一手（若限流持续）：把**新浪日线**（`stock2.finance.sina.com.cn`，今日多次实测 200 且新鲜）提为
+  主源或第三级（需 `HttpTextTransport` 走 JSONP，`HttpxTransport` 具备 `get_text`）。
+
 ## 8. 修订记录
 
 - 2026-12-23 立项：根因追踪（`exchange.example.test` 占位）＋替代源实测（东财 push2his / SHFE 日行情 200）。

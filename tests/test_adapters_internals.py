@@ -509,9 +509,11 @@ class _FlakyTransport:
 
 DEFAULT_RETRIES = 3
 REPEAT_CALLS = 2
+# 卡 9-43：主源（kline）失败 1 次 + 降级源（push2 快照）1 次
+KLINE_PLUS_SNAPSHOT_CALLS = 2
 
 
-@pytest.mark.parametrize("factory", [CftcClient, EastmoneyClient, ExchangeClient])
+@pytest.mark.parametrize("factory", [CftcClient, EastmoneyClient])
 def test_client_forwards_attempts_to_base(factory: Callable[..., Any]) -> None:
     """``attempts`` 必须转发给基类：不转发就退化成基类默认的 3 次重试。"""
     transport = _FlakyTransport()
@@ -520,6 +522,16 @@ def test_client_forwards_attempts_to_base(factory: Callable[..., Any]) -> None:
         factory(transport, attempts=1).fetch("X")
 
     assert transport.calls == 1
+
+
+def test_exchange_client_forwards_attempts_to_base() -> None:
+    """卡 9-43：`attempts=1` 时主源只试 1 次；失败后**降级**到快照再试 1 次（合计 2 次往返）。"""
+    transport = _FlakyTransport()
+
+    with pytest.raises(DataSourceError):
+        ExchangeClient(transport, attempts=1).fetch("RB")
+
+    assert transport.calls == KLINE_PLUS_SNAPSHOT_CALLS
 
 
 @pytest.mark.parametrize("factory", [CftcClient, EastmoneyClient])

@@ -13,6 +13,7 @@ from structure_sentinel.services.sources.exchange import (
     ExchangeClient,
     exchange_secid,
     quote_from_payload,
+    quote_from_snapshot,
 )
 
 # 实测（2026-12-23，`113.hcm`）：日期, 开, 收, 高, 低, 量 —— 与新浪 `o,h,l,c` **不同序**
@@ -114,3 +115,85 @@ def test_exchange_client_passes_through_extra_sections() -> None:
 def test_exchange_markets_table_is_frozen() -> None:
     """三个交易所的市场号写死在表里：日后加交易所必须显式改这里。"""
     assert EXCHANGE_MARKETS == {"SHFE": "113", "DCE": "114", "CZCE": "115"}
+
+
+# ---------------------------------------------------------------- 降级源（push2 快照）
+
+HC_SNAPSHOT = {
+    "f43": 3120,
+    "f44": 3129,
+    "f45": 3106,
+    "f46": 3108,
+    "f58": "热卷主连",
+    "f59": 0,
+    "f161": 178929,
+}
+I_SNAPSHOT = {
+    "f43": 6215,
+    "f44": 6280,
+    "f45": 6160,
+    "f46": 6175,
+    "f58": "铁矿石主连",
+    "f59": 1,
+    "f161": 131287,
+}
+HC_LAST = 3120.0
+HC_SNAP_HIGH = 3129.0
+HC_SNAP_LOW = 3106.0
+HC_SNAP_VOLUME = 178929.0
+I_LAST = 621.5
+I_HIGH = 628.0
+I_LOW = 616.0
+
+
+def test_snapshot_scales_by_decimals() -> None:
+    """快照的价格是整数 + `f59` 小数位：`f59=1` 的铁矿石 6215 → 621.5（不缩放会差 10 倍）。"""
+    hot = quote_from_snapshot({"data": HC_SNAPSHOT})
+    iron = quote_from_snapshot({"data": I_SNAPSHOT})
+
+    assert (hot["last"], hot["high"], hot["low"]) == (
+        HC_LAST,
+        HC_SNAP_HIGH,
+        HC_SNAP_LOW,
+    )
+    assert (iron["last"], iron["high"], iron["low"]) == (I_LAST, I_HIGH, I_LOW)
+    assert iron["trade_date"] is None
+
+
+def test_snapshot_rejects_bad_fields() -> None:
+    """小数位非法 / 价格不是数 → 报错（不猜价格）。"""
+    with pytest.raises(DataSourceError, match=r"exchange\.snapshot\.f59 非法小数位"):
+        quote_from_snapshot({"data": {**HC_SNAPSHOT, "f59": "0"}})
+    with pytest.raises(DataSourceError, match=r"exchange\.snapshot\.f43 缺失或非数值"):
+        quote_from_snapshot({"data": {**HC_SNAPSHOT, "f43": None}})
+
+
+class _KlineDownTransport:
+    """`push2his` 一律断连、`push2` 快照正常 —— 复刻 2026-12-23 实测的限流现象。"""
+
+    def __init__(self, snapshot: Mapping[str, Any]) -> None:
+        self._snapshot = snapshot
+        self.urls: list[str] = []
+
+    def get_json(
+        self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
+    ) -> Mapping[str, Any]:
+        self.urls.append(url)
+        if "push2his" in url:
+            raise DataSourceError(
+                "网络请求失败：Server disconnected without sending a response."
+            )
+        return {"data": self._snapshot}
+
+
+def test_client_falls_back_to_snapshot_when_kline_is_throttled() -> None:
+    """日线源被限流时降级到 `push2` 快照（另一 host），报价仍然可用。"""
+    transport = _KlineDownTransport(HC_SNAPSHOT)
+
+    quote = ExchangeClient(transport, attempts=1).fetch("HC", exchange="SHFE")
+
+    assert quote["last"] == HC_LAST
+    assert quote["high"] == HC_SNAP_HIGH
+    assert quote["low"] == HC_SNAP_LOW
+    assert any("push2his" in url for url in transport.urls)
+    assert transport.urls[-1].startswith("https://push2.eastmoney.com/api/qt/stock/get")
