@@ -872,3 +872,30 @@ def test_dump_digest_state_pins_exact_text() -> None:
 )
 def test_parse_digest_state_rejects_bad_text(text: str) -> None:
     assert ed.parse_digest_state(text) is None
+
+
+# ---------------------------------------------- 卡 9-36 D-D4：batch57 复跑补的两处断言
+
+
+def test_join_separator_is_comma_space() -> None:
+    """`_join` 的分隔符必须是 `", "`（空 / 单元素看不出差别，两元素才钉得住）。"""
+    assert ed._join(["a", "b"]) == "a, b"
+    assert ed._join([]) == ed.DASH
+
+
+def test_name_list_is_untagged_by_default() -> None:
+    """`_name_list` 默认**不带**评级标签（`tagged=False`）；点名时才追加 `[RATING]`。"""
+    row = InstrumentRow(
+        instrument="btc",
+        asset_class="CRYPTO",
+        symbol="BTCUSDT",
+        decision="WAIT_CONFIRMATION",
+        direction="NONE",
+    )
+
+    untagged = ed._name_list((row,))
+    tagged = ed._name_list((row,), tagged=True)
+
+    assert untagged == "btc（CRYPTO · BTCUSDT）"
+    assert tagged.startswith(untagged)
+    assert tagged.endswith("]")

@@ -275,3 +275,31 @@ COST PANW CVX PG KO ORCL GE MRK HD BAC INTC UNH ANET PM NVS RTX TXN SHEL AZN TMO
   90 / 池覆盖 80）。
 - **顺带事项**：`monitor --digest` 的 slot 取时点（§7 的「顺带发现」）改由 **卡 9-38** 处理，不在本卡。
   概览层容量（9-32 §7）改由 **卡 9-37**（概览分批）处理，不在本卡。
+
+### 7.4 D-D4 变异复跑（2026-12-23，本机）
+
+- **`batch6` / `batch14`：survived = 0**（先删 `mutants/` 再跑：旧的 `mutants/tests/` 快照里
+  `test_every_json_file_has_golden` 仍断言 `missing == []`，而 9-36 已把 `data/instruments` 22 → 86
+  ⇒ 沙箱基线测试红、`mutmut run` 退回码 1。**那不是零幸存，是跑不起来**；清 `mutants/` 后两批都零幸存）
+- **`batch35`（us_stock）6 / `batch37` 6 / `batch39`（iv_history）8 / `batch40`（gex）2 /
+  `batch57`（email_digest）8 / `batch10b` 214**
+- 逐条判定（`mutmut show` diff 实证）：
+  - **等价体**：`us_stock._nth_sunday__mutmut_13`（`% 7` → `% 8`：`6 - weekday()` ∈ 0..6，取模结果相同）；
+    `us_stock._zone_of__mutmut_30`（删 `consumed_ratio=RATIO_MIN`：`LiquidationZone.consumed_ratio` 默认 `0.0`
+    且 `RATIO_MIN = 0.0`）；`gex._expiry_of__mutmut_15`（`digits[4:6]` → `digits[4:7]`：入参是 6 位 `YYMMDD`）；
+    `iv_history._read_history__mutmut_5` / `_write_history__mutmut_25`（`"utf-8"` → `"UTF-8"`，codec 名大小写不敏感）；
+    `iv_history._write_history__mutmut_9`（`ensure_ascii=False` → `None`，两者都 falsy）；
+    `email_digest._card__mutmut_30`（`append(f"- 错误：…")` → `append(None)`：9-36 D-D3 之后 ERROR 行
+    不再进 `_card`，已折叠成一行摘要 ⇒ 不可达）；`email_digest._name_list__mutmut_1`（默认 `tagged=False` → `True`：
+    调用方都显式传 `tagged=`，默认值不可观测）
+  - **真缺口 → 已补断言（不改产品代码）**：
+    `email_digest._join__mutmut_4`（分隔符 `", "` → `"XX, XX"`，原用例只喂 0/1 个元素）→ 新增
+    `test_join_separator_is_comma_space`；`email_digest._name_list__mutmut_7/9`（`tagged` 失效 / 未打标签时回
+    `"XXXX"`）→ 新增 `test_name_list_is_untagged_by_default`（`tagged=False` 无后缀、`tagged=True` 以 `]` 结尾）
+  - **平台相关（记等价）**：`iv_history._read_history__mutmut_3`（`encoding="utf-8"` → `None`）、
+    `_write_history__mutmut_11/12/17/19`（`ensure_ascii=False` 被去掉/改 `True`、`write_text` 的 `encoding` 去掉）——
+    在 POSIX(UTF-8) 下与 `utf-8` 等价，只有「Windows 非 UTF-8 代码页 + 含非 ASCII 样本」才可区分；
+    CI 是 ubuntu ⇒ 记等价。**若要连 Windows 一起钉住，补一条含中文样本的用例即可**
+  - **本轮未分类（挂账）**：`us_stock._fetch_daily_bars__mutmut_37`、`_fragility__mutmut_5`、
+    `fetch_engine_input__mutmut_58/59`、`http.HttpxTransport.__init____mutmut_3`（`mutants/` 被后续批次覆盖，
+    diff 取不到）；**`batch10b` 的 214 个**（规模大，需单独一轮逐条看）
