@@ -233,7 +233,7 @@ class CommodityAdapter:
         """取行情/席位/规则/日线并翻译成引擎输入（卡 9-13 增补日线 bars 与 L3.6 fragility）。"""
         transport = self._transport or HttpxTransport()
         quote = self._quote()
-        seats = self._seats(transport)
+        seats = self._seats(transport, quote)
         bars = self._bars(transport)
         price = require_number(quote, "last", "exchange")
         return EngineInput(
@@ -300,7 +300,11 @@ class CommodityAdapter:
         )
 
     def rules(self) -> Mapping[str, Any]:
-        """交易所规则段（卡 9-43 D1/A）：**本地规格表**为准；行情源若附带 ``rules`` 则覆盖（兼容探测源）。"""
+        """交易所规则段（卡 9-43 D1/A）：**本地规格表**为准；行情源若附带 ``rules`` 则覆盖（兼容探测源）。
+
+        `main_contract`（主力合约）由新浪全合约按持仓量最大派生（卡 9-43）；取不到就留空
+        （`main_contract()` 会显式报错，不猜月份）。
+        """
         if self._rules is None:
             provided = self._quote().get("rules")
             merged: dict[str, Any] = dict(
@@ -309,8 +313,22 @@ class CommodityAdapter:
             if isinstance(provided, Mapping):
                 merged.update(provided)
             merged.setdefault("is_holiday_eve", False)
+            merged.update(self._main_contract_rule())
             self._rules = merged
         return self._rules
+
+    def _main_contract_rule(self) -> Mapping[str, Any]:
+        """主力合约一段（``{"main_contract": "RB2705"}``）；取不到 → ``{}``（不阻断其余规则）。"""
+        try:
+            contract = EastmoneyClient(
+                self._transport or HttpxTransport(),
+                attempts=ATTEMPTS,
+                cache_ttl_s=CACHE_TTL_S,
+            ).main_contract(self._params.symbol)
+        except DataSourceError as exc:
+            _LOGGER.warning("主力合约不可用（%s）：%s", self._params.symbol, exc)
+            return {}
+        return {"main_contract": contract}
 
     def holiday_eve(self) -> bool:
         """是否节前夜盘关闭日。"""
@@ -344,14 +362,19 @@ class CommodityAdapter:
             cache_ttl_s=CACHE_TTL_S,
         ).fetch(self._params.symbol, exchange=self._params.exchange)
 
-    def _seats(self, transport: HttpTransport) -> Mapping[str, Any]:
-        """席位（龙虎榜）：取不到就**降级为无席位**（卡 9-43 D5）——记 ``{}``，不填 0 冒充。"""
+    def _seats(
+        self, transport: HttpTransport, quote: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        """席位（龙虎榜）：取不到就**降级为无席位**（卡 9-43 D5）——记 ``{}``，不填 0 冒充。
+
+        真实源（新浪）要「主力合约 + 交易日」：交易日取行情的 `trade_date`（快照源无日期 → 自动降级）。
+        """
         try:
             return EastmoneyClient(
                 transport,
                 attempts=ATTEMPTS,
                 cache_ttl_s=CACHE_TTL_S,
-            ).fetch(self._params.symbol)
+            ).fetch(self._params.symbol, trade_date=quote.get("trade_date"))
         except DataSourceError as exc:
             _LOGGER.warning("期货席位不可用，L4 席位项本轮降级为缺：%s", exc)
             return {}

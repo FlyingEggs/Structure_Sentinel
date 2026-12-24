@@ -49,14 +49,62 @@ from structure_sentinel.services.adapters.metal import (
 from structure_sentinel.services.sources import DataSourceError
 from structure_sentinel.services.sources.cftc import DEFAULT_BASE_URL as CFTC_URL
 from structure_sentinel.services.sources.cftc import CftcClient
-from structure_sentinel.services.sources.eastmoney import DEFAULT_BASE_URL as EM_URL
-from structure_sentinel.services.sources.eastmoney import EastmoneyClient
 from structure_sentinel.services.sources.exchange import DEFAULT_BASE_URL as EX_URL
 from structure_sentinel.services.sources.exchange import ExchangeClient
 
 FIXED_NOW = datetime(2026, 1, 6, 2, 0, tzinfo=timezone.utc)
 QUOTE_FRAGMENT = "/api/qt/stock/kline/get"
 SEATS_FRAGMENT = "/futures/seats"
+# 卡 9-43：席位真源 = 新浪全合约（主力合约派生）+ 持仓页 HTML
+POSITIONS_FRAGMENT = "vFutures_Positions_cjcc.php"
+SINA_CONTRACTS: list[dict[str, str]] = [
+    {
+        "symbol": "RB2605",
+        "name": "螺纹钢2605",
+        "exchange": "shfe",
+        "trade": "3450.000",
+        "high": "3520.000",
+        "low": "3380.000",
+        "position": "1500000",
+        "volume": "300000",
+        "tradedate": "2026-01-05",
+    },
+]
+
+
+def _seats_html(payload: Mapping[str, Any] | None) -> str:
+    """旧席位载荷 → 新浪持仓页 HTML（保持既有断言数值不变）。"""
+    data = payload.get("data") if isinstance(payload, Mapping) else None
+    rows = data.get("seats") if isinstance(data, Mapping) else None
+    items = (
+        [row for row in rows if isinstance(row, Mapping)]
+        if isinstance(rows, list)
+        else []
+    )
+    longs = "".join(
+        f"<tr><td>{index}</td><td> {row.get('name', '会员')} </td><td>10000</td>"
+        f"<td>{row.get('net_long_change', 0)}</td></tr>"
+        for index, row in enumerate(items, start=1)
+    )
+    shorts = "".join(
+        f"<tr><td>{index}</td><td> {row.get('name', '会员')} </td><td>10000</td>"
+        f"<td>{row.get('net_short_change', 0)}</td></tr>"
+        for index, row in enumerate(items, start=1)
+    )
+    head = (
+        "<tr><th>名次</th><th>会员简称</th><th class='number'>{side}</th>"
+        "<th class='number'>比上交易增减</th></tr>"
+    )
+    return (
+        "<html><body>"
+        f"<table>{head.format(side='成交量')}<tr><td>1</td><td> 东证期货 </td>"
+        "<td>10000</td><td>-8118</td></tr></table>"
+        f"<table>{head.format(side='多单持仓')}{longs}</table>"
+        f"<table>{head.format(side='空单持仓')}{shorts}</table>"
+        "</body></html>"
+    )
+
+
 CFTC_FRAGMENT = "/cftc/positions"
 ETF_FRAGMENT = "/etf/flows"
 PRICE_GOLD = 2680.0
@@ -82,10 +130,18 @@ class _Transport:
                 return payload
         raise DataSourceError(f"未预期的地址：{url}")
 
+    def get_json_value(
+        self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
+    ) -> Any:
+        """卡 9-43：新浪「全合约」数组端口（主力合约派生用）。"""
+        return SINA_CONTRACTS
+
     def get_text(
         self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
     ) -> str:
-        """卡 9-13：商品适配器会取新浪期货日线；这里回一根就够（本文件不校验 bars）。"""
+        """卡 9-13/9-43：商品适配器会取新浪日线；席位走持仓页 HTML（按 URL 分派）。"""
+        if POSITIONS_FRAGMENT in url:
+            return _seats_html(self._payloads.get(SEATS_FRAGMENT))
         return (
             'var _RB0=([{"d": "2026-01-05", "o": "1", "h": "2", '
             '"l": "0.5", "c": "1.5", "v": "10", "p": "20"}]);'
@@ -301,7 +357,6 @@ class _Recorder:
     ("factory", "default_url", "path", "section"),
     [
         (CftcClient, CFTC_URL, "/cftc/positions", "cftc"),
-        (EastmoneyClient, EM_URL, "/futures/seats", "eastmoney"),
     ],
 )
 def test_client_wiring(
@@ -355,7 +410,6 @@ def test_client_returns_data_section() -> None:
     ("factory", "section"),
     [
         (CftcClient, "cftc"),
-        (EastmoneyClient, "eastmoney"),
         (ExchangeClient, "exchange"),
     ],
 )
@@ -513,7 +567,7 @@ REPEAT_CALLS = 2
 KLINE_PLUS_SNAPSHOT_CALLS = 2
 
 
-@pytest.mark.parametrize("factory", [CftcClient, EastmoneyClient])
+@pytest.mark.parametrize("factory", [CftcClient])
 def test_client_forwards_attempts_to_base(factory: Callable[..., Any]) -> None:
     """``attempts`` 必须转发给基类：不转发就退化成基类默认的 3 次重试。"""
     transport = _FlakyTransport()
@@ -534,7 +588,7 @@ def test_exchange_client_forwards_attempts_to_base() -> None:
     assert transport.calls == KLINE_PLUS_SNAPSHOT_CALLS
 
 
-@pytest.mark.parametrize("factory", [CftcClient, EastmoneyClient])
+@pytest.mark.parametrize("factory", [CftcClient])
 def test_client_forwards_cache_ttl_to_base(factory: Callable[..., Any]) -> None:
     """``cache_ttl_s`` 必须转发给基类：不转发就没有缓存（同参请求打两次网络）。"""
     transport = _Recorder()
