@@ -197,3 +197,59 @@ def test_client_falls_back_to_snapshot_when_kline_is_throttled() -> None:
     assert quote["low"] == HC_SNAP_LOW
     assert any("push2his" in url for url in transport.urls)
     assert transport.urls[-1].startswith("https://push2.eastmoney.com/api/qt/stock/get")
+
+
+SINA_JSONP = (
+    "/*<script>location.href='//sina.com';</script>*/\n"
+    'var _HC0=([{"d":"2026-12-23","o":"3108.000","h":"3129.000","l":"3106.000",'
+    '"c":"3120.000","v":"414560","p":"178929"}]);'
+)
+
+
+class _SinaOnlyTransport:
+    """东财两源都断连、只有新浪 JSONP 正常（2026-12-23 实测限流场景）。"""
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+        self.json_urls: list[str] = []
+        self.text_urls: list[str] = []
+
+    def get_json(
+        self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
+    ) -> Mapping[str, Any]:
+        self.json_urls.append(url)
+        raise DataSourceError(
+            "网络请求失败：Server disconnected without sending a response."
+        )
+
+    def get_text(
+        self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
+    ) -> str:
+        self.text_urls.append(url)
+        return self._text
+
+
+def test_client_falls_back_to_sina_when_eastmoney_is_blocked() -> None:
+    """东财两级都失败时用**新浪日线**（第三级）兜底：字段是 `d/o/h/l/c/v`（收在 c）。"""
+    transport = _SinaOnlyTransport(SINA_JSONP)
+
+    quote = ExchangeClient(transport, attempts=1).fetch("HC", exchange="SHFE")
+
+    assert quote["last"] == HC_LAST
+    assert quote["high"] == HC_SNAP_HIGH
+    assert quote["low"] == HC_SNAP_LOW
+    assert quote["trade_date"] == "2026-12-23"
+    assert any("eastmoney" in url for url in transport.json_urls)
+    assert transport.text_urls and "sina" in transport.text_urls[-1]
+
+
+def test_client_reports_all_three_sources_when_everything_fails() -> None:
+    """三级全失败 → 一条汇总错误（含每级源名，便于定位），不编造价格。"""
+    with pytest.raises(DataSourceError) as error:
+        ExchangeClient(_Recorder({"data": None}), attempts=1).fetch("HC")
+
+    message = str(error.value)
+    assert "exchange 全部行情源失败" in message
+    assert "push2his:" in message
+    assert "push2:" in message
+    assert "sina:" in message

@@ -13,12 +13,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any
+from collections.abc import Callable, Mapping
+from typing import Any, cast
 
 from structure_sentinel.services.sources import DataSourceError
 from structure_sentinel.services.sources.base import DataSourceBase
-from structure_sentinel.services.sources.http import HttpTransport
+from structure_sentinel.services.sources.http import HttpTextTransport, HttpTransport
+from structure_sentinel.services.sources.sina_futures import SinaFuturesClient
 
 DEFAULT_BASE_URL = "https://push2his.eastmoney.com"
 KLINE_PATH = "/api/qt/stock/kline/get"
@@ -42,6 +43,11 @@ ACCEPT_JSON = {
     "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
 }
 WHERE = "exchange"
+# 三级源的日志/错误标签（卡 9-43）
+KLINE_SOURCE = "push2his"
+SNAPSHOT_SOURCE = "push2"
+SINA_SOURCE = "sina"
+SINA_LAST_ROWS = 1
 DEFAULT_EXCHANGE = "SHFE"
 EXCHANGE_MARKETS: dict[str, str] = {"SHFE": "113", "DCE": "114", "CZCE": "115"}
 MAIN_CONTRACT_SUFFIX = "m"
@@ -100,23 +106,42 @@ class ExchangeClient(DataSourceBase):
     ) -> Mapping[str, Any]:
         """取回某品种主连的**最近一根日线**（``trade_date/open/last/high/low/volume/name``）。
 
-        主源 = ``push2his`` 日线。实测（2026-12-23）该端点会周期性 ``Server disconnected``（同一 URL
-        裸 httpx 也会，属对端限流）⇒ **降级**到 ``push2`` 快照（另一个 host，字段 ``f43/f44/f45/f46/f161``，
-        按 ``f59`` 小数位缩放）。两个源都失败 → 抛出（不编造价格）。
+        三级源，**逐级降级**（实测 2026-12-23：东财对本机 IP 限流时 ``push2his`` 与 ``push2`` 都会
+        ``Server disconnected``）：① ``push2his`` 日线；② ``push2`` 快照（按 ``f59`` 小数位缩放）；
+        ③ **新浪期货日线**（另一家，复用 `SinaFuturesClient` 的 JSONP 解析）。全部失败 → 抛出（不编造价格）。
         """
-        return self._from_kline(symbol, exchange) or self._from_snapshot(
-            symbol, exchange
-        )
+        failures: list[str] = []
+        for name, source in (
+            (KLINE_SOURCE, self._from_kline),
+            (SNAPSHOT_SOURCE, self._from_snapshot),
+            (SINA_SOURCE, self._from_sina),
+        ):
+            quote = self._attempt(name, source, symbol, exchange, failures)
+            if quote is not None:
+                return quote
+        raise DataSourceError(f"{WHERE} 全部行情源失败（{' / '.join(failures)}）")
 
-    def _from_kline(self, symbol: str, exchange: str) -> Mapping[str, Any] | None:
+    def _attempt(
+        self,
+        name: str,
+        source: Callable[[str, str], Mapping[str, Any]],
+        symbol: str,
+        exchange: str,
+        failures: list[str],
+    ) -> Mapping[str, Any] | None:
+        """跑一级源：成功返回报价，失败把「源名 + 原因」记进 ``failures`` 并返回 ``None``。"""
         try:
-            payload = self.get_json(
-                f"{self._base_url}{KLINE_PATH}",
-                params=_kline_params(exchange, symbol),
-                headers=dict(ACCEPT_JSON),
-            )
-        except DataSourceError:
+            return source(symbol, exchange)
+        except DataSourceError as exc:
+            failures.append(f"{name}: {exc}")
             return None
+
+    def _from_kline(self, symbol: str, exchange: str) -> Mapping[str, Any]:
+        payload = self.get_json(
+            f"{self._base_url}{KLINE_PATH}",
+            params=_kline_params(exchange, symbol),
+            headers=dict(ACCEPT_JSON),
+        )
         return quote_from_payload(payload)
 
     def _from_snapshot(self, symbol: str, exchange: str) -> Mapping[str, Any]:
@@ -126,6 +151,24 @@ class ExchangeClient(DataSourceBase):
             headers=dict(ACCEPT_JSON),
         )
         return quote_from_snapshot(payload)
+
+    def _from_sina(self, symbol: str, _exchange: str) -> Mapping[str, Any]:
+        """第三级：新浪期货日线（JSONP）。传输没有 ``get_text`` → 直接失败，交给上层汇总。"""
+        if not hasattr(self._transport, "get_text"):
+            raise DataSourceError(f"{WHERE}.sina 传输不支持 get_text")
+        rows = SinaFuturesClient(
+            cast(HttpTextTransport, self._transport)
+        ).fetch_daily_bars(symbol, SINA_LAST_ROWS)
+        row = rows[-1]
+        return {
+            "name": None,
+            "trade_date": row.date,
+            "open": row.open,
+            "last": row.close,
+            "high": row.high,
+            "low": row.low,
+            "volume": row.volume,
+        }
 
 
 def _kline_params(exchange: str, symbol: str) -> dict[str, str]:

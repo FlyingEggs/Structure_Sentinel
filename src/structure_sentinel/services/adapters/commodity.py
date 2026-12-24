@@ -418,8 +418,13 @@ def _multiplier(instrument: str) -> float:
 
 
 def _capital(*, quote: Mapping[str, Any], seats: Mapping[str, Any]) -> CapitalFlow:
-    """资金面：展期收益/期限结构/席位净多/一致度/主动买盘/放量。"""
-    term = as_mapping(quote.get("term_structure"), "exchange.term_structure")
+    """资金面：展期收益/期限结构/席位净多/一致度/主动买盘/放量。
+
+    卡 9-43 方案 A：真实源**不给** `term_structure` ⇒ 整段缺省按 `{}`（`roll_yield=None`、`term_structure=None`）；
+    显式传 `None` 仍按旧口径报错（`_mutated(term=None)` 的用例保持有效）。
+    """
+    raw_term = quote.get("term_structure", {})
+    term = as_mapping(raw_term, "exchange.term_structure")
     net_long, net_short, _ = _seat_totals(seats)
     has_seats = bool(seats.get("seats"))
     return CapitalFlow(

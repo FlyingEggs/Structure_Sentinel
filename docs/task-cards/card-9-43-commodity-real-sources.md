@@ -160,6 +160,30 @@ FAIL https://exchange.example.test/futures/quote -> DataSourceError: 网络请�
   下一手（若限流持续）：把**新浪日线**（`stock2.finance.sina.com.cn`，今日多次实测 200 且新鲜）提为
   主源或第三级（需 `HttpTextTransport` 走 JSONP，`HttpxTransport` 具备 `get_text`）。
 
+### 7.5 第三级源（新浪日线）与 4 商品真网跑通（2026-12-23 第四轮）
+
+- `exchange.py`：`fetch()` 改为**三级降级** —— ①`push2his` 日线 → ②`push2` 快照（`f59` 缩放）→
+  ③**新浪期货日线**（复用 `SinaFuturesClient`，JSONP，字段 `d/o/h/l/c/v`）；三级全失败给一条汇总错误
+  （含每级源名，便于定位），不编造价格。
+- `commodity.py::_capital`：真实源**不给** `term_structure` ⇒ **整段缺省按 `{}`**（`roll_yield=None`、
+  `term_structure=None`）；显式传 `None` 仍报错（旧用例保持有效）。
+- 测试：`tests/test_sources_exchange.py` +2（`test_client_falls_back_to_sina_when_eastmoney_is_blocked`、
+  `test_client_reports_all_three_sources_when_everything_fails`）。
+- **真网读数（`--instruments hot_rolled_coil,silver,iron_ore,methanol --workers 1`）**：
+
+  | instrument | tier | decision | no_trade_reason | data_gaps | 评级 |
+  |---|---|---|---|---|---|
+  | hot_rolled_coil | NO_TRADE | NO_TRADE | `DATA_QUALITY_BELOW_GATE` | `macro, events, capital` | MEDIUM |
+  | silver | NO_TRADE | NO_TRADE | 同上 | 同上 | MEDIUM |
+  | iron_ore | NO_TRADE | NO_TRADE | 同上 | 同上 | MEDIUM |
+  | methanol | NO_TRADE | NO_TRADE | 同上 | 同上 | MEDIUM |
+
+  ⇒ **4 个商品从「ERROR（占位域名/断连）」变成「有报价、走完闸门、如实 NO_TRADE」**；
+  `capital` 仍缺是因为**席位源还没接**（9-43 D5 允许降级），`macro/events` 缺是无 FRED key。
+  评级 MEDIUM 而不是 N/A —— 说明 9-42 的 ERROR 短路只在真 ERROR 触发（没有误伤）。
+- **仍待办（卡保持 🚧）**：① 席位（`sina_positions` 需主力合约 + 日期：用 `sina_contracts` 按持仓量最大派生）；
+  ② `main_contract()` 现在必然报错（规格表里没有月份合约）；③ 仓位层要用 `tick_size` 才能算手数（当前 `NO_TRADE`，尚未触及）。
+
 ## 8. 修订记录
 
 - 2026-12-23 立项：根因追踪（`exchange.example.test` 占位）＋替代源实测（东财 push2his / SHFE 日行情 200）。
