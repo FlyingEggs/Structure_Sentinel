@@ -38,15 +38,15 @@
 
 ## 2. 修改范围 (In-Scope)
 
-- [x] `src/structure_sentinel/services/sources/exchange.py`：健康记忆 + 退避重试 + `SOURCE_ORDER` + `quote["source"]`
-- [x] `src/structure_sentinel/services/adapters/commodity.py`：`notes` 里追加 `bars_source=<source>`（只加 notes）
-- [x] `src/structure_sentinel/app/decision.py`：把适配器的 `notes()` 并进 `DecisionView.notes`（**实现期补**：
+- [ ] `src/structure_sentinel/services/sources/exchange.py`：健康记忆 + 退避重试 + `SOURCE_ORDER` + `quote["source"]`
+- [ ] `src/structure_sentinel/services/adapters/commodity.py`：`notes` 里追加 `bars_source=<source>`（只加 notes）
+- [ ] `src/structure_sentinel/app/decision.py`：把适配器的 `notes()` 并进 `DecisionView.notes`（**实现期补**：
       行 `notes` 只有这一条通路，见 §8 修订 2）
-- [x] `tests/test_sources_exchange.py`：熔断/半开、限流重试 vs 结构错不重试、顺序可配置、source 标注
-- [x] `tests/test_adapters_commodity.py`：`notes` 含 `bars_source=…`
-- [x] `tests/test_decision.py`：适配器 `notes()` 并入视图备注（**实现期补**）
-- [x] `tests/conftest.py`：熔断记忆逐用例清零 + `DEFAULT_SLEEPER` 静音 + env 隔离名单加一项（**实现期补**）
-- [x] 文档：本卡 + 证据 + README；样例 `docs/reports/card-9-46-source-health-sample.md`
+- [ ] `tests/test_sources_exchange.py`：熔断/半开、限流重试 vs 结构错不重试、顺序可配置、source 标注
+- [ ] `tests/test_adapters_commodity.py`：`notes` 含 `bars_source=…`
+- [ ] `tests/test_decision.py`：适配器 `notes()` 并入视图备注（**实现期补**）
+- [ ] `tests/conftest.py`：熔断记忆逐用例清零 + `DEFAULT_SLEEPER` 静音 + env 隔离名单加一项（**实现期补**）
+- [ ] 文档：本卡 + 证据 + README；样例 `docs/reports/card-9-46-source-health-sample.md`
 
 ## 3. 非任务范围 (Out-of-Scope) — 绝对不要碰
 

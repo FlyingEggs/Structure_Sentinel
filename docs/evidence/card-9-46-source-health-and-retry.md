@@ -2,7 +2,7 @@
 # 证据 · card-9-46-source-health-and-retry
 
 - card: docs/task-cards/card-9-46-source-health-and-retry.md
-- card_sha256: d7f0bdbb26d308ec5b6296c843dce994806a3602e70d092ce9080f41aba6d128
+- card_sha256: f95e0f72edff1a02fc556c0d2e2319fb90fea62a9216b73b600ce83e7f9c31c9
 - tool_version: 1
 - result: pass
 
@@ -16,7 +16,7 @@
 | 6 | quote 带 `source`、行 `notes` 有 `bars_source=` | `uv run pytest tests/test_sources_exchange.py tests/test_adapters_commodity.py -q --no-cov -k source_is_declared` | 0 | pass | 9ee9203ef08eee18 |
 | 7 | 引擎 / 阈值 / 闸门 / 依赖零改动 | `git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/services/evidence.py src/structure_sentinel/services/thresholds.py src/structure_sentinel/execution/risk_gate.py pyproject.toml uv.lock` | 0 | pass | e3b0c44298fc1c14 |
 | 8 | Lint 0 error | `uv run ruff check .` | 0 | pass | f0d0b1081d9d3ebb |
-| 9 | 格式检查通过 | `uv run ruff format --check .` | 0 | pass | 8f7cd5ee04b7b703 |
+| 9 | 格式检查通过 | `uv run ruff format --check .` | 0 | pass | c334313e0a0d116f |
 | 10 | 类型检查通过 | `uv run mypy .` | 0 | pass | 0802f772f5c63f0d |
 | 11 | 分层契约 0 broken | `uv run lint-imports` | 0 | pass | 8b161b7c7197344b |
 | 12 | 全量测试通过（分支覆盖 ≥97%） | `uv run pytest -q` | 0 | pass | 9ee9203ef08eee18 |
@@ -76,8 +76,8 @@
 
 ### 9. 格式检查通过
 - exit: 0
-- sha256: 8f7cd5ee04b7b703b96e6d69197706cf08864a862bc2c2acf2304af33892ebfc
-- 542 files already formatted
+- sha256: c334313e0a0d116fb264cd7afd61ad9fdaad4f0b45dc5c7397d01116f2a748fa
+- 543 files already formatted
 
 ### 10. 类型检查通过
 - exit: 0
