@@ -21,9 +21,13 @@ from structure_sentinel.services.sources.exchange import (
     SOURCE_ORDER_ENV,
     ExchangeClient,
     SourceHealth,
+    breaker_available,
     exchange_secid,
+    pauses,
     quote_from_payload,
     quote_from_snapshot,
+    record_source_failure,
+    record_source_success,
     resolve_source_order,
     source_health,
 )
@@ -523,3 +527,36 @@ def test_constructor_order_overrides_environment(
         _Recorder(KLINE_PAYLOAD), attempts=1, source_order=("bogus",)
     ).fetch("HC", exchange="SHFE")
     assert fallback["source"] == KLINE_SOURCE
+
+
+# ---------------------------------------------------------------- 卡 9-47：熔断/退避 helper
+
+
+def test_health_helpers_are_usable_by_other_sources() -> None:
+    """卡 9-47：熔断记忆与退避刻度提到模块级 —— 任意源名（如 ``binance:PAXGUSDT``）共用一份。"""
+    clock = _Clock()
+    name = "binance:PAXGUSDT"
+
+    assert breaker_available(name, clock.now) is True
+    record_source_failure(name, clock.now)
+    assert breaker_available(name, clock.now) is True  # 未到阈值，仍在试
+    record_source_failure(name, clock.now)
+    assert breaker_available(name, clock.now) is False  # 连续 2 次 → 熔断
+    assert breaker_available(name, clock.now + OPEN_SECONDS) is True  # 到点半开
+
+    record_source_success(name)
+    assert source_health(name) == SourceHealth()
+
+
+@pytest.mark.parametrize(
+    ("tries", "expected"),
+    [
+        (1, ()),
+        (2, (BACKOFF_S[0],)),
+        (3, BACKOFF_S),
+        (4, (*BACKOFF_S, BACKOFF_S[-1])),
+    ],
+)
+def test_pauses_scales_with_tries(tries: int, expected: tuple[float, ...]) -> None:
+    """``pauses`` 是公开的退避刻度：超出 ``BACKOFF_S`` 长度沿用末档（不退化成 0 秒狂打）。"""
+    assert pauses(tries) == expected

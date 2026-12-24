@@ -11,6 +11,12 @@
 - **诚实标注**：每份报价带 ``source``（``push2his`` / ``push2`` / ``sina``），见 ``fetch``。
 - **顺序可配**：默认 ``SOURCE_ORDER``；只有 ``SENTINEL_EXCHANGE_SOURCE_ORDER`` 能改主源（D5）。
 
+卡 9-47 追加（**只抽公共 helper，三级口径与字段序一字未动**）：熔断记忆与退避刻度原本只在
+``ExchangeClient`` 里，金属报价源（``binance:PAXGUSDT``）要复用同一份 ``_SOURCE_HEALTH`` ⇒ 把
+``breaker_available`` / ``record_source_failure`` / ``record_source_success`` / ``pauses``
+提到模块级，``ExchangeClient`` 改为委托。阈值（``FAIL_THRESHOLD`` / ``OPEN_SECONDS`` /
+``BACKOFF_S``）仍然只有这一处。
+
 口径（本机实测 2026-12-23）：
 
 - 请求：``GET https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=113.hcm&klt=101&fqt=0&lmt=1…``；
@@ -129,6 +135,29 @@ def reset_source_health() -> None:
     _SOURCE_HEALTH.clear()
 
 
+def breaker_available(name: str, now: float) -> bool:
+    """该源现在能不能试（卡 9-46 D1）：熔断中 → False；到点自动半开（只试一次）。
+
+    卡 9-47：提到模块级 —— 非东财系的报价源（金属的 ``binance:PAXGUSDT``）也用这一份
+    ``_SOURCE_HEALTH``，阈值与时长仍然只有一处（D3 不放宽）。
+    """
+    open_until = source_health(name).open_until
+    return open_until is None or now >= open_until
+
+
+def record_source_failure(name: str, now: float) -> None:
+    """记一次源级失败：连续 ``FAIL_THRESHOLD`` 次 → 熔断 ``OPEN_SECONDS`` 秒（半开失败会重新上锁）。"""
+    health = source_health(name)
+    failures = health.failures + 1
+    open_until = now + OPEN_SECONDS if failures >= FAIL_THRESHOLD else health.open_until
+    _SOURCE_HEALTH[name] = replace(health, failures=failures, open_until=open_until)
+
+
+def record_source_success(name: str) -> None:
+    """成功即清零（半开探测成功 → 恢复；健康源的连续计数也归零）。"""
+    _SOURCE_HEALTH[name] = SourceHealth()
+
+
 def _known_order(names: Sequence[str]) -> tuple[str, ...]:
     """只留已知源名并去重（保持原顺序）。"""
     return tuple(dict.fromkeys(name for name in names if name in SOURCE_ORDER))
@@ -154,8 +183,11 @@ def resolve_source_order(env: Mapping[str, str] | None = None) -> tuple[str, ...
     return known
 
 
-def _pauses(tries: int) -> tuple[float, ...]:
-    """总尝试 ``tries`` 次时，每次重试前的等待（刻度取 ``BACKOFF_S``，超出沿用末档）。"""
+def pauses(tries: int) -> tuple[float, ...]:
+    """总尝试 ``tries`` 次时，每次重试前的等待（刻度取 ``BACKOFF_S``，超出沿用末档）。
+
+    卡 9-47：由 ``_pauses`` 提为公开 helper —— 金属报价源复用同一套退避刻度。
+    """
     if tries <= SINGLE_ATTEMPT:
         return ()
     last = BACKOFF_S[-1]
@@ -269,7 +301,7 @@ class ExchangeClient(DataSourceBase):
         """限流/断连 → 退避重试；响应结构错 → 立刻收手去降级（D2：源变了，重试只是浪费）。"""
         source = self._source(name)
         quote, error = self._try_once(source, symbol, exchange)
-        for wait in _pauses(self._tries):
+        for wait in pauses(self._tries):
             if not isinstance(error, _RetryableError):
                 return quote, error
             self._sleeper(wait)
@@ -297,25 +329,15 @@ class ExchangeClient(DataSourceBase):
 
     def _available(self, name: str) -> bool:
         """该源现在能不能试：熔断中（未到半开时刻）→ False；到点自动半开（只试一次）。"""
-        open_until = source_health(name).open_until
-        if open_until is None:
-            return True
-        return self._monotonic() >= open_until
+        return breaker_available(name, self._monotonic())
 
     def _record_failure(self, name: str) -> None:
-        """记一次源级失败：连续 ``FAIL_THRESHOLD`` 次 → 熔断 ``OPEN_SECONDS`` 秒（半开失败会重新上锁）。"""
-        health = source_health(name)
-        failures = health.failures + 1
-        open_until = (
-            self._monotonic() + OPEN_SECONDS
-            if failures >= FAIL_THRESHOLD
-            else health.open_until
-        )
-        _SOURCE_HEALTH[name] = replace(health, failures=failures, open_until=open_until)
+        """记一次源级失败（委托模块级 helper ⇒ 熔断记忆全进程只有一份，卡 9-47）。"""
+        record_source_failure(name, self._monotonic())
 
     def _record_success(self, name: str) -> None:
-        """成功即清零（半开探测成功 → 恢复；健康源的连续计数也归零）。"""
-        _SOURCE_HEALTH[name] = SourceHealth()
+        """成功即清零（委托模块级 helper）。"""
+        record_source_success(name)
 
     def _get_json(self, url: str, *, params: Mapping[str, str]) -> Mapping[str, Any]:
         """打传输层：失败（限流/断连/SSL）标成可重试；结构错不经过这里（D2）。"""
@@ -463,9 +485,13 @@ __all__ = [
     "SOURCE_ORDER_ENV",
     "ExchangeClient",
     "SourceHealth",
+    "breaker_available",
     "exchange_secid",
+    "pauses",
     "quote_from_payload",
     "quote_from_snapshot",
+    "record_source_failure",
+    "record_source_success",
     "reset_source_health",
     "resolve_source_order",
     "source_health",
