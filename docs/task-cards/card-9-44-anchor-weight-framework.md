@@ -1,6 +1,6 @@
 # 卡 9-44 · 四类资产定价锚点：共享骨架 + 品类「秩」权重表 + 可观测动态校准
 
-- **状态**：📝 待批准（2026-12-23 用户提供框架设计与三处外网核实修正）
+- **状态**：🚧 进行中（2026-12-23 用户批准「1批准，要并入。2加上」：**D 段 CI 守卫并入本卡** + 加**回测诚实性门槛**）
 - **前置**：7-3 / 7-4（L3.5 与 L3.6）、8-6（fuel type 契约）、**8-7（Gamma regime + 基本面锚 `services/anchor.py`）**、
   9-39 / 9-40（证据完整度与折扣：本卡的「缺锚」沿用同一 `evidence` 口径）、9-41 / 9-43（L4 数据侧）
 - **预估**：2–3d（分三段，见 §2）
@@ -44,7 +44,9 @@ GEX 与标普 500 日度回报**显著正相关**（Linköping 2025；IMF：负 
 - [ ] B 段：`engine/layers/trend.py` / `fragility.py` / `capital`（L4 在 `engine/pipeline.py` 组装）/
       `services/odds.py` 只读「秩最高锚」；`engine/pipeline.py` 的 `reasoning` 增 `layer_*_anchor_primary`
 - [ ] C 段：动态校准三条规则（`services/anchor_calibration.py`）+ 可观测阈值（基差年化、GRAM 动量分位、曲线形态）
-- [ ] D 段（可选，需另批）：**新增 CI 守卫** `scripts/anchor_table_guard.py`（见 §5 三条 CI 约束）
+- [ ] D 段（**2026-12-23 用户批准并入本卡**）：新增 CI 守卫 `scripts/anchor_table_guard.py`
+      + `tests/test_anchor_table_guard.py`：① 表里禁品种名（只允许品类标识）② 秩必须是序数/有序列表、
+      禁浮点权重 ③ 阈值必须是可观测观测量 ④ `engine/**` 无 `asset_class ==`
 - [ ] 文档：本卡 + 证据 + README；样例 `docs/reports/card-9-44-anchor-table-sample.md`
 
 ## 3. 非任务范围 (Out-of-Scope) — 绝对不要碰
@@ -71,6 +73,10 @@ GEX 与标普 500 日度回报**显著正相关**（Linköping 2025；IMF：负 
 - **D6｜三处修正写进表与文案**（见 §0 表）：币圈 L0 结构性锚 = `cme_share`（0.539 已记载）**+**
   `basis_carry_retention`（标记 **已衰减**）；黄金 L0 方向锚 = `term_premium`，`cb_gold_buying` 放 L3.5；
   币圈 `basis_below_risk_free` 是**已触发**状态而不是待观察项。
+- **D7｜回测诚实性门槛（2026-12-23 用户确认加上，同 9-40 D4）**：B/C 段动了引擎口径 ⇒ 必须重跑
+  `uv run python scripts/run_backtest.py --data data/history/btc_1h.csv --zones-from-bars --json` 并写入 §7；
+  若 **`trades` 归零**、或 **`profit_factor` 相对基线（`trades=689 / PF=1.01995 / 胜率 0.389 / MDD 5.93%`）
+  变差 > 10%** ⇒ **默认回退该段**（保留配置与守卫，引擎不读新锚），并在卡里记原因。
 
 ## 5. 验收标准 (Acceptance Criteria)
 
