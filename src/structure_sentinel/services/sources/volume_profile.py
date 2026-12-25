@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -38,6 +39,8 @@ TYPICAL_DIVISOR = 3.0
 HALF_BIN = 0.5
 # 成交密集区是代理数据，不是真热图 —— 质量固定 MEDIUM
 QUALITY_PROFILE: FuelQuality = "MEDIUM"
+# 卡 9-51：时间衰减的半步（半衰期定义），仅当 decay_half_life_bars > 0 时生效
+DECAY_HALF = 0.5
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,10 +64,18 @@ def build_zones(
     *,
     bins: int = DEFAULT_BINS,
     lookback_bars: int = DEFAULT_LOOKBACK_BARS,
+    decay_half_life_bars: int = 0,
 ) -> tuple[LiquidationZone, ...]:
-    """把 K 线折成 ``LiquidationZone`` 列表（按价格升序；数据不足返回空）。"""
+    """把 K 线折成 ``LiquidationZone`` 列表（按价格升序；数据不足返回空）。
+
+    ``decay_half_life_bars``（卡 9-51，**缺省 0 = 关闭**，既有路径行为不变）：
+    打开的桶按「最后一次被成交距今多少根」做**时间衰减**（半衰期），
+    ``consumed_ratio = 1 − 0.5^(age / half_life)`` ⇒ ``remaining_usd`` 才真的随时间打折
+    （成交密集带是代理，不是真清算带，衰减口径同样是代理口径，见模块 docstring）。
+    """
     _require_positive(bins, "bins")
     _require_positive(lookback_bars, "lookback_bars")
+    _require_non_negative(decay_half_life_bars, "decay_half_life_bars")
     _require_price(price)
     window = _usable(bars[-lookback_bars:])
     if len(window) < bins:
@@ -74,8 +85,12 @@ def build_zones(
     if high <= low:
         return ()
     width = (high - low) / bins
-    totals = _accumulate(window, low=low, width=width, bins=bins)
-    return _to_zones(totals, low=low, width=width, price=price)
+    totals, last_seen = _accumulate(window, low=low, width=width, bins=bins)
+    consumed = [
+        _decayed_ratio(len(window) - 1 - last_seen[index], decay_half_life_bars)
+        for index in range(bins)
+    ]
+    return _to_zones(totals, consumed, low=low, width=width, price=price)
 
 
 def _usable(bars: Sequence[PriceBar]) -> tuple[_Bar, ...]:
@@ -90,19 +105,26 @@ def _usable(bars: Sequence[PriceBar]) -> tuple[_Bar, ...]:
 
 def _accumulate(
     window: Sequence[_Bar], *, low: float, width: float, bins: int
-) -> list[float]:
-    """把每根 K 线的成交额（量 × 典型价）累加到它所属的价格桶。"""
+) -> tuple[list[float], list[int]]:
+    """把每根 K 线的成交额（量 × 典型价）累加到它所属的价格桶；同时记「该桶最后一次被成交」的下标。"""
     totals = [0.0] * bins
-    for bar in window:
+    last_seen = [-1] * bins
+    for position, bar in enumerate(window):
         if bar.volume <= 0.0:
             continue
         index = min(int((bar.typical - low) / width), bins - 1)
         totals[index] += bar.volume * bar.typical
-    return totals
+        last_seen[index] = position
+    return totals, last_seen
 
 
 def _to_zones(
-    totals: Sequence[float], *, low: float, width: float, price: float
+    totals: Sequence[float],
+    consumed: Sequence[float],
+    *,
+    low: float,
+    width: float,
+    price: float,
 ) -> tuple[LiquidationZone, ...]:
     """把非空桶翻译成 zone；桶中心高于现价记为上方（``short``），否则下方。"""
     zones: list[LiquidationZone] = []
@@ -116,6 +138,7 @@ def _to_zones(
                 price=center,
                 notional_usd=total,
                 side=side,
+                consumed_ratio=consumed[index],
                 quality=QUALITY_PROFILE,
                 source=FUEL_SOURCE_VOLUME_PROFILE,
             )
@@ -123,9 +146,21 @@ def _to_zones(
     return tuple(zones)
 
 
+def _decayed_ratio(age_bars: int, half_life_bars: int) -> float:
+    """时间衰减：``1 − 0.5^(age / half_life)``；``half_life_bars<=0`` → 0（不衰减，9-51 之前的行为）。"""
+    if half_life_bars <= 0:
+        return 0.0
+    return 1.0 - math.pow(DECAY_HALF, max(age_bars, 0) / half_life_bars)
+
+
 def _require_positive(value: int, field: str) -> None:
     if value <= 0:
         raise SnapshotValidationError(f"{WHERE}.{field}", "必须为正整数")
+
+
+def _require_non_negative(value: int, field: str) -> None:
+    if value < 0:
+        raise SnapshotValidationError(f"{WHERE}.{field}", "不能为负")
 
 
 def _require_price(price: float) -> None:

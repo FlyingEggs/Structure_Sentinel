@@ -15,7 +15,10 @@ import pytest
 from structure_sentinel.models.contracts import PriceBar
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.models.market import LiquidationZone, ZoneSide
-from structure_sentinel.services.sources.volume_profile import build_zones
+from structure_sentinel.services.sources.volume_profile import (
+    _decayed_ratio,
+    build_zones,
+)
 
 PRICE = 105.0
 BINS = 4
@@ -174,6 +177,53 @@ def test_negative_volume_is_ignored() -> None:
     zones = build_zones(bars, PRICE, bins=1, lookback_bars=LOOKBACK)
 
     assert zones == (_profile(120.0, 1200.0, "short"),)
+
+
+# ---------------------------------------------- 卡 9-51：时间衰减（D 提醒落地）
+
+# WIDE_BARS 里各桶「最后一次被成交」的下标：桶 0 → 1、桶 1 → 2、桶 3 → 3（共 4 根）
+DECAY_AGES = (2, 1, 0)
+
+
+def test_decay_is_off_by_default() -> None:
+    """缺省不衰减：``consumed_ratio`` 恒 0（9-51 之前的路径一字不变，金标不受影响）。"""
+    zones = build_zones(WIDE_BARS, PRICE, bins=BINS, lookback_bars=LOOKBACK)
+
+    assert [zone.consumed_ratio for zone in zones] == [0.0, 0.0, 0.0]
+
+
+@pytest.mark.parametrize(
+    ("age", "expected"),
+    [(0, 0.0), (1, 0.5), (2, 0.75)],
+    ids=["fresh", "one-half-life", "two-half-lives"],
+)
+def test_decay_ratio_follows_half_life(age: int, expected: float) -> None:
+    """半衰期 1 根时：刚成交 → 0；1 根前 → 0.5；2 根前 → 0.75（＝1−0.5^age）。"""
+    assert _decayed_ratio(age, 1) == pytest.approx(expected)
+
+
+def test_decay_lowers_remaining_usd_by_age() -> None:
+    """打开衰减后：越久没成交的桶 ``consumed_ratio`` 越高 → ``remaining_usd`` 越低。"""
+    zones = build_zones(
+        WIDE_BARS, PRICE, bins=BINS, lookback_bars=LOOKBACK, decay_half_life_bars=1
+    )
+
+    assert [zone.consumed_ratio for zone in zones] == [
+        pytest.approx(0.75),
+        pytest.approx(0.5),
+        pytest.approx(0.0),
+    ]
+    assert zones[0].remaining_usd == pytest.approx(1143.0 * 0.25)
+    assert zones[2].remaining_usd == pytest.approx(580.0)
+
+
+def test_negative_decay_half_life_is_rejected() -> None:
+    with pytest.raises(SnapshotValidationError) as error:
+        build_zones(
+            WIDE_BARS, PRICE, bins=BINS, lookback_bars=LOOKBACK, decay_half_life_bars=-1
+        )
+
+    assert error.value.field == "volume_profile.decay_half_life_bars"
 
 
 def test_volume_profile_zones_stay_unknown_fuel_type() -> None:
