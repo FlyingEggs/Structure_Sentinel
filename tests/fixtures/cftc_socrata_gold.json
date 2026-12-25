@@ -1,0 +1,20 @@
+[
+  {
+    "id": "260105088691F",
+    "cftc_contract_market_code": "088691",
+    "report_date_as_yyyy_mm_dd": "2026-01-05T00:00:00.000",
+    "market_and_exchange_names": "GOLD - COMMODITY EXCHANGE INC.",
+    "open_interest_all": "520000",
+    "noncomm_positions_long_all": "200000",
+    "noncomm_positions_short_all": "15000"
+  },
+  {
+    "id": "251229088691F",
+    "cftc_contract_market_code": "088691",
+    "report_date_as_yyyy_mm_dd": "2025-12-29T00:00:00.000",
+    "market_and_exchange_names": "GOLD - COMMODITY EXCHANGE INC.",
+    "open_interest_all": "510000",
+    "noncomm_positions_long_all": "189000",
+    "noncomm_positions_short_all": "16000"
+  }
+]

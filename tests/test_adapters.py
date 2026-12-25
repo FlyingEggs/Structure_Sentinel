@@ -99,7 +99,7 @@ def _payloads(coinglass_payloads: Any) -> dict[str, Mapping[str, Any]]:
 
 
 def test_registry_exposes_supported_instruments() -> None:
-    """品种清单必须显式暴露（BTC + ETH + 美股 + 金属 + 商品 + 现货代币 + 卡 9-36 主流币 + 阶段 B 的 46 只美股 + 阶段 C 的 18 个商品，共 90 个）。"""
+    """品种清单必须显式暴露（BTC + ETH + 美股 + 金属 + 商品 + 现货代币 + 卡 9-36 主流币 + 阶段 B 的 46 只美股 + 阶段 C 的 18 个商品 + 卡 9-48 的原油，共 91 个）。"""
     assert available_instruments() == (
         "aapl",
         "aapl_b",
@@ -124,6 +124,7 @@ def test_registry_exposes_supported_instruments() -> None:
         "copper",
         "cost",
         "cotton",
+        "crude_oil",
         "csco",
         "cvx",
         "eth",

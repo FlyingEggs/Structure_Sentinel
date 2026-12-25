@@ -18,6 +18,7 @@ from structure_sentinel.models.market import LiquidationZone, ZoneSide
 from structure_sentinel.services.adapters import btc as btc_adapter
 from structure_sentinel.services.adapters import us_stock as us_stock_adapter
 from structure_sentinel.services.sources import DataSourceError
+from structure_sentinel.services.sources import etf_flow as etf_flow_source
 from structure_sentinel.services.sources import exchange as exchange_source
 from structure_sentinel.services.sources import fred as fred_source
 
@@ -73,6 +74,7 @@ def isolated_source_health(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     exchange_source.reset_source_health()
     fred_source.reset_cache()
+    etf_flow_source.reset_cache()  # 卡 9-48：ETF 流向表也是进程级共享缓存
     monkeypatch.setattr(exchange_source, "DEFAULT_SLEEPER", _no_sleep)
 
 

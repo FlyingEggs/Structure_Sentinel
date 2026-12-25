@@ -64,6 +64,7 @@ from structure_sentinel.services.sources.finra import FinraMirrorClient
 from structure_sentinel.services.sources.fred import FredClient
 from structure_sentinel.services.sources.gex import GexClient
 from structure_sentinel.services.sources.http import (
+    HttpTextTransport,
     HttpTransport,
     HttpValueTransport,
     HttpxTransport,
@@ -282,7 +283,9 @@ class UsStockAdapter:
     def _etf_flow(self, transport: HttpTransport) -> float | None:
         """ETF 净流入（卡 8-11 可选降级）：任何 DataSourceError → ``None`` + warning。"""
         try:
-            payload = EtfFlowClient(transport).fetch(self._params.symbol)
+            payload = EtfFlowClient(cast(HttpTextTransport, transport)).fetch(
+                self._params.symbol
+            )
             return _require_number(payload, "net_flow_usd", "etf")
         except DataSourceError as exc:
             _LOGGER.warning("ETF 流向不可用，capital.etf_flow 置 None：%s", exc)

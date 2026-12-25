@@ -37,7 +37,11 @@ from structure_sentinel.services.adapters.commodity import (
     CommodityAdapter,
 )
 from structure_sentinel.services.adapters.eth import ETH_PARAMS, EthAdapter
-from structure_sentinel.services.adapters.metal import METAL_INSTRUMENTS, MetalAdapter
+from structure_sentinel.services.adapters.metal import (
+    CRUDE_INSTRUMENTS,
+    METAL_INSTRUMENTS,
+    MetalAdapter,
+)
 from structure_sentinel.services.adapters.params_io import load_instrument_params
 from structure_sentinel.services.adapters.us_stock import US_INSTRUMENTS, UsStockAdapter
 from structure_sentinel.services.gates import (
@@ -87,6 +91,11 @@ _REGISTRY: dict[str, _Registration] = {
     **{
         name: _Registration(params=params, factory=MetalAdapter)
         for name, params in METAL_INSTRUMENTS.items()
+    },
+    # 卡 9-48 D7：原油（外盘口径 —— Yahoo CL=F + CFTC CL + ETF USO，复用 MetalAdapter）
+    **{
+        name: _Registration(params=params, factory=MetalAdapter)
+        for name, params in CRUDE_INSTRUMENTS.items()
     },
     **{
         name: _Registration(params=params, factory=CommodityAdapter)

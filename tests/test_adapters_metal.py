@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -39,8 +41,12 @@ from structure_sentinel.services.sources.exchange import (
 
 FIXED_NOW = datetime(2026, 1, 6, 12, 0, tzinfo=timezone.utc)
 QUOTE_FRAGMENT = "/api/qt/stock/kline/get"
-CFTC_FRAGMENT = "/cftc/positions"
-ETF_FRAGMENT = "/etf/flows"
+# 卡 9-48：CFTC 走 Socrata（数组响应，经 `get_json_value`）、ETF 走 9-10 的 CSV（文本，经 `get_text`）
+CFTC_FRAGMENT = "/resource/6dca-aqww.json"
+ETF_FRAGMENT = "etf_flows.csv"
+FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
+CSV_HEADER = "date,ticker,flow_usd"
+ETC_CSV_NO_GOLD_ETF = f"{CSV_HEADER}\n2026-01-05,NVDA,1\n"
 CONTRACT_SIZE_OZ = 100.0
 PRICE = 2680.0
 # —— 卡 9-47：Binance 现货日线（`data-api.binance.vision`，实测 2026-12-25） ——
@@ -66,20 +72,43 @@ PAXG_ROW: list[object] = [
 ]
 # `attempts=3` = 首试 + `BACKOFF_S` 两刻度
 RETRY_ATTEMPTS = len(BACKOFF_S) + 1
+# —— 卡 9-48：银（沪银 × 汇率）、原油（Yahoo） ——
+SINA_FRAGMENT = "InnerFuturesNewService.getDailyKLine"
+FRED_FRAGMENT = "api.stlouisfed.org"
+YAHOO_FRAGMENT = "/v8/finance/chart"
+SILVER_JSONP = (
+    "/*<script>location.href='//sina.com';</script>*/\n"
+    'var _AG0=([{"d":"2026-01-05","o":"10000.000","h":"10200.000",'
+    '"l":"9950.000","c":"10136.000","v":"123456","p":"200000"}]);'
+)
+SILVER_CLOSE_CNY_KG = 10136.0
+SILVER_HIGH_CNY_KG = 10200.0
+USD_CNY = 6.703
+KG_IN_TROY_OUNCES = 32.15074656862798
+SILVER_SOURCE = "sina:AG0+fred:DEXCHUS"
+CRUDE_YAHOO_SYMBOL = "CL=F"
+CRUDE_CLOSE = 58.42
+CRUDE_HIGH = 59.15
+CRUDE_STAMP = 1767571200.0
+CRUDE_TRADE_DATE = "2026-01-05"
+CRUDE_CSV_EXTRA = "2026-01-05,USO,-12000000"
 
 
 class _Transport:
-    """按 URL 片段返回 fixture 的传输替身（卡 9-47 增 `get_json_value`：Binance 日线是数组）。"""
+    """按 URL 片段返回 fixture 的传输替身（卡 9-47 `get_json_value`；卡 9-48 `get_text`）。"""
 
     def __init__(
         self,
         payloads: Mapping[str, Mapping[str, Any]],
         value_payloads: Mapping[str, Any] | None = None,
+        text_payloads: Mapping[str, str] | None = None,
     ) -> None:
         self._payloads = payloads
         self._value_payloads = value_payloads or {}
+        self._text_payloads = text_payloads or {}
         self.requests: list[tuple[str, dict[str, str]]] = []
         self.value_requests: list[tuple[str, dict[str, str]]] = []
+        self.text_requests: list[tuple[str, dict[str, str]]] = []
 
     def get_json(
         self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
@@ -99,15 +128,35 @@ class _Transport:
                 return payload
         raise DataSourceError(f"未预期的地址：{url}")
 
+    def get_text(
+        self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
+    ) -> str:
+        self.text_requests.append((url, dict(params)))
+        for fragment, payload in self._text_payloads.items():
+            if fragment in url:
+                return payload
+        raise DataSourceError(f"未预期的地址：{url}")
+
+
+def _csv(name: str = "etf_flows_sample.csv") -> str:
+    """ETF 流向 fixture（9-10 的 CSV 形状，卡 9-48 D6）。"""
+    return (FIXTURES_DIR / name).read_text(encoding="utf-8")
+
+
+def _socrata(name: str = "cftc_socrata_gold.json") -> list[dict[str, Any]]:
+    """CFTC Socrata fixture（**顶层是数组**，conftest 的 JSON 对象加载器装不下，直接读）。"""
+    rows: list[dict[str, Any]] = json.loads(
+        (FIXTURES_DIR / name).read_text(encoding="utf-8")
+    )
+    return rows
+
 
 @pytest.fixture
 def transport(coinglass_payloads: Callable[[str], Mapping[str, Any]]) -> _Transport:
     return _Transport(
-        {
-            QUOTE_FRAGMENT: coinglass_payloads("exchange_quote_gold.json"),
-            CFTC_FRAGMENT: coinglass_payloads("cftc_gold.json"),
-            ETF_FRAGMENT: coinglass_payloads("etf_flow_nvda.json"),
-        }
+        {QUOTE_FRAGMENT: coinglass_payloads("exchange_quote_gold.json")},
+        {CFTC_FRAGMENT: _socrata()},
+        {ETF_FRAGMENT: _csv()},
     )
 
 
@@ -134,22 +183,15 @@ def test_zone_follows_net_long_increase(transport: _Transport) -> None:
     assert zone.price == pytest.approx(2715.0)
     assert zone.side == "long"
     assert zone.source == "cftc_net_long"
-    assert zone.quality == "HIGH"
+    # 卡 9-48 D8：CFTC 的「前 4 名集中度」与 4-6 的 top_share 不同量纲 → 不映射 ⇒ 中性 MEDIUM
+    assert zone.quality == "MEDIUM"
 
 
 def test_zone_flips_when_net_long_falls(
     coinglass_payloads: Callable[[str], Mapping[str, Any]],
 ) -> None:
-    """净多减少 → 下方回补推力（side=short）。"""
-    cftc = coinglass_payloads("cftc_gold.json")
-    bearish = {"data": {**cftc["data"], "net_long_change": -4000.0}}
-    transport = _Transport(
-        {
-            QUOTE_FRAGMENT: coinglass_payloads("exchange_quote_gold.json"),
-            CFTC_FRAGMENT: bearish,
-            ETF_FRAGMENT: coinglass_payloads("etf_flow_nvda.json"),
-        }
-    )
+    """净多减少 → 下方回补推力（side=short）；CFTC 两期净多为负变化。"""
+    transport = _mutated(coinglass_payloads, cftc_change=-4000.0)
 
     zone = _adapter(transport).fetch_engine_input().market.zones[0]
 
@@ -227,20 +269,15 @@ def test_translate_order_uses_metal_symbol(
 def test_missing_cftc_change_is_rejected(
     coinglass_payloads: Callable[[str], Mapping[str, Any]],
 ) -> None:
-    """缺净多变化必须报错（绝不填 0 假装"没有变化"）。"""
-    broken = {"data": {"net_long": 185000.0, "open_interest": 520000.0}}
-    transport = _Transport(
-        {
-            QUOTE_FRAGMENT: coinglass_payloads("exchange_quote_gold.json"),
-            CFTC_FRAGMENT: broken,
-            ETF_FRAGMENT: coinglass_payloads("etf_flow_nvda.json"),
-        }
-    )
+    """缺净多变化（本期空头列缺失）必须报错（绝不填 0 假装"没有变化"）。"""
+    transport = _mutated(coinglass_payloads, cftc_drop=("noncomm_positions_short_all",))
 
     with pytest.raises(DataSourceError) as error:
         _adapter(transport).fetch_engine_input()
 
-    assert str(error.value) == "cftc.net_long_change 缺失或非数值：None"
+    assert (
+        str(error.value) == "cftc.latest.noncomm_positions_short_all 缺失或非数值：None"
+    )
 
 
 def test_translate_order_rejects_incomplete_plan(
@@ -283,9 +320,14 @@ def _mutated(  # noqa: PLR0913  # reason: 测试辅助逐维列出「可改哪�
     rules_drop: tuple[str, ...] = (),
     cftc: Mapping[str, Any] | None = None,
     cftc_drop: tuple[str, ...] = (),
-    etf: Mapping[str, Any] | None = None,
+    cftc_change: float | None = None,
+    etf_csv: str | None = None,
 ) -> _Transport:
-    """只改动指定字段的传输（其余取黄金 fixture）。"""
+    """只改动指定字段的传输（其余取黄金 fixture）。
+
+    卡 9-48 起：CFTC 是 Socrata **两期行**（``cftc_change`` 给出「本期 − 上期」的净多变化），
+    ETF 是 9-10 的 **CSV 文本**（``etf_csv`` 可换整张表）。
+    """
     quote_data: dict[str, Any] = dict(load("exchange_quote_gold.json")["data"])
     rule_data: dict[str, Any] = dict(quote_data["rules"])
     if rules is not _MISSING:
@@ -301,19 +343,30 @@ def _mutated(  # noqa: PLR0913  # reason: 测试辅助逐维列出「可改哪�
     quote_data.update(quote or {})
     for name in quote_drop:
         quote_data.pop(name)
-    cftc_data: dict[str, Any] = dict(load("cftc_gold.json")["data"])
-    cftc_data.update(cftc or {})
+    rows: list[dict[str, Any]] = [dict(row) for row in _socrata()]
+    rows[0].update(cftc or {})
     for name in cftc_drop:
-        cftc_data.pop(name)
-    etf_data: dict[str, Any] = dict(load("etf_flow_nvda.json")["data"])
-    etf_data.update(etf or {})
+        rows[0].pop(name)
+    if cftc_change is not None:
+        rows[1]["noncomm_positions_long_all"] = _previous_long(
+            rows[0], rows[1], cftc_change
+        )
     return _Transport(
-        {
-            QUOTE_FRAGMENT: {"data": quote_data},
-            CFTC_FRAGMENT: {"data": cftc_data},
-            ETF_FRAGMENT: {"data": etf_data},
-        }
+        {QUOTE_FRAGMENT: {"data": quote_data}},
+        {CFTC_FRAGMENT: rows},
+        {ETF_FRAGMENT: _csv() if etf_csv is None else etf_csv},
     )
+
+
+def _previous_long(
+    latest: Mapping[str, Any], previous: Mapping[str, Any], change: float
+) -> str:
+    """让「本期净多 − 上期净多」恰好等于 ``change``：改上期多头列（空头列沿用上期原值）。"""
+    net_latest = float(latest["noncomm_positions_long_all"]) - float(
+        latest["noncomm_positions_short_all"]
+    )
+    short_previous = float(previous["noncomm_positions_short_all"])
+    return str(net_latest - change + short_previous)
 
 
 @pytest.mark.parametrize(
@@ -342,24 +395,22 @@ def test_quote_price_errors_are_exact(
     ("kwargs", "expected"),
     [
         (
-            {"cftc_drop": ("net_long_change",)},
-            "cftc.net_long_change 缺失或非数值：None",
+            {"cftc_drop": ("noncomm_positions_short_all",)},
+            "cftc.latest.noncomm_positions_short_all 缺失或非数值：None",
         ),
         (
-            {"cftc": {"net_long_change": "x"}},
-            "cftc.net_long_change 缺失或非数值：'x'",
+            {"cftc": {"noncomm_positions_long_all": "x"}},
+            "cftc.latest.noncomm_positions_long_all 非数值：'x'",
         ),
-        ({"cftc": {"top_share": "x"}}, "cftc.top_share 缺失或非数值：'x'"),
         ({"quote": {"high": None}}, "exchange.high 缺失或非数值：None"),
         (
-            {"cftc": {"net_long_change": -4000.0}, "quote": {"low": None}},
+            {"cftc_change": -4000.0, "quote": {"low": None}},
             "exchange.low 缺失或非数值：None",
         ),
     ],
     ids=[
         "change-missing",
         "change-not-number",
-        "top-share-not-number",
         "high-missing",
         "low-missing",
     ],
@@ -381,8 +432,10 @@ def test_zone_source_errors_are_exact(
 @pytest.mark.parametrize(
     ("kwargs", "expected"),
     [
-        ({"cftc": {"net_long": "x"}}, "cftc.net_long 缺失或非数值：'x'"),
-        ({"etf": {"net_flow_usd": "x"}}, "etf_flow.net_flow_usd 缺失或非数值：'x'"),
+        (
+            {"etf_csv": ETC_CSV_NO_GOLD_ETF},
+            "etf_flow.GLD 在 etf_flows_data 里没有记录",
+        ),
         (
             {"quote": {"taker_buy_ratio": "x"}},
             "exchange.taker_buy_ratio 缺失或非数值：'x'",
@@ -392,7 +445,7 @@ def test_zone_source_errors_are_exact(
             "exchange.volume_change_pct 缺失或非数值：'x'",
         ),
     ],
-    ids=["cftc-net-long", "etf-flow", "taker-buy", "volume-change"],
+    ids=["etf-ticker-missing", "taker-buy", "volume-change"],
 )
 def test_capital_source_errors_are_exact(
     coinglass_payloads: Callable[[str], Mapping[str, Any]],
@@ -449,7 +502,7 @@ def test_zero_change_produces_no_zone(
     coinglass_payloads: Callable[[str], Mapping[str, Any]],
 ) -> None:
     """净多变化为 0 → 名义额 0 → 不给 zone（`<=` 写成 `<` 会多出一个 0 名义额 zone）。"""
-    transport = _mutated(coinglass_payloads, cftc={"net_long_change": 0.0})
+    transport = _mutated(coinglass_payloads, cftc_change=0.0)
 
     assert _adapter(transport).fetch_engine_input().market.zones == ()
 
@@ -461,7 +514,7 @@ def test_tiny_notional_still_produces_zone(
     transport = _mutated(
         coinglass_payloads,
         quote={"last": 0.001},
-        cftc={"net_long_change": 1.0},
+        cftc_change=1.0,
     )
 
     zones = _adapter(transport).fetch_engine_input().market.zones
@@ -471,18 +524,21 @@ def test_tiny_notional_still_produces_zone(
     assert zones[0].price == pytest.approx(2715.0)
 
 
-def test_unknown_metal_has_no_etf_symbol(
+def test_missing_etf_symbol_leaves_etf_leg_empty(
     coinglass_payloads: Callable[[str], Mapping[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """ETF 代码缺失时报 `metal.etf_symbol`（不能拿默认值凑）。"""
+    """未配置 ETF 代码（如原油，卡 9-48 D7 修订）→ 该腿留空：etf 字段 None、完整度按两条腿算。"""
     monkeypatch.setattr(metal_module, "ETF_SYMBOLS", {})
 
-    with pytest.raises(SnapshotValidationError) as error:
-        _adapter(_mutated(coinglass_payloads)).fetch_engine_input()
+    engine_input = _adapter(_mutated(coinglass_payloads)).fetch_engine_input()
 
-    assert error.value.field == "metal.etf_symbol"
-    assert error.value.detail == "品种 gold 没有配置 etf_symbol"
+    capital = engine_input.capital
+    assert capital is not None
+    assert capital.etf_gold_flow is None
+    assert capital.cftc_net_long == pytest.approx(185000.0)
+    assert engine_input.quality.sources == ("exchange", "cftc")
+    assert engine_input.quality.completeness == pytest.approx(1.0)
 
 
 def test_clients_are_wired_with_exact_symbols_and_options(
@@ -492,8 +548,9 @@ def test_clients_are_wired_with_exact_symbols_and_options(
     """三个客户端都要拿到约定代码与 `attempts/cache_ttl_s`（漏传就退化成默认）。"""
     calls: dict[str, dict[str, Any]] = {}
     quote = coinglass_payloads("exchange_quote_gold.json")["data"]
-    cftc = coinglass_payloads("cftc_gold.json")["data"]
-    etf = coinglass_payloads("etf_flow_nvda.json")["data"]
+    # 卡 9-48：CFTC/ETF 的响应形状已换成「Socrata 两期行 / CSV」，这里的假客户端直接给解析后的段
+    cftc: Mapping[str, Any] = {"net_long": 185000.0, "net_long_change": 12000.0}
+    etf: Mapping[str, Any] = {"net_flow_usd": -40_800_000.0}
 
     def _factory(name: str, data: Mapping[str, Any]) -> Callable[..., Any]:
         def _make(transport: object, *, attempts: int, cache_ttl_s: float) -> Any:
@@ -581,24 +638,32 @@ class _DownTransport:
         raise DataSourceError(TLS_EOF)
 
 
-def _binance_transport(
-    load: Callable[[str], Mapping[str, Any]], *, value_payload: Any = None
-) -> _Transport:
+def _binance_transport(*, value_payload: Any = None) -> _Transport:
     """Binance 现货日线 + CFTC/ETF 的传输替身（**不接** exchange 报价）。"""
     return _Transport(
+        {},
         {
-            CFTC_FRAGMENT: load("cftc_gold.json"),
-            ETF_FRAGMENT: load("etf_flow_nvda.json"),
+            CFTC_FRAGMENT: _socrata(),
+            BINANCE_FRAGMENT: [PAXG_ROW] if value_payload is None else value_payload,
         },
-        {BINANCE_FRAGMENT: [PAXG_ROW] if value_payload is None else value_payload},
+        {ETF_FRAGMENT: _csv()},
     )
+
+
+def _binance_requests(transport: _Transport) -> list[tuple[str, dict[str, str]]]:
+    """只看 Binance 的请求（卡 9-48 起 CFTC 也走 `get_json_value`，不能整列拿来断言）。"""
+    return [
+        (url, params)
+        for url, params in transport.value_requests
+        if BINANCE_FRAGMENT in url
+    ]
 
 
 def test_metal_quote_comes_from_binance_spot(
     coinglass_payloads: Callable[[str], Mapping[str, Any]],
 ) -> None:
     """金报价走 Binance 现货（卡 9-47 D1/D2）：价位取 kline、规格取静态表、source 是代币标签。"""
-    transport = _binance_transport(coinglass_payloads)
+    transport = _binance_transport()
     adapter = _adapter(transport)
 
     engine_input = adapter.fetch_engine_input()
@@ -624,7 +689,7 @@ def test_metal_quote_comes_from_binance_spot(
     assert capital.net_buy_ratio is None
     assert capital.volume_change_pct is None
     assert adapter.notes() == ("bars_source=binance:PAXGUSDT",)
-    assert transport.value_requests == [
+    assert _binance_requests(transport) == [
         (
             f"{metal_module.BINANCE_BASE_URL}{metal_module.BINANCE_KLINES_PATH}",
             {"symbol": BINANCE_PAXG, "interval": "1d", "limit": "1"},
@@ -640,7 +705,7 @@ def test_metal_quote_falls_back_to_exchange(transport: _Transport) -> None:
     engine_input = adapter.fetch_engine_input()
 
     assert engine_input.market.price == pytest.approx(PRICE)
-    symbols = [params["symbol"] for _, params in transport.value_requests]
+    symbols = [params["symbol"] for _, params in _binance_requests(transport)]
     assert list(dict.fromkeys(symbols)) == [BINANCE_PAXG, BINANCE_XAUT]
     assert len(symbols) == RETRY_ATTEMPTS * len(METAL_QUOTE_SYMBOLS["gold"])
     assert adapter.notes() == ("bars_source=push2his",)
@@ -650,7 +715,7 @@ def test_metal_source_is_declared(
     coinglass_payloads: Callable[[str], Mapping[str, Any]], transport: _Transport
 ) -> None:
     """没取到报价 → notes 空（不假装有来源）；取到 → bars_source=<真正用了的源>（D2）。"""
-    live = _adapter(_binance_transport(coinglass_payloads))
+    live = _adapter(_binance_transport())
     fallback = _adapter(transport)
 
     assert live.notes() == ()
@@ -668,7 +733,7 @@ def test_metal_specs_missing_is_an_error(
 ) -> None:
     """规格表缺失 + 报价没有 `rules` 段 ⇒ 显式报错（绝不填默认值，D1）。"""
     monkeypatch.setattr(metal_module, "METAL_CONTRACT_SPECS", {})
-    transport = _binance_transport(coinglass_payloads)
+    transport = _binance_transport()
 
     with pytest.raises(DataSourceError) as error:
         _adapter(transport).fetch_engine_input()
@@ -677,19 +742,66 @@ def test_metal_specs_missing_is_an_error(
 
 
 def test_metal_specs_and_quote_symbols_tables_are_frozen() -> None:
-    """规格表与报价源表逐字钉死：加品种/改数值必须显式改这里（D1/D4）。"""
+    """规格表与报价源表逐字钉死：加品种/改数值必须显式改这里（D1/D4/9-48）。"""
     assert METAL_CONTRACT_SPECS == {
         "gold": {"tick_size": 0.1, "min_order_size": 1.0},
         "xag": {"tick_size": 0.005, "min_order_size": 1.0},
+        "crude_oil": {"tick_size": 0.01, "min_order_size": 1.0},
     }
     assert METAL_QUOTE_SYMBOLS == {"gold": (BINANCE_PAXG, BINANCE_XAUT)}
+    # 卡 9-48：银=B（沪银 AG0 × FRED DEXCHUS）、原油=Yahoo CL=F
+    assert metal_module.SINA_QUOTE_SYMBOLS == {"xag": "AG"}
+    assert metal_module.YAHOO_QUOTE_SYMBOLS == {"crude_oil": CRUDE_YAHOO_SYMBOL}
+    assert metal_module.FX_SERIES == "DEXCHUS"
+    assert metal_module.CONTRACT_SIZES == {
+        "gold": CONTRACT_SIZE_OZ,
+        "xag": 5000.0,
+        "crude_oil": 1000.0,
+    }
+    assert metal_module.CFTC_SYMBOLS == {"gold": "GC", "xag": "SI", "crude_oil": "CL"}
+    # 卡 9-48 D7 修订：真源数据集里没有 USO/DBO/BNO ⇒ 原油的 ETF 腿不配（留空不猜）
+    assert metal_module.ETF_SYMBOLS == {"gold": "GLD", "xag": "SLV"}
 
 
-def test_xag_keeps_exchange_path_only(
+def _silver_transport(
+    load: Callable[[str], Mapping[str, Any]], *, jsonp: str | None = SILVER_JSONP
+) -> _Transport:
+    """银的传输：沪银 JSONP（文本）+ FRED 汇率 + CFTC/ETF 同行形状。"""
+    text: dict[str, str] = {ETF_FRAGMENT: _csv()}
+    if jsonp is not None:
+        text[SINA_FRAGMENT] = jsonp
+    return _Transport(
+        {FRED_FRAGMENT: load("fred_dexchus.json")},
+        {CFTC_FRAGMENT: _socrata()},
+        text,
+    )
+
+
+def test_xag_quote_comes_from_sina_times_fx(
     coinglass_payloads: Callable[[str], Mapping[str, Any]],
 ) -> None:
-    """D4：银未拍板 → 不碰 Binance（连请求都不打），失败文案保持 9-46 原文案。"""
-    transport = _binance_transport(coinglass_payloads)
+    """卡 9-48 D5（银=B）：沪银 AG0（元/千克）× FRED DEXCHUS → 美元/金衡盎司（与 XAGUSD 同量纲）。"""
+    transport = _silver_transport(coinglass_payloads)
+    adapter = MetalAdapter(
+        METAL_INSTRUMENTS["xag"], transport=transport, clock=lambda: FIXED_NOW
+    )
+
+    engine_input = adapter.fetch_engine_input()
+
+    assert engine_input.market.price == pytest.approx(
+        SILVER_CLOSE_CNY_KG / KG_IN_TROY_OUNCES / USD_CNY
+    )
+    zone = engine_input.market.zones[0]
+    assert zone.price == pytest.approx(SILVER_HIGH_CNY_KG / KG_IN_TROY_OUNCES / USD_CNY)
+    assert adapter.notes() == (f"bars_source={SILVER_SOURCE}",)
+    assert _binance_requests(transport) == []  # 银不碰 Binance
+
+
+def test_xag_failure_lists_silver_and_exchange(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """沪银取不到 → 汇总错误里「沪银×汇率」与 exchange 两级源名都在（不静默、不填 0）。"""
+    transport = _silver_transport(coinglass_payloads, jsonp=None)
     adapter = MetalAdapter(
         METAL_INSTRUMENTS["xag"], transport=transport, clock=lambda: FIXED_NOW
     )
@@ -697,10 +809,92 @@ def test_xag_keeps_exchange_path_only(
     with pytest.raises(DataSourceError) as error:
         adapter.fetch_engine_input()
 
-    assert transport.value_requests == []
-    assert str(error.value).startswith("exchange 全部行情源失败（")
-    assert "binance" not in str(error.value)
+    message = str(error.value)
+    assert message.startswith("metal 全部行情源失败（")
+    assert f"{SILVER_SOURCE}: " in message
+    assert "exchange 全部行情源失败" in message
     assert adapter.notes() == ()
+
+
+def _yahoo_payload(*, close: object = CRUDE_CLOSE) -> Mapping[str, Any]:
+    """Yahoo 图表响应（并行数组；末根为可空时靠最后一根 close 非空的 bar）。"""
+    return {
+        "chart": {
+            "result": [
+                {
+                    "timestamp": [CRUDE_STAMP],
+                    "indicators": {
+                        "quote": [
+                            {
+                                "open": [58.0],
+                                "high": [CRUDE_HIGH],
+                                "low": [57.6],
+                                "close": [close],
+                                "volume": [1200.0],
+                            }
+                        ]
+                    },
+                }
+            ],
+            "error": None,
+        }
+    }
+
+
+def _crude_transport(
+    load: Callable[[str], Mapping[str, Any]],
+    *,
+    payload: Mapping[str, Any] | None = None,
+) -> _Transport:
+    """原油的传输：Yahoo 图表（`get_json`）+ CFTC/ETF（USO 在 CSV 里）。"""
+    return _Transport(
+        {YAHOO_FRAGMENT: payload or _yahoo_payload()},
+        {CFTC_FRAGMENT: _socrata()},
+        {ETF_FRAGMENT: _csv()},
+    )
+
+
+def test_crude_oil_is_registered_and_uses_yahoo_quote(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """卡 9-48 D7：原油并入注册表；报价 = Yahoo CL=F，规格 = NYMEX CL（tick 0.01 / 1 手）。"""
+    assert "crude_oil" in available_instruments()
+    adapter = MetalAdapter(
+        metal_module.CRUDE_INSTRUMENTS["crude_oil"],
+        transport=_crude_transport(coinglass_payloads),
+        clock=lambda: FIXED_NOW,
+    )
+
+    engine_input = adapter.fetch_engine_input()
+
+    assert engine_input.market.price == pytest.approx(CRUDE_CLOSE)
+    assert engine_input.market.as_of == FIXED_NOW.isoformat()
+    zone = engine_input.market.zones[0]
+    assert zone.price == pytest.approx(CRUDE_HIGH)  # 净多 → 用 high
+    constraints = engine_input.constraints
+    assert constraints.tick_size == pytest.approx(0.01)
+    assert constraints.min_order_size == pytest.approx(1.0)
+    assert adapter.notes() == (f"bars_source=yahoo:{CRUDE_YAHOO_SYMBOL}",)
+    # 卡 9-48 D7 修订：数据集里没有原油 ETF ⇒ 该腿留空；完整度按已配置的两条腿算（1.0）
+    assert engine_input.capital is not None
+    assert engine_input.capital.etf_gold_flow is None
+    assert engine_input.quality.sources == ("exchange", "cftc")
+    assert engine_input.quality.completeness == pytest.approx(1.0)
+
+
+def test_crude_zone_notional_uses_barrel_multiplier(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """燃料名义额按每手 1000 桶算（不是黄金的 100 盎司、也不是银的 5000）。"""
+    adapter = MetalAdapter(
+        metal_module.CRUDE_INSTRUMENTS["crude_oil"],
+        transport=_crude_transport(coinglass_payloads),
+        clock=lambda: FIXED_NOW,
+    )
+
+    zone = adapter.fetch_engine_input().market.zones[0]
+
+    assert zone.notional_usd == pytest.approx(12000.0 * 1000.0 * CRUDE_CLOSE)
 
 
 def test_gold_failure_message_lists_binance_and_exchange() -> None:
@@ -749,10 +943,7 @@ def test_binance_quote_retries_transport_error_then_degrades() -> None:
 def test_binance_structure_error_does_not_retry() -> None:
     """结构错（空数组）立刻降级，不浪费时间重试（沿用 9-46 D2）。"""
     waits: list[float] = []
-    transport = _Transport(
-        {CFTC_FRAGMENT: {"data": {}}, ETF_FRAGMENT: {"data": {}}},
-        {BINANCE_FRAGMENT: []},
-    )
+    transport = _Transport({}, {BINANCE_FRAGMENT: []}, {ETF_FRAGMENT: _csv()})
     adapter = MetalAdapter(
         METAL_INSTRUMENTS["gold"],
         transport=transport,
@@ -764,7 +955,7 @@ def test_binance_structure_error_does_not_retry() -> None:
         adapter.fetch_engine_input()
 
     assert waits == []
-    assert len(transport.value_requests) == len(METAL_QUOTE_SYMBOLS["gold"])
+    assert len(_binance_requests(transport)) == len(METAL_QUOTE_SYMBOLS["gold"])
     assert f"binance:{BINANCE_PAXG}: metal.binance 为空数组：{BINANCE_PAXG}" in str(
         error.value
     )
@@ -826,7 +1017,7 @@ def test_binance_quote_recovers_and_clears_health(
     clock.advance(OPEN_SECONDS)
     MetalAdapter(
         METAL_INSTRUMENTS["gold"],
-        transport=_binance_transport(coinglass_payloads),
+        transport=_binance_transport(),
         clock=lambda: FIXED_NOW,
         monotonic=clock,
         sleeper=lambda _wait: None,

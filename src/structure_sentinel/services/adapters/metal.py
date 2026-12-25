@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
@@ -61,11 +62,15 @@ from structure_sentinel.services.sources.exchange import (
     record_source_failure,
     record_source_success,
 )
+from structure_sentinel.services.sources.fred import FredClient
 from structure_sentinel.services.sources.http import (
+    HttpTextTransport,
     HttpTransport,
     HttpValueTransport,
     HttpxTransport,
 )
+from structure_sentinel.services.sources.sina_futures import SinaFuturesClient
+from structure_sentinel.services.sources.yahoo import YahooChartClient
 
 SESSION_HOURS: tuple[tuple[str, str], ...] = (("07:00", "21:00"),)
 SESSION_LABEL = "LONDON_NY"
@@ -74,6 +79,7 @@ LEVERAGE_CAP = 2.0
 CACHE_TTL_S = 30.0
 ATTEMPTS = 3
 DATA_SOURCES = ("exchange", "cftc", "etf_flow")
+ETF_SOURCE = "etf_flow"
 ZONE_SOURCE = "cftc_net_long"
 WHERE = "metal"
 # 卡 9-47：行情来源诚实标注（行 notes 的键名，与商品 9-46 同一先例）
@@ -93,13 +99,24 @@ BINANCE_LOW_INDEX = 3
 BINANCE_CLOSE_INDEX = 4
 BINANCE_VOLUME_INDEX = 5
 MS_PER_SECOND = 1000.0
+# —— 卡 9-48：银（B）/ 原油 需要的取数常量 ——
+SINA_LAST_ROWS = 1
+FRED_LAST = 1
+FRED_API_KEY_ENV = "FRED_API_KEY"
 # 金：Binance 现货代币（1 代币 = 1 金衡盎司，与 XAUUSD 同量纲，D1）。
-# 银（xag）：无代币且用户未拍板（D4）⇒ 不配 ⇒ 只走原 exchange 三级源（现状不变）。
 METAL_QUOTE_SYMBOLS: dict[str, tuple[str, ...]] = {
     "gold": ("PAXGUSDT", "XAUTUSDT"),
 }
-# 卡 9-47 D1：金属合约规格静态表（与商品 CONTRACT_SPECS 同形）——
-# `tick_size` = 最小变动价位（美元/金衡盎司）、`min_order_size` = 最小下单量（手）。
+# —— 卡 9-48：其余外盘报价源（都只给「最近一根日线」） ——
+# 银 = B（用户 2026-12-25 拍板）：上期所沪银 `AG0`（元/千克）× FRED `DEXCHUS`（CNY/USD）→ 美元/金衡盎司
+SINA_QUOTE_SYMBOLS: dict[str, str] = {"xag": "AG"}
+FX_SERIES = "DEXCHUS"
+KG_IN_TROY_OUNCES = 32.15074656862798
+SINA_SILVER_SOURCE = "sina:AG0+fred:DEXCHUS"
+# 原油 = D7（并入）：Yahoo `CL=F`（WTI 连续）日线；CFTC 用 `CL`、ETF 用 `USO`
+YAHOO_QUOTE_SYMBOLS: dict[str, str] = {"crude_oil": "CL=F"}
+# 卡 9-47 D1：金属/外盘期货合约规格静态表（与商品 CONTRACT_SPECS 同形）——
+# `tick_size` = 最小变动价位（美元/金衡盎司 或 美元/桶）、`min_order_size` = 最小下单量（手）。
 # 数值取自 CME 合约表；2026-12-25 复核时 cmegroup.com / barchart 在本机均超时/反爬
 # （见卡 9-47 §7 遗留），故沿用规则手册原文，等可达环境复核。
 METAL_CONTRACT_SPECS: dict[str, dict[str, float]] = {
@@ -111,9 +128,23 @@ METAL_CONTRACT_SPECS: dict[str, dict[str, float]] = {
         "tick_size": 0.005,
         "min_order_size": 1.0,
     },  # COMEX SI：0.005 美元/盎司；1 手 = 5000 盎司
+    "crude_oil": {
+        "tick_size": 0.01,
+        "min_order_size": 1.0,
+    },  # NYMEX CL：0.01 美元/桶；1 手 = 1000 桶
+}
+# 卡 9-48：每手合约规模（**只用于 L3 燃料名义额**：|CFTC 净多变化(手)| × 每手规模 × 价格）。
+# 修正：银此前误用黄金的 100 盎司 ⇒ 改回 COMEX SI 的 5000 盎司；原油按 NYMEX CL 的 1000 桶。
+CONTRACT_SIZES: dict[str, float] = {
+    "gold": CONTRACT_SIZE_OZ,
+    "xag": 5000.0,
+    "crude_oil": 1000.0,
 }
 
-CFTC_SYMBOLS: dict[str, str] = {"gold": "GC", "xag": "SI"}
+CFTC_SYMBOLS: dict[str, str] = {"gold": "GC", "xag": "SI", "crude_oil": "CL"}
+# 卡 9-48 D7 修订：ETF 腿只配「真源数据集里真有」的 ticker。
+# 真网实测（2026-12-25）：`etf_flows.csv` 共 51 只 ticker，有 GLD / SLV，**没有** USO / DBO / BNO
+# （最接近的 XLE 是能源股 ETF，不是原油流向）⇒ 原油这条腿留空（不猜），完整度如实 2/3。
 ETF_SYMBOLS: dict[str, str] = {"gold": "GLD", "xag": "SLV"}
 
 
@@ -140,6 +171,33 @@ METAL_INSTRUMENTS: dict[str, InstrumentParams] = {
     "gold": _metal_params("gold", "XAUUSD"),
     "xag": _metal_params("xag", "XAGUSD"),
 }
+
+
+def _crude_params() -> InstrumentParams:
+    """原油参数模板（卡 9-48 D7：外盘口径；可被 ``data/instruments/crude_oil.json`` 覆盖）。
+
+    ``asset_class`` 沿用 ``COMMODITY``：锚点表/缺数据口径都按 COMMODITY 走；
+    行情与资金面**仍走外盘源**（Yahoo ``CL=F`` + CFTC ``CL`` + ETF ``USO``），不碰国内商品链路。
+    """
+    return InstrumentParams(
+        instrument="crude_oil",
+        asset_class="COMMODITY",
+        symbol="WTIUSD",
+        exchange="NYMEX",
+        timeframe="SWING",
+        max_leverage=LEVERAGE_CAP,
+        max_risk_per_trade_pct=0.02,
+        max_position_pct=0.10,
+        stop_distance_pct=0.02,
+        time_stop_days=10,
+        anchor_symbols=("DXY",),
+        blackout_events=("OPEC", "EIA"),
+        fuel_min_strength=2.1e8,
+    )
+
+
+# 卡 9-48 D7：原油并入（用户 2026-12-25「金银 + 原油 + 国内商品 + 币圈」）
+CRUDE_INSTRUMENTS: dict[str, InstrumentParams] = {"crude_oil": _crude_params()}
 
 
 class MetalAdapter:
@@ -174,23 +232,44 @@ class MetalAdapter:
         """取三个数据源并翻译成引擎输入。"""
         transport = self._transport or HttpxTransport()
         quote = self._quote(transport)
-        cftc = CftcClient(transport, attempts=ATTEMPTS, cache_ttl_s=CACHE_TTL_S).fetch(
-            _symbol_of(CFTC_SYMBOLS, self._params.instrument, "cftc_symbol")
-        )
-        etf = EtfFlowClient(
-            transport, attempts=ATTEMPTS, cache_ttl_s=CACHE_TTL_S
-        ).fetch(_symbol_of(ETF_SYMBOLS, self._params.instrument, "etf_symbol"))
+        cftc = CftcClient(
+            cast(HttpValueTransport, transport),
+            attempts=ATTEMPTS,
+            cache_ttl_s=CACHE_TTL_S,
+        ).fetch(_symbol_of(CFTC_SYMBOLS, self._params.instrument, "cftc_symbol"))
+        etf = self._etf(transport)
         price = require_number(quote, "last", "exchange")
         return EngineInput(
             market=MarketSnapshot(
                 as_of=self._clock().isoformat(),
                 price=price,
-                zones=_zones(quote=quote, cftc=cftc, price=price),
+                zones=_zones(
+                    quote=quote,
+                    cftc=cftc,
+                    price=price,
+                    instrument=self._params.instrument,
+                ),
             ),
             capital=_capital(quote=quote, cftc=cftc, etf=etf),
             constraints=_constraints(self._params.instrument, quote),
-            quality=_quality(quote=quote, cftc=cftc, etf=etf),
+            quality=_quality(
+                quote=quote,
+                cftc=cftc,
+                etf=etf,
+                instrument=self._params.instrument,
+            ),
         )
+
+    def _etf(self, transport: HttpTransport) -> Mapping[str, Any]:
+        """ETF 流向（卡 9-48 D6）。未配置 ETF 代码的品种（原油，D7 修订）→ 空段，不猜。"""
+        symbol = ETF_SYMBOLS.get(self._params.instrument)
+        if symbol is None:
+            return {}
+        return EtfFlowClient(
+            cast(HttpTextTransport, transport),
+            attempts=ATTEMPTS,
+            cache_ttl_s=CACHE_TTL_S,
+        ).fetch(symbol)
 
     def notes(self) -> tuple[str, ...]:
         """数据源诚实标注（卡 9-47 D2）：本轮报价用了哪个源 → ``bars_source=<source>``。
@@ -202,21 +281,77 @@ class MetalAdapter:
         return (f"{BARS_SOURCE_NOTE}={self._source}",)
 
     def _quote(self, transport: HttpTransport) -> Mapping[str, Any]:
-        """取报价（卡 9-47）：Binance 现货（金）→ 原 exchange 三级兜底（D4：银只走 exchange）。"""
+        """取报价：金走 Binance 现货（9-47）→ 银走沪银×汇率、原油走 Yahoo（9-48）→ 原 exchange 三级兜底。"""
         failures: list[str] = []
         for token in METAL_QUOTE_SYMBOLS.get(self._params.instrument, ()):
             quote, failure = self._binance_attempt(transport, token)
             if quote is not None:
                 return self._remember({**quote, "source": _binance_source(token)})
             failures.append(f"{_binance_source(token)}: {failure}")
+        local_quote, local_failure = self._local_quote(transport)
+        if local_quote is not None:
+            return self._remember(local_quote)
+        if local_failure is not None:
+            failures.append(local_failure)
         try:
             return self._remember(self._exchange_quote(transport))
         except DataSourceError as exc:
             if not failures:
-                raise  # D4：没有 Binance 候选（银）→ 保持 9-46 原文案，一字不改
+                raise  # 没有任何候选源（未配置）→ 保持 9-46 原文案，一字不改
             raise DataSourceError(
                 f"{WHERE} 全部行情源失败（{' / '.join([*failures, str(exc)])}）"
             ) from exc
+
+    def _local_quote(
+        self, transport: HttpTransport
+    ) -> tuple[Mapping[str, Any] | None, str | None]:
+        """卡 9-48：银（沪银 AG0 × 汇率）/ 原油（Yahoo）报价；没配置的品种 → ``(None, None)``。"""
+        instrument = self._params.instrument
+        silver = SINA_QUOTE_SYMBOLS.get(instrument)
+        if silver is not None:
+            return self._silver_quote(transport, silver)
+        yahoo = YAHOO_QUOTE_SYMBOLS.get(instrument)
+        if yahoo is not None:
+            return self._yahoo_quote(transport, yahoo)
+        return None, None
+
+    def _silver_quote(
+        self, transport: HttpTransport, code: str
+    ) -> tuple[Mapping[str, Any] | None, str | None]:
+        """沪银（元/千克）× FRED ``DEXCHUS``（CNY/USD）→ 美元/金衡盎司（与 XAGUSD 同量纲，D5）。"""
+        try:
+            rows = SinaFuturesClient(
+                cast(HttpTextTransport, transport), attempts=ATTEMPTS
+            ).fetch_daily_bars(code, SINA_LAST_ROWS)
+            if not rows:
+                raise DataSourceError(f"{WHERE}.{code} 沪银日线为空")
+            rate = _usd_cny(transport)
+            bar = rows[-1]
+            return (
+                {
+                    "name": code,
+                    "trade_date": bar.date,
+                    "open": bar.open / KG_IN_TROY_OUNCES / rate,
+                    "last": bar.close / KG_IN_TROY_OUNCES / rate,
+                    "high": bar.high / KG_IN_TROY_OUNCES / rate,
+                    "low": bar.low / KG_IN_TROY_OUNCES / rate,
+                    "volume": bar.volume,
+                    "source": SINA_SILVER_SOURCE,
+                },
+                None,
+            )
+        except DataSourceError as exc:
+            return None, f"{SINA_SILVER_SOURCE}: {exc}"
+
+    def _yahoo_quote(
+        self, transport: HttpTransport, symbol: str
+    ) -> tuple[Mapping[str, Any] | None, str | None]:
+        """Yahoo 日线（WTI ``CL=F``，D7）：返回与 metal 同形报价（``source=yahoo:<symbol>``）。"""
+        try:
+            quote = YahooChartClient(transport, attempts=ATTEMPTS).fetch(symbol)
+        except DataSourceError as exc:
+            return None, f"yahoo:{symbol}: {exc}"
+        return dict(quote), None
 
     def _exchange_quote(self, transport: HttpTransport) -> Mapping[str, Any]:
         """原口径（卡 9-43/9-46）：东财三级源；`source` 由 `ExchangeClient` 标注。"""
@@ -335,6 +470,25 @@ def _symbol_of(mapping: dict[str, str], instrument: str, where: str) -> str:
         ) from None
 
 
+def _fred_key() -> str | None:
+    """FRED key 只从环境变量读；缺失时银的汇率取不到 → 该源失败（三态/报价如实降级）。"""
+    value = os.environ.get(FRED_API_KEY_ENV)
+    return value or None
+
+
+def _usd_cny(transport: HttpTransport) -> float:
+    """FRED ``DEXCHUS``（CNY per USD，日频）最新值；空/非正 → ``DataSourceError``（不猜汇率）。"""
+    values = FredClient(transport, api_key=_fred_key(), attempts=ATTEMPTS).fetch_series(
+        FX_SERIES, limit=FRED_LAST, sort_order="desc"
+    )
+    if not values:
+        raise DataSourceError(f"{WHERE}.fx {FX_SERIES} 为空")
+    rate = values[-1]
+    if rate <= 0.0:
+        raise DataSourceError(f"{WHERE}.fx {FX_SERIES} 非正：{rate}")
+    return rate
+
+
 def _binance_source(token: str) -> str:
     """Binance 现货源的诚实标签：``binance:PAXGUSDT``（D2：一眼分清代币 vs 期货）。"""
     return f"{BINANCE_SOURCE_PREFIX}{SOURCE_SEPARATOR}{token}"
@@ -389,12 +543,22 @@ def _trade_date(value: object, token: str) -> str:
     )
 
 
+def _contract_size(instrument: str) -> float:
+    """每手合约规模（卡 9-48 表）：未登记 → 结构化报错（不猜规模）。"""
+    size = CONTRACT_SIZES.get(instrument)
+    if size is None:
+        raise SnapshotValidationError(
+            f"{WHERE}.contract_size", f"品种 {instrument} 没有配置每手规模"
+        )
+    return size
+
+
 def _zones(
-    *, quote: Mapping[str, Any], cftc: Mapping[str, Any], price: float
+    *, quote: Mapping[str, Any], cftc: Mapping[str, Any], price: float, instrument: str
 ) -> tuple[LiquidationZone, ...]:
-    """净多变化决定方向：净多 → 上方抛压；净空 → 下方回补。"""
+    """净多变化决定方向：净多 → 上方抛压；净空 → 下方回补（名义额按每手规模表算）。"""
     change = require_number(cftc, "net_long_change", "cftc")
-    notional = abs(change) * CONTRACT_SIZE_OZ * price
+    notional = abs(change) * _contract_size(instrument) * price
     if notional <= 0.0:
         return ()
     share = optional_number(cftc, "top_share", "cftc")
@@ -452,14 +616,26 @@ def _rules(instrument: str, quote: Mapping[str, Any]) -> Mapping[str, Any]:
     return METAL_CONTRACT_SPECS.get(instrument, {})
 
 
+def _sources_for(instrument: str) -> tuple[str, ...]:
+    """该品种配置了哪几条腿（卡 9-48 D7 修订：没配 ETF 代码的品种，ETF 腿**不算缺**）。"""
+    if instrument in ETF_SYMBOLS:
+        return DATA_SOURCES
+    return tuple(name for name in DATA_SOURCES if name != ETF_SOURCE)
+
+
 def _quality(
-    *, quote: Mapping[str, Any], cftc: Mapping[str, Any], etf: Mapping[str, Any]
+    *,
+    quote: Mapping[str, Any],
+    cftc: Mapping[str, Any],
+    etf: Mapping[str, Any],
+    instrument: str,
 ) -> DataQuality:
-    """完整度 = 三路数据是否都到位（缺一路就降级，由 quality_gate 决定）。"""
+    """完整度 = 已配置的腿里到位多少（缺一路就降级，由 quality_gate 决定）。"""
+    sources = _sources_for(instrument)
     filled = sum(1 for item in (quote, cftc, etf) if item)
     return DataQuality(
-        sources=DATA_SOURCES,
-        completeness=filled / len(DATA_SOURCES),
+        sources=sources,
+        completeness=min(filled, len(sources)) / len(sources),
     )
 
 

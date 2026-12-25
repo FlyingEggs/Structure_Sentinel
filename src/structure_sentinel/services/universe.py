@@ -29,6 +29,9 @@ CRYPTO_UNIVERSE: tuple[str, ...] = (
 )
 # 金银（METAL 适配器；金报价走 Binance 现货代币，卡 9-47）
 METAL_UNIVERSE: tuple[str, ...] = ("gold", "xag")
+# 原油（卡 9-48 D7 并入；外盘口径：Yahoo CL=F + CFTC CL + ETF USO）——
+# 不进 sina/东财的品种池（池是「国内源」的日线缓存口径），所以单列一段
+ENERGY_UNIVERSE: tuple[str, ...] = ("crude_oil",)
 # 国内商品期货 20（≡ 池的 commodity 二十只；行情/席位走国内源）
 COMMODITY_UNIVERSE: tuple[str, ...] = (
     "soybean_meal",
@@ -75,10 +78,11 @@ US_UNIVERSE: tuple[str, ...] = (
     "jpm",
     "v",
 )
-# 顺序固定（币圈 → 金属 → 国内商品 → 美股）：日报按此顺序出块，逐轮可比
+# 顺序固定（币圈 → 金属 → 原油 → 国内商品 → 美股）：日报按此顺序出块，逐轮可比
 DEFAULT_UNIVERSE: tuple[str, ...] = (
     *CRYPTO_UNIVERSE,
     *METAL_UNIVERSE,
+    *ENERGY_UNIVERSE,
     *COMMODITY_UNIVERSE,
     *US_UNIVERSE,
 )
@@ -87,6 +91,7 @@ __all__ = [
     "COMMODITY_UNIVERSE",
     "CRYPTO_UNIVERSE",
     "DEFAULT_UNIVERSE",
+    "ENERGY_UNIVERSE",
     "METAL_UNIVERSE",
     "US_UNIVERSE",
 ]

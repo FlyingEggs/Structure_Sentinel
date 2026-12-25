@@ -2,6 +2,7 @@
 
 - **状态**：📝 待批准 → **已拍板待开工**（2026-12-25 用户：**ETF 走 A**（复用 9-10 `etf_flows_data` 客户端）、
   **银源走 B**（沪银 `AG0` + 汇率换算）；并按卡 9-50 §7.3 **并入原油**：Yahoo `CL=F` 日线 + CFTC `CL` + ETF `USO`）
+  → **✅ 已实现**（2026-12-25：CFTC Socrata / ETF CSV / Yahoo 三个真源 + 银 B + 原油注册；真网读数见 §7.1）
 - **前置**：9-47（金属报价源换 Binance 现货，**报价这环已通**）、4-6（金属适配器本体）
 - **预估**：1–1.5d（含两处真源选型拍板）
 
@@ -40,12 +41,14 @@ L3 燃料与 L4 资金面也永远缺两路（`_quality` 只有 1/3）。
 
 ## 2. 修改范围 (In-Scope)
 
-- [ ] `src/structure_sentinel/services/sources/cftc.py`：占位域 → CFTC 官方 COT 端点（解析 + 周度差分）
-- [ ] `src/structure_sentinel/services/sources/etf_flow.py`（**或**在 `metal._capital` 接 9-10/8-17 已有客户端，
-      按 D2 拍板走一条）
-- [ ] `src/structure_sentinel/services/adapters/metal.py`：仅在需要换注入点时改（报价链、规格表不动）
-- [ ] `tests/test_sources_cftc.py`（新）/ `tests/test_sources_etf_flow.py`（新）：fixture 级解析 + 错误路径
-- [ ] 文档：本卡 + 证据 + README + 样例 `docs/reports/card-9-48-metal-sources-sample.md`（真网 gold 一行）
+- [ ] `src/structure_sentinel/services/sources/cftc.py`：占位域 → CFTC 官方 COT 端点（Socrata 两期 + 周度差分）
+- [ ] `src/structure_sentinel/services/sources/etf_flow.py`：接 9-10 `etf_flows_data`（CSV + 进程内共享缓存）
+- [ ] `src/structure_sentinel/services/sources/yahoo.py`（新）：外盘期货日线（`CL=F`）
+- [ ] `src/structure_sentinel/services/adapters/metal.py`：银 B（沪银 `AG0` × FRED `DEXCHUS`）、原油（Yahoo）、
+      每手规模表、ETF 腿可选（D7 修订）
+- [ ] `src/structure_sentinel/services/adapters/__init__.py` + `services/universe.py`：注册 `crude_oil`（52 → 53）
+- [ ] `tests/test_sources_cftc.py`（新）/ `tests/test_sources_etf_flow.py`（新）/ `tests/test_sources_yahoo.py`（新）
+- [ ] 文档：本卡 + 证据 + README + 样例 `docs/reports/card-9-48-metal-sources-sample.md`（真网三行）
 
 ## 3. 非任务范围 (Out-of-Scope) — 绝对不要碰
 
@@ -74,15 +77,15 @@ L3 燃料与 L4 资金面也永远缺两路（`_quality` 只有 1/3）。
 
 ## 5. 验收标准 (Acceptance Criteria)
 
-- [ ] gold 真网一行不再 ERROR <!-- check: uv run pytest tests/test_adapters_metal.py -q --no-cov -k metal_full_input_from_real_sources -->
-- [ ] CFTC 周度口径（`net_long_change` = 本周 − 上周）<!-- check: uv run pytest tests/test_sources_cftc.py -q --no-cov -k net_long_change_is_week_over_week -->
-- [ ] 取不到就报错、不降级成 None <!-- check: uv run pytest tests/test_sources_cftc.py tests/test_sources_etf_flow.py -q --no-cov -k missing_is_an_error -->
-- [ ] 引擎 / 阈值 / 闸门 / 依赖零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/services/evidence.py src/structure_sentinel/services/thresholds.py src/structure_sentinel/execution/risk_gate.py pyproject.toml uv.lock -->
-- [ ] Lint 0 error <!-- check: uv run ruff check . -->
-- [ ] 格式检查通过 <!-- check: uv run ruff format --check . -->
-- [ ] 类型检查通过 <!-- check: uv run mypy . -->
-- [ ] 分层契约 0 broken <!-- check: uv run lint-imports -->
-- [ ] 全量测试通过（分支覆盖 ≥97%） <!-- check: uv run pytest -q -->
+- [x] gold/xag/crude_oil 真网一行不再 ERROR <!-- check: uv run pytest tests/test_adapters_metal.py -q --no-cov -k "binance_spot or xag_quote or crude_oil_is_registered" -->
+- [x] CFTC 周度口径（`net_long_change` = 本周 − 上周）<!-- check: uv run pytest tests/test_sources_cftc.py -q --no-cov -k parsed_section -->
+- [x] 取不到就报错、不降级成 None <!-- check: uv run pytest tests/test_sources_cftc.py tests/test_sources_etf_flow.py -q --no-cov -k "missing" -->
+- [x] 引擎 / 阈值 / 闸门 / 依赖零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/services/evidence.py src/structure_sentinel/services/thresholds.py src/structure_sentinel/execution/risk_gate.py pyproject.toml uv.lock -->
+- [x] Lint 0 error <!-- check: uv run ruff check . -->
+- [x] 格式检查通过 <!-- check: uv run ruff format --check . -->
+- [x] 类型检查通过 <!-- check: uv run mypy . -->
+- [x] 分层契约 0 broken <!-- check: uv run lint-imports -->
+- [x] 全量测试通过（分支覆盖 ≥97%） <!-- check: uv run pytest -q -->
 
 ## 6. 回退方案
 
@@ -132,6 +135,40 @@ L3 燃料与 L4 资金面也永远缺两路（`_quality` 只有 1/3）。
    `conftest` 加 `etf_flow.reset_cache()`；
 6. 真网读数：`gold`/`xag`（+`crude_oil`）不再 ERROR；一轮 52/53 品种；证据 + README 行转 ✅。
 
+### 7.1 实现期真网读数（2026-12-25，本机）
+
+| 源 | 真网结果 |
+|---|---|
+| **CFTC Socrata** | GC 报告日 2026-12-21：净多 **169,813**（环比 **+1,256**）、总持仓 370,718；SI：净多 **11,837**（**−1,690**）、113,162；CL：净多 **30,039**（**+1,215**）、1,826,935 |
+| **ETF（9-10 CSV）** | GLD 2026-03-31 **−513,287,988.28**；SLV 2026-05-15 **+145,582,493.59**；**USO 不在表里**（全表 51 只 ticker，无 USO/DBO/BNO，最接近的 XLE 是能源股） |
+| **Yahoo `CL=F`** | 2026-12-24：收 **80.93**（开 81.18 / 高 81.43 / 低 80.24 / 量 190,959） |
+| **FRED `DEXCHUS`** | **6.703**（CNY/USD）→ 沪银 10,136 元/kg ÷ 32.1507 ÷ 6.703 ≈ **47.0 USD/oz** |
+
+`watchlist_report --instruments gold,xag,crude_oil`（真网一轮）：
+
+| 品种 | 改前 | 改后 |
+|---|---|---|
+| gold | **ERROR**（`cftc.example.test` / `etf.example.test` 不可达） | **NO_TRADE**（`L3_NO_DIRECTIONAL_BIAS`，闸门 APPROVE） |
+| xag | **ERROR**（exchange 三级全失败） | **NO_TRADE**（同上） |
+| crude_oil | 不在范围 | **NO_TRADE**（同上；完整度按已配置两条腿算 → 不再 `DATA_QUALITY_BELOW_GATE`） |
+
+**实现期两处口径修订**（都写进代码注释与本表）：
+
+1. **ETF 腿可选（D7 修订）**：原油的 ETF（USO）在真源里**不存在** ⇒
+   `ETF_SYMBOLS` 只配 `gold/xag`；没配 ETF 代码的品种该腿留空（`etf_gold_flow=None`），
+   `_sources_for()` 让「完整度」只按**已配置的腿**算（原油 2/2=1.0，否则 2/3<0.80 会被质量闸门挡成
+   `DATA_QUALITY_BELOW_GATE`）。**不是**给空值填 0 —— 字段仍是 `None`，只是不再把「本来没配的腿」算成缺失。
+2. **ETF 空值行要丢**：真表 6,509 行里有几百行形如 `2026-01-13,AGG,`（flow 为空），
+   9-10 的严格解析器会**整表** `DataSourceError` ⇒ `etf_flow.drop_blank_flows()` 只丢「流量列为空」的行
+   （列数不对仍然报错、不静默）。9-10 的解析器本身**未改**。
+
+**仍未打通（与 9-47 同，属结构缺口不是本卡范围）**：`macro` / `state` / `bars` / `events` / `fragility`
+五种层输入金属与原油都还没有接线（金属没有宏观口径、日线也没接进 watchlist）⇒ 三行仍是 NO_TRADE。
+
+**遗留（另开小卡）**：watchlist 行的 `notes` 列对金属为空（`MetalAdapter.notes()` 在探针里返回
+`bars_source=…`，但 `run_decision` 的 `_adapter_notes()` 没取到 —— 怀疑 9-46 的可选协议在金属这条路径上
+被实例重建绕开）⇒ 待查，不影响判定的正确性，只影响「本轮用了哪个源」的可观测性。
+
 ## 8. 修订记录
 
 - 2026-12-25 立项（由卡 9-47 §7.2 的真网复跑结论派生：报价已通，卡在 CFTC/ETF 两个占位域名）。
@@ -142,3 +179,12 @@ L3 燃料与 L4 资金面也永远缺两路（`_quality` 只有 1/3）。
 - 2026-12-25 开工勘察（用户「就按这顺序做 9-48」）：源全部探通（CFTC Socrata 三合约 / FRED DEXCHUS /
   新浪 AG0 / Yahoo `CL=F`），**新增 D8（`top_share` 不映射）**；发现改动是响应形状变更、牵动 ≈70 处测试
   ⇒ 本轮**回滚代码保住绿灯**，勘察结论 + 实施清单见 §7.0，下一轮按单施工。
+- 2026-12-25 实现期修订（用户「按照建议做 9-48」，第二轮按 §7.0 ⑤ 的清单落地）：
+  1. **D7 修订**：真源数据集里**没有** USO/DBO/BNO ⇒ 原油的 ETF 腿不配（留空 `None`），
+     `_sources_for()` 让完整度只按**已配置的腿**算（否则 2/3<0.80 被质量闸门挡死）；
+  2. **ETF 空值行**：真表有 `2026-01-13,AGG,` 这类空值行 ⇒ 适配层 `drop_blank_flows()` 丢空行
+     （9-10 的严格解析器不改；列数不对仍然报错）；
+  3. 客户端端口按 8-5/9-13 的既有手法分层：`CftcClient` 吃 `HttpValueTransport`（数组）、
+     `EtfFlowClient` 吃 `HttpTextTransport`（CSV），各自包一层 `{rows/text: …}` 以复用基类的重试与缓存；
+  4. 契约回归面：`test_adapters_metal.py` / `test_adapters_internals.py` / `test_adapters_us_stock.py` /
+     `test_sources_clients.py` / `test_adapters.py`（注册表 90 → 91）同步；2 个旧 fixture 退役。

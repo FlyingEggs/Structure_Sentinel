@@ -8,7 +8,6 @@ from typing import Any
 import pytest
 
 from structure_sentinel.services.sources import DataSourceError
-from structure_sentinel.services.sources.etf_flow import EtfFlowClient
 from structure_sentinel.services.sources.gex import (
     DEFAULT_BASE_URL,
     REQUEST_HEADERS,
@@ -120,33 +119,6 @@ def test_gex_rejects_bad_envelope(payload: Mapping[str, Any]) -> None:
     """`data` 缺失或不是对象时必须报错。"""
     with pytest.raises(DataSourceError, match=r"gex\.data"):
         GexClient(_Transport(payload)).fetch("NVDA")
-
-
-def test_etf_flow_uses_default_base_url_and_symbol() -> None:
-    """ETF 客户端同样带上 symbol。"""
-    transport = _Transport({"data": {"net_flow_usd": 1.0, "positive_days": 0}})
-
-    EtfFlowClient(transport).fetch("NVDA")
-
-    url, params, _ = transport.calls[0]
-    assert url.endswith("/etf/flows")
-    assert params == {"symbol": "NVDA"}
-
-
-def test_etf_flow_custom_base_url_is_honoured() -> None:
-    """base_url 可注入。"""
-    transport = _Transport({"data": {"net_flow_usd": 1.0, "positive_days": 0}})
-
-    EtfFlowClient(transport, base_url="https://local.test").fetch("NVDA")
-
-    assert transport.calls[0][0].startswith("https://local.test")
-
-
-@pytest.mark.parametrize("payload", [{"code": "0"}, {"data": [1, 2]}])
-def test_etf_flow_rejects_bad_envelope(payload: Mapping[str, Any]) -> None:
-    """`data` 缺失或不是对象时必须报错。"""
-    with pytest.raises(DataSourceError, match=r"etf\.data"):
-        EtfFlowClient(_Transport(payload)).fetch("NVDA")
 
 
 def test_cache_key_separates_symbols() -> None:

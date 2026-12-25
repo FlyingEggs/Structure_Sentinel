@@ -1,4 +1,4 @@
-"""卡 9-50：`services.universe` —— 每日默认范围（52）与注册表 / 品种池的一致性。"""
+"""卡 9-50/9-48：`services.universe` —— 每日默认范围（53）与注册表 / 品种池的一致性。"""
 
 from __future__ import annotations
 
@@ -10,25 +10,28 @@ from structure_sentinel.services.universe import (
     COMMODITY_UNIVERSE,
     CRYPTO_UNIVERSE,
     DEFAULT_UNIVERSE,
+    ENERGY_UNIVERSE,
     METAL_UNIVERSE,
     US_UNIVERSE,
 )
 
 POOL_PATH = Path("data/pools/watchlist.json")
-# 用户 2026-12-25 拍板：币圈 10 / 金银 2 / 国内商品 20 / 美股 20
-EXPECTED_PART_SIZES = (10, 2, 20, 20)
-EXPECTED_TOTAL = 52
+# 用户 2026-12-25 拍板：币圈 10 / 金银 2 / 原油 1（卡 9-48 D7）/ 国内商品 20 / 美股 20
+EXPECTED_PART_SIZES = (10, 2, 1, 20, 20)
+EXPECTED_TOTAL = 53
 
 
 def test_default_universe_sizes_are_pinned() -> None:
-    """四段规模逐个钉死（改动 = 换在看范围，必须显式改卡）。"""
+    """五段规模逐个钉死（改动 = 换在看范围，必须显式改卡）。"""
     assert (
         len(CRYPTO_UNIVERSE),
         len(METAL_UNIVERSE),
+        len(ENERGY_UNIVERSE),
         len(COMMODITY_UNIVERSE),
         len(US_UNIVERSE),
     ) == EXPECTED_PART_SIZES
     assert len(DEFAULT_UNIVERSE) == EXPECTED_TOTAL
+    assert ENERGY_UNIVERSE == ("crude_oil",)
 
 
 def test_every_universe_name_is_registered() -> None:
@@ -47,6 +50,7 @@ def test_universe_parts_hold_exactly_one_asset_class_each() -> None:
 
     assert classes(CRYPTO_UNIVERSE) == {"CRYPTO"}
     assert classes(METAL_UNIVERSE) == {"METAL"}
+    assert classes(ENERGY_UNIVERSE) == {"COMMODITY"}
     assert classes(COMMODITY_UNIVERSE) == {"COMMODITY"}
     assert classes(US_UNIVERSE) == {"US_STOCK"}
 

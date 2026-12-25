@@ -38,7 +38,7 @@ from structure_sentinel.services.sources.gex import GexClient
 
 Payloads = Callable[[str], Mapping[str, Any]]
 GEX_FRAGMENT = "/delayed_quotes/options/"
-ETF_FRAGMENT = "/etf/"
+ETF_FRAGMENT = "etf_flows.csv"  # 卡 9-48 D6：真源 = 9-10 的 CSV（文本）
 KLINE_FRAGMENT = "/kline/get"
 TENCENT_FRAGMENT = "/fqkline/get"
 SINA_FRAGMENT = "getDailyK"
@@ -65,7 +65,10 @@ TENCENT_KLINE_URL = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
 SINA_KLINE_URL = (
     "https://stock.finance.sina.com.cn/usstock/api/json_v2.php/US_MinKService.getDailyK"
 )
-ETF_URL = "https://etf.example.test/etf/flows"
+ETF_URL = (
+    "https://raw.githubusercontent.com/isaergun/etf-flows-data/main/data/etf_flows.csv"
+)
+ETF_CSV = "date,ticker,flow_usd\n2026-01-05,NVDA,-40800000\n2026-01-05,GLD,-40800000\n"
 US_FUEL_MIN_STRENGTH = 1e8
 
 
@@ -93,6 +96,12 @@ class _Transport:
     ) -> Any:
         return self._lookup(url, params)
 
+    def get_text(
+        self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
+    ) -> str:
+        """卡 9-48：ETF 流向表是 CSV 文本（真取一次，同参只回一份表）。"""
+        return str(self._lookup(url, params))
+
 
 @pytest.fixture
 def payloads(coinglass_payloads: Payloads) -> Payloads:
@@ -104,7 +113,7 @@ def _transport(loader: Payloads) -> _Transport:
     return _Transport(
         {
             GEX_FRAGMENT: loader("gex_nvda.json"),
-            ETF_FRAGMENT: loader("etf_flow_nvda.json"),
+            ETF_FRAGMENT: ETF_CSV,
             KLINE_FRAGMENT: loader("us_kline_nvda.json"),
         }
     )
@@ -183,19 +192,17 @@ def test_constraints_are_us_specific(payloads: Payloads) -> None:
 
 
 def test_requests_carry_symbol(payloads: Payloads) -> None:
-    """GEX 的符号在 URL 路径上（CBOE 端点），ETF 的符号在 query 参数上。"""
+    """GEX 的符号在 URL 路径上（CBOE 端点）；ETF 改为一张全 ticker 表（卡 9-48 D6）。"""
     transport = _transport(payloads)
 
     _adapter(payloads, transport=transport).fetch_engine_input()
 
     gex_urls = [url for url, _ in transport.calls if GEX_FRAGMENT in url]
-    etf_symbols = {
-        params["symbol"] for url, params in transport.calls if ETF_FRAGMENT in url
-    }
+    etf_urls = [url for url, _ in transport.calls if ETF_FRAGMENT in url]
     assert gex_urls == [
         "https://cdn.cboe.com/api/global/delayed_quotes/options/NVDA.json"
     ]
-    assert etf_symbols == {"NVDA"}
+    assert etf_urls == [ETF_URL]
 
 
 def test_us_listed_are_registered_with_pool_exchange() -> None:
@@ -287,9 +294,7 @@ def test_malformed_gex_is_rejected(
     payload: Mapping[str, Any], payloads: Payloads
 ) -> None:
     """结构不合法必须报 DataSourceError，不允许静默产出空燃料。"""
-    transport = _Transport(
-        {GEX_FRAGMENT: payload, ETF_FRAGMENT: payloads("etf_flow_nvda.json")}
-    )
+    transport = _Transport({GEX_FRAGMENT: payload, ETF_FRAGMENT: ETF_CSV})
 
     with pytest.raises(DataSourceError):
         _adapter(payloads, transport=transport).fetch_engine_input()
@@ -389,9 +394,7 @@ def test_capital_flow_missing_optional_fields_are_none(payloads: Payloads) -> No
             ],
         },
     }
-    transport = _Transport(
-        {GEX_FRAGMENT: puts_only, ETF_FRAGMENT: payloads("etf_flow_nvda.json")}
-    )
+    transport = _Transport({GEX_FRAGMENT: puts_only, ETF_FRAGMENT: ETF_CSV})
 
     capital = _adapter(payloads, transport=transport).fetch_engine_input().capital
 
@@ -691,7 +694,7 @@ def test_bars_fall_back_to_tencent(payloads: Payloads) -> None:
     transport = _Transport(
         {
             GEX_FRAGMENT: payloads("gex_nvda.json"),
-            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
+            ETF_FRAGMENT: ETF_CSV,
             TENCENT_FRAGMENT: _tencent_payload(),
         }
     )
@@ -712,7 +715,7 @@ def test_bars_fall_back_to_sina(payloads: Payloads) -> None:
     transport = _Transport(
         {
             GEX_FRAGMENT: payloads("gex_nvda.json"),
-            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
+            ETF_FRAGMENT: ETF_CSV,
             SINA_FRAGMENT: _sina_payload(),
         }
     )
@@ -734,7 +737,7 @@ def test_bars_all_sources_failing_degrades_to_empty(
     transport = _Transport(
         {
             GEX_FRAGMENT: payloads("gex_nvda.json"),
-            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
+            ETF_FRAGMENT: ETF_CSV,
         }
     )
 
@@ -758,7 +761,7 @@ def test_bars_needed_is_max_of_required_and_confirmation(payloads: Payloads) -> 
     transport = _Transport(
         {
             GEX_FRAGMENT: payloads("gex_nvda.json"),
-            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
+            ETF_FRAGMENT: ETF_CSV,
             TENCENT_FRAGMENT: _tencent_payload(),
         }
     )
@@ -781,7 +784,7 @@ def test_bars_empty_rows_fall_through_all_sources(
     transport = _Transport(
         {
             GEX_FRAGMENT: payloads("gex_nvda.json"),
-            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
+            ETF_FRAGMENT: ETF_CSV,
             KLINE_FRAGMENT: {"data": {"klines": []}},
             TENCENT_FRAGMENT: {"data": {"usNVDA.OQ": {"day": []}}},
             SINA_FRAGMENT: [],
@@ -817,7 +820,7 @@ def test_unknown_exchange_skips_eastmoney_and_tencent(payloads: Payloads) -> Non
     transport = _Transport(
         {
             GEX_FRAGMENT: payloads("gex_nvda.json"),
-            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
+            ETF_FRAGMENT: ETF_CSV,
             SINA_FRAGMENT: _sina_payload(),
         }
     )
@@ -841,7 +844,7 @@ def test_tencent_is_only_for_nasdaq_and_nyse(payloads: Payloads, exchange: str) 
     transport = _Transport(
         {
             GEX_FRAGMENT: payloads("gex_nvda.json"),
-            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
+            ETF_FRAGMENT: ETF_CSV,
             SINA_FRAGMENT: _sina_payload(),
         }
     )
@@ -889,17 +892,23 @@ def test_etf_failure_degrades_to_none(
 @pytest.mark.parametrize(
     ("etf_payload", "reason"),
     [
-        ({"data": "bad"}, "etf.data 必须是 JSON 对象"),
-        ({"data": {}}, "etf.net_flow_usd 缺失"),
+        (
+            "date,ticker,flow\n2026-01-05,NVDA,-1\n",
+            "etf_flows_data: CSV 表头不符（期望 date,ticker,flow_usd，实际 date,ticker,flow）",
+        ),
+        (
+            "date,ticker,flow_usd\n2026-01-05,NVDA,x\n",
+            "etf_flows_data: 第 2 行数值非法：'x'",
+        ),
     ],
 )
 def test_etf_malformed_payload_degrades_to_none(
     payloads: Payloads,
-    etf_payload: Mapping[str, Any],
+    etf_payload: str,
     reason: str,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """ETF 载荷非法/缺 net_flow_usd → 同样降级 None（畸形响应不许阻断 live）。"""
+    """ETF 载荷（CSV）非法 → 同样降级 None（畸形响应不许阻断 live）。"""
     transport = _Transport(
         {
             GEX_FRAGMENT: payloads("gex_nvda.json"),
@@ -947,7 +956,7 @@ def test_gex_without_price_reports_exact_path(
     monkeypatch.setattr(us_stock_module, "GexClient", _NoPrice)
     transport = _Transport(
         {
-            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
+            ETF_FRAGMENT: ETF_CSV,
             KLINE_FRAGMENT: payloads("us_kline_nvda.json"),
         }
     )
@@ -1020,7 +1029,7 @@ def test_fragility_is_none_without_bars(payloads: Payloads) -> None:
     transport = _Transport(
         {
             GEX_FRAGMENT: payloads("gex_nvda.json"),
-            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
+            ETF_FRAGMENT: ETF_CSV,
         }
     )
 
@@ -1451,7 +1460,7 @@ def _mirror_transport(payloads: Payloads, mirror: Mapping[str, Any]) -> _Transpo
     return _Transport(
         {
             GEX_FRAGMENT: payloads("gex_nvda.json"),
-            ETF_FRAGMENT: payloads("etf_flow_nvda.json"),
+            ETF_FRAGMENT: ETF_CSV,
             KLINE_FRAGMENT: payloads("us_kline_nvda.json"),
             MIRROR_FRAGMENT: mirror,
         }

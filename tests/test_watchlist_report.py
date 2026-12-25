@@ -140,7 +140,7 @@ def test_build_row_swing_failure_only_empties_hits() -> None:
 def test_main_default_covers_universe_and_prints_markdown(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """卡 9-50：缺省范围 = 池 + 金属 52 个（不是注册表 90）。"""
+    """卡 9-50：缺省范围 = 池 + 金属 52 个（不是注册表 90）；卡 9-48 又并入原油 → 53 个。"""
     code = w.main([], decide=_decide_ok, swing=_swing_ok, clock=lambda: NOW, env={})
     out = capsys.readouterr().out
     assert code == w.EXIT_OK
@@ -273,7 +273,7 @@ def test_main_uses_sys_argv_when_argv_missing(
 
 
 def test_resolve_instruments_default_is_universe() -> None:
-    """卡 9-50：缺省是「池 + 金属」52 个；`all_instruments=True` 才回注册表全集。"""
+    """卡 9-50：缺省是「池 + 金属」52 个（卡 9-48 起 53）；`all_instruments=True` 才回注册表全集。"""
     assert w._resolve_instruments(None) == DEFAULT_UNIVERSE
     assert w._resolve_instruments(None, all_instruments=True) == available_instruments()
     assert set(DEFAULT_UNIVERSE) <= set(available_instruments())
