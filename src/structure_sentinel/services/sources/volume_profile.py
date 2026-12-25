@@ -41,6 +41,9 @@ HALF_BIN = 0.5
 QUALITY_PROFILE: FuelQuality = "MEDIUM"
 # 卡 9-51：时间衰减的半步（半衰期定义），仅当 decay_half_life_bars > 0 时生效
 DECAY_HALF = 0.5
+# 卡 9-52 D4（用户 2026-12-25 拍板）：**代理口径默认打开衰减** —— 半衰期 48 根
+# （1h ≈ 2 天、1d ≈ 48 天；9-51 读数：打开后剩余燃料 −31%~−42%）。`decay_half_life_bars=0` 可关。
+DEFAULT_DECAY_HALF_LIFE_BARS = 48
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,14 +67,15 @@ def build_zones(
     *,
     bins: int = DEFAULT_BINS,
     lookback_bars: int = DEFAULT_LOOKBACK_BARS,
-    decay_half_life_bars: int = 0,
+    decay_half_life_bars: int = DEFAULT_DECAY_HALF_LIFE_BARS,
 ) -> tuple[LiquidationZone, ...]:
     """把 K 线折成 ``LiquidationZone`` 列表（按价格升序；数据不足返回空）。
 
-    ``decay_half_life_bars``（卡 9-51，**缺省 0 = 关闭**，既有路径行为不变）：
-    打开的桶按「最后一次被成交距今多少根」做**时间衰减**（半衰期），
-    ``consumed_ratio = 1 − 0.5^(age / half_life)`` ⇒ ``remaining_usd`` 才真的随时间打折
-    （成交密集带是代理，不是真清算带，衰减口径同样是代理口径，见模块 docstring）。
+    ``decay_half_life_bars``（卡 9-51 引入，**卡 9-52 D4 起默认 = 48 根，即代理口径默认打开衰减**）：
+    每个桶按「最后一次被成交距今多少根」做**时间衰减**（半衰期），
+    ``consumed_ratio = 1 − 0.5^(age / half_life)`` ⇒ ``remaining_usd`` 随时间打折
+    （成交密集带是代理，不是真清算带，衰减口径同样是代理口径，见模块 docstring）；
+    ``decay_half_life_bars=0`` 可关（回到 9-51 之前的口径）。
     """
     _require_positive(bins, "bins")
     _require_positive(lookback_bars, "lookback_bars")

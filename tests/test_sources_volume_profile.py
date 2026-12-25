@@ -48,8 +48,10 @@ def _profile(zone_price: float, notional: float, side: ZoneSide) -> LiquidationZ
 
 
 def test_buckets_carry_turnover_and_self_declared_source() -> None:
-    """桶内累加成交额（量 × 典型价），且每个 zone 自报代理来源与质量。"""
-    zones = build_zones(WIDE_BARS, PRICE, bins=BINS, lookback_bars=LOOKBACK)
+    """桶内累加成交额（量 × 典型价），且每个 zone 自报代理来源与质量（关掉衰减看纯分桶）。"""
+    zones = build_zones(
+        WIDE_BARS, PRICE, bins=BINS, lookback_bars=LOOKBACK, decay_half_life_bars=0
+    )
 
     assert zones == (
         _profile(BIN0_CENTER, 1143.0, "long"),
@@ -158,7 +160,13 @@ def test_half_missing_bar_is_skipped_but_scan_continues(missing: str) -> None:
         else PriceBar(close=100.0, volume=9.0, high=100.0, low=None)
     )
 
-    zones = build_zones((broken, *WIDE_BARS), PRICE, bins=BINS, lookback_bars=LOOKBACK)
+    zones = build_zones(
+        (broken, *WIDE_BARS),
+        PRICE,
+        bins=BINS,
+        lookback_bars=LOOKBACK,
+        decay_half_life_bars=0,
+    )
 
     assert zones == (
         _profile(BIN0_CENTER, 1143.0, "long"),
@@ -174,7 +182,9 @@ def test_negative_volume_is_ignored() -> None:
         PriceBar(close=120.0, volume=-4.0, high=125.0, low=115.0),
     )
 
-    zones = build_zones(bars, PRICE, bins=1, lookback_bars=LOOKBACK)
+    zones = build_zones(
+        bars, PRICE, bins=1, lookback_bars=LOOKBACK, decay_half_life_bars=0
+    )
 
     assert zones == (_profile(120.0, 1200.0, "short"),)
 
@@ -183,11 +193,27 @@ def test_negative_volume_is_ignored() -> None:
 
 # WIDE_BARS 里各桶「最后一次被成交」的下标：桶 0 → 1、桶 1 → 2、桶 3 → 3（共 4 根）
 DECAY_AGES = (2, 1, 0)
+# 桶 0 的成交额（量 × 典型价）与「刚衰减一点点」的上界（半衰期 48 根时 ≈ 2.8%）
+BIN0_TURNOVER = 1143.0
+DECAY_TAIL_LIMIT = 0.1
 
 
-def test_decay_is_off_by_default() -> None:
-    """缺省不衰减：``consumed_ratio`` 恒 0（9-51 之前的路径一字不变，金标不受影响）。"""
+def test_decay_is_on_by_default() -> None:
+    """卡 9-52 D4：**代理口径默认打开衰减**（半衰期 48 根）——旧的桶被折价，刚成交的桶不折。"""
     zones = build_zones(WIDE_BARS, PRICE, bins=BINS, lookback_bars=LOOKBACK)
+
+    oldest, middle, newest = (zone.consumed_ratio for zone in zones)
+    assert 0.0 < oldest < DECAY_TAIL_LIMIT
+    assert 0.0 < middle < oldest
+    assert newest == 0.0
+    assert zones[0].remaining_usd < BIN0_TURNOVER
+
+
+def test_decay_can_be_switched_off_explicitly() -> None:
+    """``decay_half_life_bars=0`` 回到 9-51 之前的口径（``consumed_ratio`` 恒 0）。"""
+    zones = build_zones(
+        WIDE_BARS, PRICE, bins=BINS, lookback_bars=LOOKBACK, decay_half_life_bars=0
+    )
 
     assert [zone.consumed_ratio for zone in zones] == [0.0, 0.0, 0.0]
 

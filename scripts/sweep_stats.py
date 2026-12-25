@@ -80,7 +80,7 @@ def decay_reading(bars: Sequence[PriceBar]) -> dict[str, float]:
     """同一段 K 线：不衰减 vs 半衰期 48 根的「剩余燃料」总量（读 D 提醒的力度）。"""
     window = bars[-BAND_LOOKBACK_BARS:]
     price = bars[-1].close
-    plain = build_zones(window, price)
+    plain = build_zones(window, price, decay_half_life_bars=0)
     decayed = build_zones(window, price, decay_half_life_bars=DECAY_HALF_LIFE_BARS)
     return {
         "zones": float(len(plain)),
