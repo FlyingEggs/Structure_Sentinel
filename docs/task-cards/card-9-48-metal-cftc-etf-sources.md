@@ -68,6 +68,9 @@ L3 燃料与 L4 资金面也永远缺两路（`_quality` 只有 1/3）。
   占位域名 `etf.example.test` 退役；
 - **D7｜并入原油（卡 9-50 §7.3）**：`crude_oil` 走同一套外部源 —— 报价 Yahoo `CL=F` 日线、
   CFTC `CL`（NYMEX WTI）、ETF `USO`；合约规格表按 NYMEX CL（1000 桶/手、tick 0.01 美元/桶）逐条注明来源。
+- **D8｜`top_share` 不映射（2026-12-25 勘察新增）**：真源 CFTC 的 `conc_net_le_4_tdr_*`（前 4 名集中度，实测
+  13–38%）与 4-6 的 `top_share`（0–1，≥0.6 才 HIGH）不是同一个量纲 ⇒ **不产出这个键**（D1 不猜），
+  金属 zone 的 `quality` 由 HIGH 落回中性 `MEDIUM`（既有断言按此同步，卡里写明是口径修正不是削弱断言）。
 
 ## 5. 验收标准 (Acceptance Criteria)
 
@@ -87,6 +90,48 @@ L3 燃料与 L4 资金面也永远缺两路（`_quality` 只有 1/3）。
 
 ## 7. 读数（实现期回填）
 
+### 7.0 开工前勘察（2026-12-25，本轮只做勘察与拍板记录，代码未落）
+
+**① CFTC Socrata**（`publicreporting.cftc.gov/resource/6dca-aqww.json`，COT · Futures Only）：
+
+| 合约 | `cftc_contract_market_code` | 最新报告日 | `noncomm_positions_long_all` / `short_all` | 净多（手） |
+|---|---|---|---|---|
+| COMEX 黄金 `GC` | `088691` | 2026-12-21 | 219,516 / 49,703 | **169,813** |
+| COMEX 白银 `SI` | `084691` | 2026-12-21 | 32,444 / 20,607 | **11,837** |
+| NYMEX WTI `CL` | `067651` | 2026-12-21 | 282,012 / 251,973 | **30,039** |
+
+- 字段：`report_date_as_yyyy_mm_dd`、`open_interest_all`、`noncomm_positions_long_all/short_all`（字符串型数值）；
+  取最近 2 期（12-21 与 12-16）→ `net_long_change` = 本期净多 − 上期净多（D3）；
+- **架构注意**：响应是**数组** ⇒ 走 `get_json_value`（`HttpValueTransport`），不是 `get_json`；
+- 实测 flake：gold 那次 `SSL: UNEXPECTED_EOF_WHILE_READING`（银/原油同刻 200）⇒ 客户端必须带 `attempts` 重试；
+- **`top_share` 不映射**（新增 D8）：`conc_net_le_4_tdr_long_all` 实测 13.2 / 13.4 / 20.7（%）——
+  与 4-6 的「席位集中度」（0–1，≥0.6 才 HIGH）**不是同一个量纲** ⇒ 不写这个键，
+  适配器 `seat_zone(concentration=None)` 走中性 `MEDIUM`（如实反映「拿不到集中度」，D1）。
+
+**② ETF 流向 = A**（9-10 `etf_flows_data`）：`etf_flows.csv`（`date,ticker,flow_usd`）**全 ticker 一张表** ⇒
+必须加**进程内共享缓存**（同 9-49 FRED 的做法），否则 53 个品种各拉一遍整表；
+传输要 `get_text`（`HttpxTransport` 有）。
+
+**③ 银 B + 原油（D7）**：新浪 `AG0` 2026-12-24 收 **10,136 元/kg**；FRED `DEXCHUS` = **6.703**（CNY/USD）
+⇒ 折算 ≈ `10136 / 32.1507 / 6.703 ≈ 47.0 USD/oz`；Yahoo `CL=F` 最近 4 根日线可取（`chart.result[0].timestamp`
++ `indicators.quote[0].{open,high,low,close,volume}`）。
+
+**④ 本轮为何未落代码（如实记录）**：CFTC / ETF 换真源是**响应形状变更**（JSON 对象 → Socrata 数组 / CSV 文本），
+牵动 `test_adapters_metal.py`（~30 处）、`test_adapters_internals.py`（~15）、`test_adapters_us_stock.py`（~25）、
+`test_sources_clients.py`（3）共 **≈70 处测试 + 3 个 fixture**，另需新写 Yahoo 客户端与 `crude_oil` 的参数/规格/注册。
+一轮内做完风险过高 ⇒ **已把改动回滚，仓库保持绿灯**（242 passed），留下一轮按下面清单开工。
+
+**⑤ 下一轮实施清单（照单做）**：
+1. `cftc.py`：`CONTRACT_CODES{GC/SI/CL}`、Socrata 两期查询（`get_json_value` + `attempts` 重试）、
+   输出 `net_long / net_long_change / open_interest / report_date / source`（**无 top_share**）；
+2. `etf_flow.py`：接 9-10 `EtfFlowsDataClient`（`get_text`）+ 共享 TTL 缓存(`reset_cache`) → `net_flow_usd`；
+3. `metal.py`：`xag` 走「新浪 AG0 × FRED DEXCHUS → USD/oz」（`source=sina:AG0+fred:DEXCHUS`）；
+4. 新增 `services/sources/yahoo.py`（chart API 日线）+ `crude_oil` 注册（Yahoo `CL=F` / CFTC `CL` / ETF `USO` /
+   规格按 NYMEX CL 1000 桶/手、tick 0.01）+ `universe.py` 52→53 + `test_instrument_params_snapshot` 金标；
+5. 同步测试：3 个 fixture（CFTC 数组 / ETF CSV）+ 上述 ≈70 处断言（zone 质量 HIGH→MEDIUM）；
+   `conftest` 加 `etf_flow.reset_cache()`；
+6. 真网读数：`gold`/`xag`（+`crude_oil`）不再 ERROR；一轮 52/53 品种；证据 + README 行转 ✅。
+
 ## 8. 修订记录
 
 - 2026-12-25 立项（由卡 9-47 §7.2 的真网复跑结论派生：报价已通，卡在 CFTC/ETF 两个占位域名）。
@@ -94,3 +139,6 @@ L3 燃料与 L4 资金面也永远缺两路（`_quality` 只有 1/3）。
   汇率优先 FRED `DEXCHUS`）；并按卡 9-50 §7.3 **并入原油**（Yahoo `CL=F` + CFTC `CL` + ETF `USO`）
   ⇒ 见 D5 / D6 / D7。开工时把 `crude_oil` 一并注册（`COMMODITY_*`? 不：原油走的是**外盘口径**，
   注册到 `metal.py` 同族的外部源适配器更合适，见开工时的修订）。
+- 2026-12-25 开工勘察（用户「就按这顺序做 9-48」）：源全部探通（CFTC Socrata 三合约 / FRED DEXCHUS /
+  新浪 AG0 / Yahoo `CL=F`），**新增 D8（`top_share` 不映射）**；发现改动是响应形状变更、牵动 ≈70 处测试
+  ⇒ 本轮**回滚代码保住绿灯**，勘察结论 + 实施清单见 §7.0，下一轮按单施工。
