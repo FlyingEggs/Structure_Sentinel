@@ -1,0 +1,2 @@
+2600:1402:9800:996::1b46 e6982.dsca.akamaiedge.net api.nasdaq.com api.nasdaq.com.edgekey.net
+2600:1402:9800:980::1b46 e6982.dsca.akamaiedge.net api.nasdaq.com api.nasdaq.com.edgekey.net

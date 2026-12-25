@@ -1,0 +1,6 @@
+screener.json	000	rc=28	0	https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=25&offset=0&download=true&sortColumn=marketCap&sortOrder=desc
+NVDA_targetprice.json	000	rc=28	0	https://api.nasdaq.com/api/analyst/NVDA/targetprice
+NVDA_earnings_forecast.json	000	rc=28	0	https://api.nasdaq.com/api/analyst/NVDA/earnings-forecast
+NVDA_summary.json	000	rc=28	0	https://api.nasdaq.com/api/quote/NVDA/summary?assetclass=stocks
+yahoo_nvda_chart.json	429	rc=0	19	https://query1.finance.yahoo.com/v8/finance/chart/NVDA?range=5d&interval=1d
+stockanalysis_nvda_forecast.html	200	rc=0	171758	https://stockanalysis.com/stocks/nvda/forecast/
