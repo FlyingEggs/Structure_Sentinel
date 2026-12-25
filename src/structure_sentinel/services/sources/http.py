@@ -115,8 +115,17 @@ class HttpxTransport:
         params: Mapping[str, str],
         headers: Mapping[str, str],
     ) -> Any:
-        """返回解析后的 JSON 值；传输层错误统一收敛成 ``DataSourceError``。"""
-        return self._get_response(url, params=params, headers=headers).json()
+        """返回解析后的 JSON 值；传输层错误 / 坏 JSON 统一收敛成 ``DataSourceError``。
+
+        卡 9-49：200 + 非 JSON 响应（HTML/限流页）也要收敛 —— 否则 ``response.json()`` 抛出的
+        ``JSONDecodeError``（``ValueError``）会穿透调用方的 ``except DataSourceError`` 兜底，
+        把「降级」变成「整行 ERROR」（实测：东财席位页让商品每轮随机挂一只）。
+        """
+        response = self._get_response(url, params=params, headers=headers)
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise DataSourceError(f"响应不是合法 JSON：{url}（{exc}）") from exc
 
     def get_text(
         self,

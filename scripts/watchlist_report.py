@@ -30,7 +30,13 @@ from pathlib import Path
 from structure_sentinel.app import DecisionRequest, run_decision
 from structure_sentinel.engine.pipeline import run_pipeline
 from structure_sentinel.execution.risk_gate import evaluate_gate
-from structure_sentinel.models.contracts import Bar, GateContext, PriceBar
+from structure_sentinel.models.contracts import (
+    Bar,
+    EventWindow,
+    GateContext,
+    MacroState,
+    PriceBar,
+)
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.models.market import FragilityInput, FundingFlowSnapshot
 from structure_sentinel.services import DataSourceError
@@ -82,9 +88,12 @@ CRYPTO_BUFFER = 5
 TIMEOUT_S = 30.0
 MS_PER_DAY = 86_400_000
 MS_PER_HOUR = 3_600_000
-# 代理口径下**始终**缺的输入（无 FRED key）：capital / fragility 改为按取数结果动态记（卡 9-41）
-PROXY_GAP_HEAD: tuple[str, ...] = ("macro", "events")
+# 代理口径下的缺口**全部**按取数结果动态记（卡 9-41 先改 capital/fragility；卡 9-49 把 macro/events 也接上 FRED）
 PROXY_NOTE_L3: str = "l3=volume_profile(proxy)"
+PROXY_NOTE_L0: str = "l0=fred"
+PROXY_NOTE_L0_MISSING: str = "macro(L0 未生效)"
+PROXY_NOTE_L10: str = "l10=fred+opex"
+PROXY_NOTE_L10_MISSING: str = "events(L10 未生效)"
 PROXY_NOTE_CAPITAL: str = "capital=binance_futures"
 PROXY_NOTE_CAPITAL_MISSING: str = "capital(L4 未生效)"
 PROXY_NOTE_KEY: str = "无 COINGLASS_API_KEY → Binance 代理口径"
@@ -179,12 +188,37 @@ def proxy_fragility(
     return None if adapter is None else adapter.fragility_from(bars)
 
 
+def proxy_macro(instrument: str) -> MacroState | None:
+    """代理口径的 L0 宏观（卡 9-49）：``CryptoAdapter.macro_state()``（FRED 三序列）；取不到 → None。"""
+    adapter = _crypto_adapter(instrument)
+    return None if adapter is None else adapter.macro_state()
+
+
+def proxy_events(instrument: str) -> tuple[EventWindow, ...]:
+    """代理口径的 L10 事件日历（卡 9-49）：FRED 发布日程 + OPEX；取不到 → 空元组。"""
+    adapter = _crypto_adapter(instrument)
+    return () if adapter is None else adapter.event_windows()
+
+
 def _proxy_gaps(
-    funding: FundingFlowSnapshot | None, fragility: FragilityInput | None
+    funding: FundingFlowSnapshot | None,
+    fragility: FragilityInput | None,
+    macro: MacroState | None,
+    events: tuple[EventWindow, ...],
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """代理口径的动态 ``data_gaps`` / ``notes``（卡 9-41 D1/D4）：取到就不记缺、文案如实。"""
-    gaps = list(PROXY_GAP_HEAD)
+    """代理口径的动态 ``data_gaps`` / ``notes``（9-41 D1/D4 + 9-49）：取到就不记缺、文案如实。"""
+    gaps: list[str] = []
     notes = [PROXY_NOTE_L3]
+    if macro is None:
+        gaps.append("macro")
+        notes.append(PROXY_NOTE_L0_MISSING)
+    else:
+        notes.append(PROXY_NOTE_L0)
+    if not events:
+        gaps.append("events")
+        notes.append(PROXY_NOTE_L10_MISSING)
+    else:
+        notes.append(PROXY_NOTE_L10)
     if funding is None:
         gaps.append("capital")
         notes.append(PROXY_NOTE_CAPITAL_MISSING)
@@ -196,7 +230,7 @@ def _proxy_gaps(
     return tuple(gaps), tuple(notes)
 
 
-def decide_crypto_proxy(
+def decide_crypto_proxy(  # noqa: PLR0913  # reason: 公开入口，5 个可选注入点（测试打桩）+ 时钟
     instrument: str,
     *,
     clock: Callable[[], datetime],
@@ -204,8 +238,11 @@ def decide_crypto_proxy(
     fragility_fn: Callable[
         [str, tuple[PriceBar, ...]], FragilityInput | None
     ] = proxy_fragility,
+    macro_fn: Callable[[str], MacroState | None] = proxy_macro,
+    events_fn: Callable[[str], tuple[EventWindow, ...]] = proxy_events,
 ) -> DecisionOutcome:
-    """加密无 key 回退（D4 + 卡 9-41）：Binance 1h 已收盘 K → volume_profile 代理 + 免费资金面/L3.6 → 闸门。"""
+    """加密无 key 回退（D4 + 卡 9-41 + 9-49）：Binance 1h 已收盘 K → volume_profile 代理
+    + 免费资金面/L3.6 + FRED 宏观/事件日历 → 闸门。"""
     try:
         adapter = adapter_for(instrument)
         now = clock()
@@ -214,10 +251,14 @@ def decide_crypto_proxy(
         base = replace(inputs[-1], constraints=CRYPTO_CONSTRAINTS)
         funding = funding_fn(instrument)
         fragility = fragility_fn(instrument, base.bars)
+        macro = macro_fn(instrument)
+        events = events_fn(instrument)
         market = (
             base.market if funding is None else replace(base.market, funding=funding)
         )
-        engine_input = replace(base, market=market, fragility=fragility)
+        engine_input = replace(
+            base, market=market, fragility=fragility, macro=macro, events=events
+        )
         plan = run_pipeline(engine_input, adapter.params, now=now)
         gate = evaluate_gate(
             plan,
@@ -233,7 +274,7 @@ def decide_crypto_proxy(
         LOGGER.warning("代理口径失败（%s）：%s", instrument, exc)
         return _failure(exc)
     executable = gate.adjusted_plan or plan
-    gaps, notes = _proxy_gaps(funding, fragility)
+    gaps, notes = _proxy_gaps(funding, fragility, macro, events)
     return DecisionOutcome(
         decision=executable.decision,
         direction=executable.direction,

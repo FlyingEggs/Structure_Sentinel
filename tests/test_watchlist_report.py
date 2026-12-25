@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 from scripts import watchlist_report as w
-from structure_sentinel.models.contracts import Bar
+from structure_sentinel.models.contracts import Bar, EventWindow, MacroState
 from structure_sentinel.models.market import FragilityInput, FundingFlowSnapshot
 from structure_sentinel.services import DataSourceError
 from structure_sentinel.services.adapters import available_instruments
@@ -339,46 +340,105 @@ PROXY_FRAGILITY = FragilityInput(
     deviation_percentile=30.0,
 )
 NOTE_L3 = "l3=volume_profile(proxy)"
+NOTE_L0 = "l0=fred"
+NOTE_L0_MISSING = "macro(L0 未生效)"
+NOTE_L10 = "l10=fred+opex"
+NOTE_L10_MISSING = "events(L10 未生效)"
 NOTE_KEY = "无 COINGLASS_API_KEY → Binance 代理口径"
+PROXY_MACRO = MacroState(
+    dxy=125.78, us10y_yield=4.42, real_yield=1.71, dxy_change_pct=0.12
+)
+PROXY_EVENTS = (EventWindow("FOMC", "2026-12-16T19:00:00Z", "2026-12-16T20:00:00Z"),)
+
+
+@dataclass(frozen=True, slots=True)
+class _ProxyCase:
+    """一组 `_proxy_gaps` 输入 + 期望（参数化用，避免 6 个位置参数）。"""
+
+    funding: FundingFlowSnapshot | None
+    fragility: FragilityInput | None
+    macro: MacroState | None
+    events: tuple[EventWindow, ...]
+    gaps: tuple[str, ...]
+    notes: tuple[str, ...]
 
 
 @pytest.mark.parametrize(
-    ("funding", "fragility", "expected_gaps", "expected_notes"),
+    "case",
     [
-        (
+        _ProxyCase(
             PROXY_FUNDING,
             PROXY_FRAGILITY,
+            PROXY_MACRO,
+            PROXY_EVENTS,
+            (),
+            (NOTE_L3, NOTE_L0, NOTE_L10, "capital=binance_futures", NOTE_KEY),
+        ),
+        _ProxyCase(
+            PROXY_FUNDING,
+            PROXY_FRAGILITY,
+            None,
+            (),
             ("macro", "events"),
-            (NOTE_L3, "capital=binance_futures", NOTE_KEY),
+            (
+                NOTE_L3,
+                NOTE_L0_MISSING,
+                NOTE_L10_MISSING,
+                "capital=binance_futures",
+                NOTE_KEY,
+            ),
         ),
-        (
+        _ProxyCase(
             None,
             PROXY_FRAGILITY,
-            ("macro", "events", "capital"),
-            (NOTE_L3, "capital(L4 未生效)", NOTE_KEY),
+            PROXY_MACRO,
+            PROXY_EVENTS,
+            ("capital",),
+            (NOTE_L3, NOTE_L0, NOTE_L10, "capital(L4 未生效)", NOTE_KEY),
         ),
-        (
+        _ProxyCase(
             PROXY_FUNDING,
             None,
-            ("macro", "events", "fragility"),
-            (NOTE_L3, "capital=binance_futures", NOTE_KEY),
+            None,
+            PROXY_EVENTS,
+            ("macro", "fragility"),
+            (
+                NOTE_L3,
+                NOTE_L0_MISSING,
+                NOTE_L10,
+                "capital=binance_futures",
+                NOTE_KEY,
+            ),
         ),
-        (
+        _ProxyCase(
             None,
             None,
+            None,
+            (),
             ("macro", "events", "capital", "fragility"),
-            (NOTE_L3, "capital(L4 未生效)", NOTE_KEY),
+            (
+                NOTE_L3,
+                NOTE_L0_MISSING,
+                NOTE_L10_MISSING,
+                "capital(L4 未生效)",
+                NOTE_KEY,
+            ),
         ),
     ],
+    ids=[
+        "all-fine",
+        "l0-l10-missing",
+        "capital-missing",
+        "fragility-missing",
+        "all-missing",
+    ],
 )
-def test_proxy_gaps_are_dynamic(
-    funding: FundingFlowSnapshot | None,
-    fragility: FragilityInput | None,
-    expected_gaps: tuple[str, ...],
-    expected_notes: tuple[str, ...],
-) -> None:
-    """卡 9-41 D1/D4：取到就不记缺；文案如实（取不到才写 capital(L4 未生效)）。"""
-    assert w._proxy_gaps(funding, fragility) == (expected_gaps, expected_notes)
+def test_proxy_gaps_are_dynamic(case: _ProxyCase) -> None:
+    """卡 9-41 D1/D4 + 9-49：四路都「取到就不记缺」；取不到才写 `…(Lx 未生效)`。"""
+    assert w._proxy_gaps(case.funding, case.fragility, case.macro, case.events) == (
+        case.gaps,
+        case.notes,
+    )
 
 
 def test_proxy_decider_feeds_free_capital_and_fragility(
@@ -403,10 +463,34 @@ def test_proxy_decider_feeds_free_capital_and_fragility(
     assert not reasoning["layer_3_6_fragility"].startswith("SKIPPED")
 
 
+def test_proxy_decider_feeds_macro_and_events(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """卡 9-49：代理口径也把 L0 宏观 / L10 事件日历喂进引擎 → 这两条缺口消失。"""
+    monkeypatch.setattr(w, "_crypto_hourly", lambda symbol, now: PROXY_BARS)
+
+    outcome = w.decide_crypto_proxy(
+        "bnb",
+        clock=lambda: NOW,
+        funding_fn=lambda instrument: PROXY_FUNDING,
+        fragility_fn=lambda instrument, bars: PROXY_FRAGILITY,
+        macro_fn=lambda instrument: PROXY_MACRO,
+        events_fn=lambda instrument: PROXY_EVENTS,
+    )
+
+    assert outcome.error is None
+    assert outcome.data_gaps == ()
+    assert NOTE_L0 in outcome.notes
+    assert NOTE_L10 in outcome.notes
+    reasoning = dict(outcome.reasoning)
+    assert not reasoning["layer_0_trend"].startswith("SKIPPED")
+    assert reasoning["layer_2_event"] != "SKIPPED"  # 事件日历有窗口了（L10 生效）
+
+
 def test_proxy_decider_keeps_gaps_when_free_sources_fail(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """卡 9-41 D1：免费源全失败 → capital / fragility 仍记缺（不假装有）。"""
+    """卡 9-41 D1 + 9-49：免费源全失败 → 四条缺口全记（不假装有）。"""
     monkeypatch.setattr(w, "_crypto_hourly", lambda symbol, now: PROXY_BARS)
 
     outcome = w.decide_crypto_proxy(
@@ -414,8 +498,12 @@ def test_proxy_decider_keeps_gaps_when_free_sources_fail(
         clock=lambda: NOW,
         funding_fn=lambda instrument: None,
         fragility_fn=lambda instrument, bars: None,
+        macro_fn=lambda instrument: None,
+        events_fn=lambda instrument: (),
     )
 
     assert outcome.error is None
     assert outcome.data_gaps == ("macro", "events", "capital", "fragility")
     assert "capital(L4 未生效)" in outcome.notes
+    assert NOTE_L0_MISSING in outcome.notes
+    assert NOTE_L10_MISSING in outcome.notes

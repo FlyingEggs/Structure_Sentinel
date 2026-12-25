@@ -19,6 +19,7 @@ from structure_sentinel.services.adapters import btc as btc_adapter
 from structure_sentinel.services.adapters import us_stock as us_stock_adapter
 from structure_sentinel.services.sources import DataSourceError
 from structure_sentinel.services.sources import exchange as exchange_source
+from structure_sentinel.services.sources import fred as fred_source
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 FIXED_NOW = datetime(2025, 12, 10, 20, 30, tzinfo=timezone.utc)
@@ -67,8 +68,11 @@ def isolated_source_health(monkeypatch: pytest.MonkeyPatch) -> None:
 
     不清空会让上一个用例攒下的「连续失败」把源熔断掉（后面的用例莫名跳过主源）；
     不静音等待则 `attempts=3` 的用例每次失败都真睡 0.5+1.5 秒。
+
+    卡 9-49：FRED 的共享 TTL 缓存也是进程级的——同样逐用例清零（否则用例互相命中缓存）。
     """
     exchange_source.reset_source_health()
+    fred_source.reset_cache()
     monkeypatch.setattr(exchange_source, "DEFAULT_SLEEPER", _no_sleep)
 
 

@@ -8,13 +8,30 @@ from typing import Any
 import pytest
 
 from structure_sentinel.services.sources import DataSourceError
-from structure_sentinel.services.sources.fred import FredClient
+from structure_sentinel.services.sources.fred import (
+    DEFAULT_CACHE_TTL_S,
+    FredClient,
+    reset_cache,
+)
 
 NO_CALL = 0
 SINGLE_CALL = 1
 DEFAULT_ATTEMPTS = 3
 DOUBLE_CALL = 2
-CACHE_TTL_S = 60.0
+FOUR_CALLS = 4
+
+
+class _Clock:
+    """可拨动的单调时钟（卡 9-49：测 TTL 过期不真等 300 s）。"""
+
+    def __init__(self, now: float = 1_000.0) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
 
 
 class _Transport:
@@ -255,12 +272,48 @@ def test_default_attempts_is_three() -> None:
     assert transport.calls == DEFAULT_ATTEMPTS
 
 
-def test_no_cache_by_default(
+def test_cache_is_shared_across_clients(
     fred_payloads: Callable[[str], Mapping[str, Any]],
 ) -> None:
-    """默认不缓存：两次调用必须真发两次请求（宏观是低频，缓存反而添乱）。"""
+    """卡 9-49：缓存是**进程级**的 —— 两个客户端（= 两只品种各建一个）同参数只打 FRED 一次。
+
+    实测背景：50 只美股 ×（3 序列 + 3 日历）≈ 300 次/轮，撞 FRED 120 次/分钟上限
+    → 每轮随机几只丢 `macro`。
+    """
     transport = _Transport(fred_payloads("fred_dxy.json"))
-    client = FredClient(transport)
+
+    first = FredClient(transport).fetch_series("DTWEXBGS", sort_order="desc", limit=2)
+    second = FredClient(transport).fetch_series("DTWEXBGS", sort_order="desc", limit=2)
+
+    assert first == second
+    assert len(transport.requests) == SINGLE_CALL
+    assert transport.requests[0][1]["series_id"] == "DTWEXBGS"
+
+
+def test_cache_ttl_expires_and_refetches(
+    fred_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """TTL 到点必须重打（否则宏观永远停在旧值）；未到点不重打。"""
+    clock = _Clock()
+    transport = _Transport(fred_payloads("fred_dxy.json"))
+    client = FredClient(transport, monotonic=clock)
+
+    client.fetch_series("DGS10")
+    clock.advance(DEFAULT_CACHE_TTL_S - 1.0)
+    client.fetch_series("DGS10")
+    assert len(transport.requests) == SINGLE_CALL
+
+    clock.advance(1.0)
+    client.fetch_series("DGS10")
+    assert len(transport.requests) == DOUBLE_CALL
+
+
+def test_cache_can_be_disabled(
+    fred_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """`cache_ttl_s=0` 退回 7-1 旧口径（每次都问）——开关不能失效。"""
+    transport = _Transport(fred_payloads("fred_dxy.json"))
+    client = FredClient(transport, cache_ttl_s=0.0)
 
     client.fetch_series("DTWEXBGS")
     client.fetch_series("DTWEXBGS")
@@ -268,17 +321,52 @@ def test_no_cache_by_default(
     assert len(transport.requests) == DOUBLE_CALL
 
 
-def test_cache_ttl_is_forwarded_to_base(
+def test_reset_cache_clears_shared_entries(
     fred_payloads: Callable[[str], Mapping[str, Any]],
 ) -> None:
-    """显式给的 cache_ttl_s 必须真的生效（否则开关形同虚设）。"""
+    """`reset_cache()` 必须真清空（单测隔离依赖它；不清会让用例互相命中缓存）。"""
     transport = _Transport(fred_payloads("fred_dxy.json"))
-    client = FredClient(transport, cache_ttl_s=CACHE_TTL_S)
+    FredClient(transport).fetch_series("DTWEXBGS")
 
-    client.fetch_series("DTWEXBGS")
-    client.fetch_series("DTWEXBGS")
+    reset_cache()
 
-    assert len(transport.requests) == SINGLE_CALL
+    FredClient(transport).fetch_series("DTWEXBGS")
+    assert len(transport.requests) == DOUBLE_CALL
+
+
+def test_failures_are_not_cached() -> None:
+    """D4：失败不写缓存（一次抖动不该毒化整轮）——重试耗尽的失败仍会再问。"""
+
+    class _Boom:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def get_json(self, url: str, *, params: Any, headers: Any) -> Mapping[str, Any]:
+            self.calls += 1
+            raise DataSourceError("boom")
+
+    transport = _Boom()
+
+    for _ in range(DOUBLE_CALL):
+        with pytest.raises(DataSourceError):
+            FredClient(transport, attempts=1).fetch_series("DGS10")
+
+    assert transport.calls == DOUBLE_CALL
+
+
+def test_cache_key_separates_params(
+    fred_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """键含全部参数：`limit` / `sort_order` / `api_key` 不同就不能互相命中（会串数据）。"""
+    transport = _Transport(fred_payloads("fred_dxy.json"))
+    client = FredClient(transport, api_key="k1")
+
+    client.fetch_series("DTWEXBGS", limit=2)
+    client.fetch_series("DTWEXBGS", limit=3)
+    client.fetch_series("DTWEXBGS", limit=2, sort_order="desc")
+    FredClient(transport, api_key="k2").fetch_series("DTWEXBGS", limit=2)
+
+    assert len(transport.requests) == FOUR_CALLS
 
 
 def test_bad_series_reports_field_path(

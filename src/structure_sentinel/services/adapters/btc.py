@@ -176,6 +176,14 @@ class CryptoAdapter:
         """L3.6 输入（卡 7-4 / 9-8）：由给定 K 线派生 compression / deviation（+ 多空比分位 / decay）。"""
         return self._fragility(bars)
 
+    def macro_state(self) -> MacroState | None:
+        """L0 宏观（卡 9-49）：FRED 三序列（DXY / 10Y / 实际利率）；缺 key 或全失败 → ``None``。
+
+        与 ``free_funding`` / ``fragility_from`` 同款：代理口径（无 COINGLASS key）复用这里，
+        脚本不必去碰私有 ``_macro``。
+        """
+        return self._macro()
+
     def event_windows(self) -> tuple[EventWindow, ...]:
         """事件窗口来自 FRED 发布日程 + OPEX 算法；取不到时返回空元组并告警。"""
         try:
