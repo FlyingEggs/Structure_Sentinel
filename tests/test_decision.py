@@ -228,6 +228,32 @@ def test_live_mode_passes_every_field_through(
     assert engine_input.constraints == CRYPTO_CONSTRAINTS
 
 
+def test_build_engine_input_reuses_injected_adapter(
+    sample_snapshot_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """卡 9-57：传 `adapter` 就直接用它取数，不再新建另一个同品种适配器。
+
+    为什么关键：`notes()`（数据源标注）挂在**取数用的那个实例**上 ——
+    两次 `adapter_for` 会让「本轮用了哪个源」永远报不出来。
+    """
+    live = _StockLiveAdapter()
+
+    def _boom(*args: object, **kwargs: object) -> object:
+        raise AssertionError("传了 adapter 就不该再调 adapter_for")
+
+    monkeypatch.setattr("structure_sentinel.services.decision.adapter_for", _boom)
+
+    engine_input = build_engine_input(
+        snapshot_path=sample_snapshot_path,
+        source="live",
+        instrument="nvda",
+        adapter=live,
+    )
+
+    assert engine_input.market.price == live.result.market.price
+    assert engine_input.capital == live.result.capital
+
+
 def _distinct_plan(make_trade_plan: Any) -> TradePlan:
     """每个字段取互不相同的值：字段互换的变异体才杀得掉。"""
     plan: TradePlan = make_trade_plan(
@@ -466,6 +492,7 @@ def test_run_decision_forwards_request_to_dependencies(
     plan = _distinct_plan(make_trade_plan)
     adapter_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
     builder_calls: list[dict[str, object]] = []
+    created: list[_StubAdapter] = []
     transport = _StubTransport()
 
     def _clock() -> datetime:
@@ -473,7 +500,9 @@ def test_run_decision_forwards_request_to_dependencies(
 
     def _adapter_for(*args: object, **kwargs: object) -> _StubAdapter:
         adapter_calls.append((args, kwargs))
-        return _StubAdapter()
+        adapter = _StubAdapter()
+        created.append(adapter)
+        return adapter
 
     def _builder(**kwargs: object) -> EngineInput:
         builder_calls.append(dict(kwargs))
@@ -510,6 +539,8 @@ def test_run_decision_forwards_request_to_dependencies(
             "transport": transport,
             "clock": _clock,
             "state_dir": None,
+            # 卡 9-57：取数与 notes 必须同一个实例（否则 bars_source 永远报不出来）
+            "adapter": created[0],
         }
     ]
 

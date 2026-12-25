@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
@@ -23,6 +24,9 @@ DEFAULT_BASE_URL = "https://query1.finance.yahoo.com"
 CHART_PATH = "/v8/finance/chart"
 DEFAULT_RANGE = "5d"
 DEFAULT_INTERVAL = "1d"
+# 卡 9-56：多根日线（`6mo` ≈ 126 个交易日，够 100 根 bars_required）
+BARS_RANGE = "6mo"
+BARS_INTERVAL = "1d"
 DEFAULT_ATTEMPTS = 3
 DEFAULT_CACHE_TTL_S = 0.0
 HEADERS = {"accept": "application/json", "user-agent": "Mozilla/5.0"}
@@ -30,6 +34,18 @@ WHERE = "yahoo"
 SOURCE_PREFIX = "yahoo:"
 MS_PER_SECOND = 1000.0
 QUOTE_FIELDS: tuple[str, ...] = ("open", "high", "low", "close", "volume")
+
+
+@dataclass(frozen=True, slots=True)
+class YahooBar:
+    """一根 Yahoo 日线（字段全部必填：任一缺失的 bar 会被跳过，不猜）。"""
+
+    day: str
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
 
 
 class YahooChartClient(DataSourceBase):
@@ -55,6 +71,17 @@ class YahooChartClient(DataSourceBase):
         )
         return quote_from_chart(payload, symbol=symbol)
 
+    def fetch_daily_bars(self, symbol: str, count: int) -> tuple[YahooBar, ...]:
+        """卡 9-56：最近 ``count`` 根日线（升序）；坏包装 / 一根都算不出 → ``DataSourceError``。"""
+        if count < 1:
+            raise DataSourceError(f"{WHERE}.count 必须 ≥ 1：{count}")
+        payload = self.get_json(
+            f"{self._base_url}{CHART_PATH}/{symbol}",
+            params={"range": BARS_RANGE, "interval": BARS_INTERVAL},
+            headers=dict(HEADERS),
+        )
+        return bars_from_chart(payload, symbol=symbol, count=count)
+
 
 def quote_from_chart(payload: Mapping[str, Any], *, symbol: str) -> Mapping[str, Any]:
     """``chart.result[0]`` 的并行数组 → 报价；取最后一根 close 非空的 bar。"""
@@ -76,6 +103,44 @@ def quote_from_chart(payload: Mapping[str, Any], *, symbol: str) -> Mapping[str,
             "source": f"{SOURCE_PREFIX}{symbol}",
         }
     raise DataSourceError(f"{WHERE}.{symbol} 没有收盘价非空的 bar")
+
+
+def bars_from_chart(
+    payload: Mapping[str, Any], *, symbol: str, count: int
+) -> tuple[YahooBar, ...]:
+    """``chart.result[0]`` 的并行数组 → 最近 ``count`` 根日线（升序）。"""
+    result = _result_of(payload, symbol)
+    stamps = _sequence(result.get("timestamp"), f"{WHERE}.timestamp")
+    quote_arrays = _quote_arrays(result, symbol)
+    bars: list[YahooBar] = []
+    for index in range(len(stamps)):
+        bar = _bar_at(quote_arrays, index, stamps[index], symbol)
+        if bar is not None:
+            bars.append(bar)
+    if not bars:
+        raise DataSourceError(f"{WHERE}.{symbol} 没有可用的日线（OHLCV 全缺）")
+    return tuple(bars[-count:])
+
+
+def _bar_at(
+    arrays: Mapping[str, Any], index: int, stamp: object, symbol: str
+) -> YahooBar | None:
+    """第 ``index`` 根 bar；任一 OHLCV 格子为空 → ``None``（跳过，不填 0）。"""
+    open_ = _cell(arrays, "open", index)
+    high = _cell(arrays, "high", index)
+    low = _cell(arrays, "low", index)
+    close = _cell(arrays, "close", index)
+    volume = _cell(arrays, "volume", index)
+    if open_ is None or high is None or low is None or close is None or volume is None:
+        return None
+    return YahooBar(
+        day=_day_of(stamp, symbol),
+        open=open_,
+        high=high,
+        low=low,
+        close=close,
+        volume=volume,
+    )
 
 
 def _result_of(payload: Mapping[str, Any], symbol: str) -> Mapping[str, Any]:

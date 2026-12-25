@@ -16,10 +16,11 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, cast
 
 from structure_sentinel.models.contracts import (
@@ -28,18 +29,28 @@ from structure_sentinel.models.contracts import (
     EngineInput,
     EventWindow,
     InstrumentParams,
+    MacroState,
     OrderInstruction,
+    PriceBar,
     SessionState,
     TradePlan,
     TradingConstraints,
 )
 from structure_sentinel.models.errors import SnapshotValidationError
-from structure_sentinel.models.market import LiquidationZone, MarketSnapshot
+from structure_sentinel.models.market import (
+    FragilityInput,
+    LiquidationZone,
+    MarketSnapshot,
+)
 from structure_sentinel.services.adapters.parsing import (
     as_mapping,
     optional_number,
     require_number,
     seat_zone,
+)
+from structure_sentinel.services.fragility_metrics import (
+    compression_percentile,
+    deviation_percentile,
 )
 from structure_sentinel.services.session_rules import in_trading_hours
 from structure_sentinel.services.sources import DataSourceError
@@ -50,6 +61,12 @@ from structure_sentinel.services.sources.binance import (
 )
 from structure_sentinel.services.sources.binance import (
     KLINES_PATH as BINANCE_KLINES_PATH,
+)
+from structure_sentinel.services.sources.calendar import (
+    BACKFILL_DAYS,
+    DEFAULT_LOOKAHEAD_DAYS,
+    FredCalendar,
+    opex_windows,
 )
 from structure_sentinel.services.sources.cftc import CftcClient
 from structure_sentinel.services.sources.coinglass import utc_now
@@ -71,6 +88,7 @@ from structure_sentinel.services.sources.http import (
 )
 from structure_sentinel.services.sources.sina_futures import SinaFuturesClient
 from structure_sentinel.services.sources.yahoo import YahooChartClient
+from structure_sentinel.services.thresholds import DEFAULT_THRESHOLDS
 
 SESSION_HOURS: tuple[tuple[str, str], ...] = (("07:00", "21:00"),)
 SESSION_LABEL = "LONDON_NY"
@@ -82,6 +100,15 @@ DATA_SOURCES = ("exchange", "cftc", "etf_flow")
 ETF_SOURCE = "etf_flow"
 ZONE_SOURCE = "cftc_net_long"
 WHERE = "metal"
+_LOGGER = logging.getLogger(__name__)
+# —— 卡 9-56：五层输入（macro / bars / events / fragility），口径与美股 8-13 逐字一致 ——
+BARS_BUFFER = 2
+DXY_SERIES = "DTWEXBGS"
+US10Y_SERIES = "DGS10"
+REAL_YIELD_SERIES = "DFII10"
+PERCENT = 100.0
+FRAGILITY_SOURCE_BARS = "bars:bbw"
+FRAGILITY_SOURCE_DEVIATION = "bars:deviation"
 # 卡 9-47：行情来源诚实标注（行 notes 的键名，与商品 9-46 同一先例）
 BARS_SOURCE_NOTE = "bars_source"
 
@@ -229,7 +256,7 @@ class MetalAdapter:
         return self._params
 
     def fetch_engine_input(self) -> EngineInput:
-        """取三个数据源并翻译成引擎输入。"""
+        """取三个数据源 + 五层输入（bars/macro/events/fragility，卡 9-56）并翻译成引擎输入。"""
         transport = self._transport or HttpxTransport()
         quote = self._quote(transport)
         cftc = CftcClient(
@@ -238,6 +265,7 @@ class MetalAdapter:
             cache_ttl_s=CACHE_TTL_S,
         ).fetch(_symbol_of(CFTC_SYMBOLS, self._params.instrument, "cftc_symbol"))
         etf = self._etf(transport)
+        bars = self._bars(transport)
         price = require_number(quote, "last", "exchange")
         return EngineInput(
             market=MarketSnapshot(
@@ -258,7 +286,122 @@ class MetalAdapter:
                 etf=etf,
                 instrument=self._params.instrument,
             ),
+            bars=bars,
+            macro=self._macro(transport),
+            events=self.event_windows(),
+            fragility=self._fragility(bars),
         )
+
+    def bars_needed(self) -> int:
+        """本轮需要的日线根数（与美股 8-13 同一公式：``max(bars_required, 2×确认根数)``）。"""
+        return max(
+            self._params.bars_required,
+            BARS_BUFFER * DEFAULT_THRESHOLDS.bars_confirmation,
+        )
+
+    def _bars(self, transport: HttpTransport) -> tuple[PriceBar, ...]:
+        """日线（L0.5/L6 输入）：取不到 → ``()`` + warning（不阻断，与美股 8-11 同口径）。"""
+        try:
+            return self._daily_bars(transport, self.bars_needed())
+        except DataSourceError as exc:
+            _LOGGER.warning("日线不可用，L0.5/L6 本轮不生效：%s", exc)
+            return ()
+
+    def _daily_bars(
+        self, transport: HttpTransport, needed: int
+    ) -> tuple[PriceBar, ...]:
+        """按品种分流取日线（D2：不跨品种兜底，各源失败就是失败）。"""
+        instrument = self._params.instrument
+        tokens = METAL_QUOTE_SYMBOLS.get(instrument, ())
+        if tokens:
+            return self._binance_bars(transport, tokens, needed)
+        silver = SINA_QUOTE_SYMBOLS.get(instrument)
+        if silver is not None:
+            rows = SinaFuturesClient(
+                cast(HttpTextTransport, transport), attempts=ATTEMPTS
+            ).fetch_daily_bars(silver, needed)
+            if not rows:
+                raise DataSourceError(f"{WHERE}.{silver} 沪银日线为空")
+            return tuple(_price_bar(row) for row in rows)
+        yahoo = YAHOO_QUOTE_SYMBOLS.get(instrument)
+        if yahoo is not None:
+            yahoo_rows = YahooChartClient(
+                transport, attempts=ATTEMPTS
+            ).fetch_daily_bars(yahoo, needed)
+            return tuple(_price_bar(row) for row in yahoo_rows)
+        raise DataSourceError(f"{WHERE}.bars 未配置日线源：{instrument}")
+
+    def _binance_bars(
+        self, transport: HttpTransport, tokens: tuple[str, ...], needed: int
+    ) -> tuple[PriceBar, ...]:
+        """Binance 现货日线（金）：与 9-47 报价同一顺序，``limit=needed`` 一次取够。"""
+        errors: list[str] = []
+        for token in tokens:
+            payload, error = self._binance_payload(
+                cast(HttpValueTransport, transport), token, limit=str(needed)
+            )
+            if error is not None:
+                errors.append(f"{_binance_source(token)}: {error}")
+                continue
+            return _bars_from_klines(payload, token=token)
+        raise DataSourceError(f"{WHERE}.bars 全部日线源失败（{' / '.join(errors)}）")
+
+    def _macro(self, transport: HttpTransport) -> MacroState | None:
+        """L0 宏观（D1：与美股 8-13 同口径）；缺 key 或三序列全失败 → ``None``。"""
+        key = _fred_key()
+        if key is None:
+            _LOGGER.warning("缺少 %s，L0 宏观本轮不生效", FRED_API_KEY_ENV)
+            return None
+        client = FredClient(transport, api_key=key, attempts=ATTEMPTS)
+        dxy = _series(client, DXY_SERIES, limit=BARS_BUFFER)
+        us10y = _series(client, US10Y_SERIES, limit=1)
+        real = _series(client, REAL_YIELD_SERIES, limit=1)
+        if not dxy and not us10y and not real:
+            return None
+        return MacroState(
+            dxy=dxy[-1] if dxy else None,
+            us10y_yield=us10y[-1] if us10y else None,
+            real_yield=real[-1] if real else None,
+            dxy_change_pct=_change_pct(dxy),
+        )
+
+    def _fragility(self, bars: tuple[PriceBar, ...]) -> FragilityInput | None:
+        """L3.6 输入（D4）：bars → BBW 压缩 + 偏离度分位；两者都算不出 → ``None``。"""
+        compression = compression_percentile(bars)
+        deviation = deviation_percentile(bars)
+        if compression is None and deviation is None:
+            return None
+        sources: list[str] = []
+        if compression is not None:
+            sources.append(FRAGILITY_SOURCE_BARS)
+        if deviation is not None:
+            sources.append(FRAGILITY_SOURCE_DEVIATION)
+        return FragilityInput(
+            compression_percentile=compression,
+            deviation_percentile=deviation,
+            data_source="+".join(sources),
+        )
+
+    def _calendar_windows(self) -> tuple[EventWindow, ...]:
+        """FRED 日历 + OPEX（D3）；缺 key / 取不到 → 只保留 OPEX 纯算法窗口。"""
+        now = self._clock()
+        start = now - timedelta(days=BACKFILL_DAYS)
+        end = now + timedelta(days=DEFAULT_LOOKAHEAD_DAYS)
+        key = _fred_key()
+        if key is None:
+            _LOGGER.warning(
+                "缺少 %s，L10 事件日历只保留 OPEX 算法窗口", FRED_API_KEY_ENV
+            )
+            return opex_windows(start.date(), end.date())
+        transport = self._transport or HttpxTransport()
+        try:
+            calendar = FredCalendar(
+                FredClient(transport, api_key=key, attempts=ATTEMPTS)
+            )
+            return calendar.event_windows(now)
+        except (DataSourceError, SnapshotValidationError) as exc:
+            _LOGGER.warning("事件日历不可用，L10 回退为仅 OPEX 窗口：%s", exc)
+            return opex_windows(start.date(), end.date())
 
     def _etf(self, transport: HttpTransport) -> Mapping[str, Any]:
         """ETF 流向（卡 9-48 D6）。未配置 ETF 代码的品种（原油，D7 修订）→ 空段，不猜。"""
@@ -396,19 +539,23 @@ class MetalAdapter:
             return None, exc
 
     def _binance_payload(
-        self, transport: HttpValueTransport, token: str
+        self,
+        transport: HttpValueTransport,
+        token: str,
+        *,
+        limit: str = BINANCE_LAST_ROWS,
     ) -> tuple[Any, DataSourceError | None]:
         """总尝试 ``ATTEMPTS`` 次；重试前按 9-46 的 ``BACKOFF_S`` 退避（刻度只有一处）。"""
-        payload, error = self._binance_get(transport, token)
+        payload, error = self._binance_get(transport, token, limit=limit)
         for wait in pauses(ATTEMPTS):
             if error is None:
                 break
             self._sleep(wait)
-            payload, error = self._binance_get(transport, token)
+            payload, error = self._binance_get(transport, token, limit=limit)
         return payload, error
 
     def _binance_get(
-        self, transport: HttpValueTransport, token: str
+        self, transport: HttpValueTransport, token: str, *, limit: str
     ) -> tuple[Any, DataSourceError | None]:
         """打传输层：失败（限流/断连/状态码）返回错误交给重试；解析错不经过这里。"""
         try:
@@ -418,7 +565,7 @@ class MetalAdapter:
                     params={
                         "symbol": token,
                         "interval": BINANCE_INTERVAL,
-                        "limit": BINANCE_LAST_ROWS,
+                        "limit": limit,
                     },
                     headers=dict(BINANCE_HEADERS),
                 ),
@@ -439,8 +586,10 @@ class MetalAdapter:
         )
 
     def event_windows(self) -> tuple[EventWindow, ...]:
-        """事件黑名单窗口由调用方注入（日历接入前不伪造）。"""
-        return self._events
+        """事件日历（D3）：注入非空时以注入为准；否则 FRED 日历 + OPEX（卡 9-56）。"""
+        if self._events:
+            return self._events
+        return self._calendar_windows()
 
     def anchor_symbols(self) -> tuple[str, ...]:
         """相关性锚定资产来自品种参数（金属：实际利率）。"""
@@ -474,6 +623,54 @@ def _fred_key() -> str | None:
     """FRED key 只从环境变量读；缺失时银的汇率取不到 → 该源失败（三态/报价如实降级）。"""
     value = os.environ.get(FRED_API_KEY_ENV)
     return value or None
+
+
+def _series(client: FredClient, series_id: str, *, limit: int) -> tuple[float, ...]:
+    """单序列取数：失败只影响该字段，不阻断整体（与美股 8-13 同款）。"""
+    try:
+        return client.fetch_series(series_id, limit=limit, sort_order="desc")
+    except DataSourceError as exc:
+        _LOGGER.warning("宏观序列 %s 不可用：%s", series_id, exc)
+        return ()
+
+
+def _change_pct(values: tuple[float, ...]) -> float | None:
+    """两点变化率（%）：不足两点或基期为 0 时返回 None，不编造 0。"""
+    if len(values) < BARS_BUFFER or values[0] == 0.0:
+        return None
+    return (values[-1] / values[0] - 1.0) * PERCENT
+
+
+def _price_bar(
+    row: Any,
+) -> PriceBar:  # reason: 同时吃 SinaFutures 行与 YahooBar（同四字段）
+    """日线行 → ``PriceBar``（两个源的行都只带 close/volume/high/low）。"""
+    return PriceBar(close=row.close, volume=row.volume, high=row.high, low=row.low)
+
+
+def _bars_from_klines(payload: object, *, token: str) -> tuple[PriceBar, ...]:
+    """Binance 日线数组 → ``PriceBar`` 元组（升序）；行序 ``[时间, 开, 高, 低, 收, 量]``（9-47 D1）。"""
+    if not isinstance(payload, Sequence) or isinstance(payload, (str, bytes)):
+        raise DataSourceError(f"{WHERE}.binance 必须是数组：{token}")
+    if not payload:
+        raise DataSourceError(f"{WHERE}.binance 为空数组：{token}")
+    bars: list[PriceBar] = []
+    for row in payload:
+        if (
+            not isinstance(row, Sequence)
+            or isinstance(row, (str, bytes))
+            or len(row) < BINANCE_ROW_ARITY
+        ):
+            raise DataSourceError(f"{WHERE}.binance 行字段不足：{row!r}")
+        bars.append(
+            PriceBar(
+                close=_quote_number(row[BINANCE_CLOSE_INDEX]),
+                volume=_quote_number(row[BINANCE_VOLUME_INDEX]),
+                high=_quote_number(row[BINANCE_HIGH_INDEX]),
+                low=_quote_number(row[BINANCE_LOW_INDEX]),
+            )
+        )
+    return tuple(bars)
 
 
 def _usd_cny(transport: HttpTransport) -> float:

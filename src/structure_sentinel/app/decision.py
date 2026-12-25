@@ -104,6 +104,7 @@ def run_decision(request: DecisionRequest) -> DecisionView:
         transport=request.transport,
         clock=request.clock,
         state_dir=request.state_dir,
+        adapter=adapter,  # 卡 9-57：取数与 notes 必须是同一个适配器实例
     )
     gaps = data_gaps(engine_input, asset_class=adapter.params.asset_class)
     state = _load_state(request.state_dir, request.instrument)

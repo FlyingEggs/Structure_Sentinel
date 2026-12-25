@@ -75,6 +75,7 @@ RETRY_ATTEMPTS = len(BACKOFF_S) + 1
 # —— 卡 9-48：银（沪银 × 汇率）、原油（Yahoo） ——
 SINA_FRAGMENT = "InnerFuturesNewService.getDailyKLine"
 FRED_FRAGMENT = "api.stlouisfed.org"
+FX_SERIES_ID = "DEXCHUS"
 YAHOO_FRAGMENT = "/v8/finance/chart"
 SILVER_JSONP = (
     "/*<script>location.href='//sina.com';</script>*/\n"
@@ -95,17 +96,19 @@ CRUDE_CSV_EXTRA = "2026-01-05,USO,-12000000"
 
 
 class _Transport:
-    """按 URL 片段返回 fixture 的传输替身（卡 9-47 `get_json_value`；卡 9-48 `get_text`）。"""
+    """按 URL 片段返回 fixture 的传输替身（卡 9-47 `get_json_value`；卡 9-48 `get_text`；卡 9-56 FRED 序列）。"""
 
     def __init__(
         self,
         payloads: Mapping[str, Mapping[str, Any]],
         value_payloads: Mapping[str, Any] | None = None,
         text_payloads: Mapping[str, str] | None = None,
+        series_payloads: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> None:
         self._payloads = payloads
         self._value_payloads = value_payloads or {}
         self._text_payloads = text_payloads or {}
+        self._series_payloads = series_payloads or {}
         self.requests: list[tuple[str, dict[str, str]]] = []
         self.value_requests: list[tuple[str, dict[str, str]]] = []
         self.text_requests: list[tuple[str, dict[str, str]]] = []
@@ -114,10 +117,19 @@ class _Transport:
         self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
     ) -> Mapping[str, Any]:
         self.requests.append((url, dict(params)))
+        if "series_id" in params:
+            return self._series_of(params["series_id"])
         for fragment, payload in self._payloads.items():
             if fragment in url:
                 return payload
         raise DataSourceError(f"未预期的地址：{url}")
+
+    def _series_of(self, series_id: str) -> Mapping[str, Any]:
+        """FRED 三条序列共用一个 URL，只能按 ``series_id`` 分派（卡 9-56）。"""
+        payload = self._series_payloads.get(series_id)
+        if payload is None:
+            raise DataSourceError(f"未预期的 FRED 序列：{series_id}")
+        return payload
 
     def get_json_value(
         self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
@@ -659,6 +671,24 @@ def _binance_requests(transport: _Transport) -> list[tuple[str, dict[str, str]]]
     ]
 
 
+def _quote_requests(transport: _Transport) -> list[tuple[str, dict[str, str]]]:
+    """只看「报价」用的 Binance 请求（`limit=1`；卡 9-56 起日线走 `limit=needed`）。"""
+    return [
+        (url, params)
+        for url, params in _binance_requests(transport)
+        if params.get("limit") == "1"
+    ]
+
+
+def _bars_requests(transport: _Transport) -> list[tuple[str, dict[str, str]]]:
+    """只看「日线」用的 Binance 请求（`limit>1`）。"""
+    return [
+        (url, params)
+        for url, params in _binance_requests(transport)
+        if params.get("limit") != "1"
+    ]
+
+
 def test_metal_quote_comes_from_binance_spot(
     coinglass_payloads: Callable[[str], Mapping[str, Any]],
 ) -> None:
@@ -689,7 +719,7 @@ def test_metal_quote_comes_from_binance_spot(
     assert capital.net_buy_ratio is None
     assert capital.volume_change_pct is None
     assert adapter.notes() == ("bars_source=binance:PAXGUSDT",)
-    assert _binance_requests(transport) == [
+    assert _quote_requests(transport) == [
         (
             f"{metal_module.BINANCE_BASE_URL}{metal_module.BINANCE_KLINES_PATH}",
             {"symbol": BINANCE_PAXG, "interval": "1d", "limit": "1"},
@@ -705,7 +735,7 @@ def test_metal_quote_falls_back_to_exchange(transport: _Transport) -> None:
     engine_input = adapter.fetch_engine_input()
 
     assert engine_input.market.price == pytest.approx(PRICE)
-    symbols = [params["symbol"] for _, params in _binance_requests(transport)]
+    symbols = [params["symbol"] for _, params in _quote_requests(transport)]
     assert list(dict.fromkeys(symbols)) == [BINANCE_PAXG, BINANCE_XAUT]
     assert len(symbols) == RETRY_ATTEMPTS * len(METAL_QUOTE_SYMBOLS["gold"])
     assert adapter.notes() == ("bars_source=push2his",)
@@ -771,9 +801,10 @@ def _silver_transport(
     if jsonp is not None:
         text[SINA_FRAGMENT] = jsonp
     return _Transport(
-        {FRED_FRAGMENT: load("fred_dexchus.json")},
+        {},
         {CFTC_FRAGMENT: _socrata()},
         text,
+        {FX_SERIES_ID: load("fred_dexchus.json")},
     )
 
 
@@ -895,6 +926,164 @@ def test_crude_zone_notional_uses_barrel_multiplier(
     zone = adapter.fetch_engine_input().market.zones[0]
 
     assert zone.notional_usd == pytest.approx(12000.0 * 1000.0 * CRUDE_CLOSE)
+
+
+# —— 卡 9-56：五层输入（bars / macro / events / fragility） ——
+
+FRED_KEY = "test-key"
+BARS_FOR_FRAGILITY = 35
+DEFAULT_BARS_REQUIRED = 100
+FRED_DXY_DESC = ("98.55", "98.10")
+FRED_US10Y = "4.20"
+FRED_REAL_YIELD = "1.85"
+DXY_SERIES_ID = "DTWEXBGS"
+US10Y_SERIES_ID = "DGS10"
+REAL_YIELD_SERIES_ID = "DFII10"
+
+
+def _observations(*values: str) -> Mapping[str, Any]:
+    """FRED observations（按请求的 ``sort_order=desc`` 给：最新在前）。"""
+    return {
+        "observations": [
+            {"date": f"2026-01-0{index}", "value": value}
+            for index, value in enumerate(values, start=1)
+        ]
+    }
+
+
+def _fred_series() -> dict[str, Mapping[str, Any]]:
+    return {
+        DXY_SERIES_ID: _observations(*FRED_DXY_DESC),
+        US10Y_SERIES_ID: _observations(FRED_US10Y),
+        REAL_YIELD_SERIES_ID: _observations(FRED_REAL_YIELD),
+    }
+
+
+def _micro_transport() -> _Transport:
+    """金：Binance 报价 + Socrata/CSV 同行 + FRED 三序列（卡 9-56 专测用）。"""
+    return _Transport(
+        {},
+        {CFTC_FRAGMENT: _socrata(), BINANCE_FRAGMENT: [PAXG_ROW]},
+        {ETF_FRAGMENT: _csv()},
+        _fred_series(),
+    )
+
+
+def test_bars_come_from_binance_klines(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """卡 9-56：金日线走 Binance（`limit=bars_needed`）→ PriceBar 升序（字段映射逐项钉死）。"""
+    transport = _binance_transport(value_payload=[PAXG_ROW] * BARS_FOR_FRAGILITY)
+    adapter = _adapter(transport)
+
+    engine_input = adapter.fetch_engine_input()
+
+    assert (
+        adapter.bars_needed() == DEFAULT_BARS_REQUIRED
+    )  # max(100, 2×bars_confirmation=4)
+    assert len(engine_input.bars) == BARS_FOR_FRAGILITY
+    bar = engine_input.bars[0]
+    assert bar.close == pytest.approx(BINANCE_CLOSE)
+    assert bar.high == pytest.approx(BINANCE_HIGH)
+    assert bar.low == pytest.approx(BINANCE_LOW)
+    assert bar.volume == pytest.approx(BINANCE_VOLUME)
+    assert {params["limit"] for _, params in _bars_requests(transport)} == {"100"}
+
+
+def test_fragility_is_derived_from_bars(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """卡 9-56（D4）：fragility 只由 bars 派生；全平序列 → 两个分位都是 0.0（不是 None）。"""
+    transport = _binance_transport(value_payload=[PAXG_ROW] * BARS_FOR_FRAGILITY)
+
+    fragility = _adapter(transport).fetch_engine_input().fragility
+
+    assert fragility is not None
+    assert fragility.compression_percentile == pytest.approx(0.0)
+    assert fragility.deviation_percentile == pytest.approx(0.0)
+    assert fragility.data_source == "bars:bbw+bars:deviation"
+
+
+def test_bars_unavailable_degrades_to_empty(
+    transport: _Transport, caplog: pytest.LogCaptureFixture
+) -> None:
+    """日线取不到 → ``bars=()`` + warning，判定照常出（不阻断，与美股 8-11 同口径）。"""
+    with caplog.at_level("WARNING"):
+        engine_input = _adapter(transport).fetch_engine_input()
+
+    assert engine_input.bars == ()
+    assert engine_input.fragility is None
+    assert any("日线不可用" in record.getMessage() for record in caplog.records)
+
+
+def test_macro_comes_from_fred(monkeypatch: pytest.MonkeyPatch) -> None:
+    """卡 9-56（D1）：三条 FRED 序列 → MacroState（DXY 另带两点变化率）。"""
+    monkeypatch.setattr(metal_module, "_fred_key", lambda: FRED_KEY)
+
+    macro = _adapter(_micro_transport()).fetch_engine_input().macro
+
+    assert macro is not None
+    assert macro.dxy == pytest.approx(float(FRED_DXY_DESC[0]))
+    assert macro.us10y_yield == pytest.approx(float(FRED_US10Y))
+    assert macro.real_yield == pytest.approx(float(FRED_REAL_YIELD))
+    assert macro.dxy_change_pct == pytest.approx(
+        (float(FRED_DXY_DESC[0]) / float(FRED_DXY_DESC[1]) - 1.0) * 100.0
+    )
+
+
+def test_macro_is_none_without_fred_key(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """缺 FRED key → macro=None + warning（降级不报错）。"""
+    monkeypatch.setattr(metal_module, "_fred_key", lambda: None)
+
+    with caplog.at_level("WARNING"):
+        engine_input = _adapter(_micro_transport()).fetch_engine_input()
+
+    assert engine_input.macro is None
+    assert any("L0 宏观本轮不生效" in record.getMessage() for record in caplog.records)
+
+
+def test_events_fall_back_to_opex_without_fred_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """缺 FRED key → L10 只剩 OPEX 纯算法窗口（非空，不阻断）。"""
+    monkeypatch.setattr(metal_module, "_fred_key", lambda: None)
+
+    events = _adapter(_micro_transport()).fetch_engine_input().events
+
+    assert events
+    assert {window.name for window in events} == {"OPEX"}
+
+
+def test_calendar_failure_falls_back_to_opex(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """有 key 但日历取不到（传输报错）→ 同样退回 OPEX + warning（不抛）。"""
+    monkeypatch.setattr(metal_module, "_fred_key", lambda: FRED_KEY)
+
+    with caplog.at_level("WARNING"):
+        events = _adapter(_micro_transport()).fetch_engine_input().events
+
+    assert {window.name for window in events} == {"OPEX"}
+    assert any("事件日历不可用" in record.getMessage() for record in caplog.records)
+
+
+def test_injected_events_win_over_calendar(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D3：调用方注入的 events 非空 ⇒ 完全以注入为准（不去查日历）。"""
+    monkeypatch.setattr(metal_module, "_fred_key", lambda: FRED_KEY)
+    events = (EventWindow("FOMC", "2026-01-07T19:00:00Z", "2026-01-07T20:00:00Z"),)
+    adapter = MetalAdapter(
+        METAL_INSTRUMENTS["gold"],
+        transport=_micro_transport(),
+        clock=lambda: FIXED_NOW,
+        events=events,
+    )
+
+    assert adapter.fetch_engine_input().events == events
 
 
 def test_gold_failure_message_lists_binance_and_exchange() -> None:
