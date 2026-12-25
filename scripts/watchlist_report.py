@@ -57,6 +57,7 @@ from structure_sentinel.services.sources.http import HttpTransport, HttpxTranspo
 from structure_sentinel.services.sources.sina_futures import SinaFuturesClient
 from structure_sentinel.services.sources.sina_us import SinaUsClient
 from structure_sentinel.services.swing_setups import evaluate_swing_setups
+from structure_sentinel.services.universe import DEFAULT_UNIVERSE
 from structure_sentinel.services.watchlist_report import (
     DASH,
     WATCHLIST_NOTES,
@@ -457,7 +458,16 @@ def _parse(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="全品种十层日报 v2（注册表逐品种：十层 + 闸门 + 波段）"
     )
-    parser.add_argument("--instruments", help="逗号分隔的品种子集（缺省 = 注册表全部）")
+    parser.add_argument(
+        "--instruments",
+        help=f"逗号分隔的品种子集（缺省 = 默认范围 {len(DEFAULT_UNIVERSE)} 个：卡 9-50）",
+    )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        dest="all_instruments",
+        help=f"跑注册表全部 {len(available_instruments())} 个（默认只跑 {len(DEFAULT_UNIVERSE)} 个）",
+    )
     parser.add_argument("--swing-bars", type=int, default=DEFAULT_SWING_BARS)
     parser.add_argument(
         "--workers",
@@ -470,11 +480,16 @@ def _parse(argv: Sequence[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _resolve_instruments(raw: str | None) -> tuple[str, ...]:
-    """子集过滤；未知品种 → ``SnapshotValidationError``（不静默忽略）。"""
+def _resolve_instruments(
+    raw: str | None, *, all_instruments: bool = False
+) -> tuple[str, ...]:
+    """子集过滤；未知品种 → ``SnapshotValidationError``（不静默忽略）。
+
+    缺省 = ``DEFAULT_UNIVERSE``（卡 9-50：池 + 金属 52 个）；``--all`` 才跑注册表全集 90。
+    """
     known = available_instruments()
     if raw is None:
-        return known
+        return known if all_instruments else DEFAULT_UNIVERSE
     chosen = tuple(part.strip() for part in raw.split(",") if part.strip())
     if not chosen:
         raise SnapshotValidationError("watchlist.instruments", "--instruments 不能为空")
@@ -536,7 +551,9 @@ def main(
         sys.stderr.write(refusal + "\n")
         return EXIT_INPUT_ERROR
     try:
-        names = _resolve_instruments(args.instruments)
+        names = _resolve_instruments(
+            args.instruments, all_instruments=args.all_instruments
+        )
     except SnapshotValidationError as exc:
         sys.stderr.write(f"{exc}\n")
         return EXIT_INPUT_ERROR

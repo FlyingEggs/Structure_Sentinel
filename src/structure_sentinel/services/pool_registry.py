@@ -28,8 +28,9 @@ from structure_sentinel.services.sources.eastmoney_us import UsRankRow
 WHERE = "pool_registry"
 POOL_VERSION = 1
 DEFAULT_CRYPTO_TOP = 10
-# 卡 9-32：us 200 → 50（9-31 概览层 230 品种输出被 max_tokens=2048 截断；缩池后 80 条装得下）
-DEFAULT_US_TOP = 50
+# 卡 9-32：us 200 → 50；卡 9-50：50 → **20**（用户 2026-12-25 拍板：只看「美股前 20 + 金银 + 原油 +
+# 国内商品 20 + 币圈前 10」；注册表 90 保留备用，日报默认范围见 `services/universe.py`）
+DEFAULT_US_TOP = 20
 DEFAULT_COMMODITY_TOP = 20
 QUOTE_ASSET = "USDT"
 DASH = "-"
@@ -46,7 +47,8 @@ ASSET_COMMODITY = "commodity"
 
 POOL_NOTES: tuple[str, ...] = (
     "口径：crypto = CoinLore 市值降序 + 剔除稳定币/包装品 + Binance exchangeInfo(TRADING/USDT) 取前 10；"
-    "us = 东财市值排名前 50（market 取 f13，105/106/107）；commodity = 新浪期货根代码（9-19 的 20 日均 OI/量 ≥ 10 万 Top-20）。",
+    "us = 东财市值排名前 20（market 取 f13，105/106/107；卡 9-50 由 50 缩到 20）；"
+    "commodity = 新浪期货根代码（9-19 的 20 日均 OI/量 ≥ 10 万 Top-20）。",
     "池只决定「看哪些品种」，不代表任何方向或买卖建议；单品种失败/被跳过不阻断整池。",
     "待观察池，不是已验证策略（7-x 默认阈值在加密 1h 回测 FAIL，PF 1.17）。",
 )

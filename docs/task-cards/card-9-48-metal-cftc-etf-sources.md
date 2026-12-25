@@ -1,6 +1,7 @@
 # 卡 9-48 · 金属最后两路真源：CFTC 净多（`cftc.example.test`）+ ETF 流向（`etf.example.test`）
 
-- **状态**：📝 待批准（2026-12-25 由卡 9-47 §7.2 复跑暴露）
+- **状态**：📝 待批准 → **已拍板待开工**（2026-12-25 用户：**ETF 走 A**（复用 9-10 `etf_flows_data` 客户端）、
+  **银源走 B**（沪银 `AG0` + 汇率换算）；并按卡 9-50 §7.3 **并入原油**：Yahoo `CL=F` 日线 + CFTC `CL` + ETF `USO`）
 - **前置**：9-47（金属报价源换 Binance 现货，**报价这环已通**）、4-6（金属适配器本体）
 - **预估**：1–1.5d（含两处真源选型拍板）
 
@@ -59,7 +60,14 @@ L3 燃料与 L4 资金面也永远缺两路（`_quality` 只有 1/3）。
 - **D2｜ETF 流向选型待拍板**：见 §1-2 的 A/B/C（9-10 / 8-17 都有现成客户端，优先复用而不是新写一个）；
 - **D3｜周度口径必须显式**：COT 是周报，`net_long_change` 必须写清「相对上周」，不许当日环比糊过去；
 - **D4｜诚实标注**：`quote` 之外的两路也把来源写进 `notes`（如 `cftc=cot`、`etf_flow=etf_flows_data`）；
-- **D5｜银源**：沿用 9-47 D4 的 A/B/C，用户拍板前不动 `xag`。
+- **D5｜银源 = B（已拍板 2026-12-25）**：上期所沪银 `AG0`（CNY/kg）+ **汇率换算** → 折成 USD/oz 与
+  `XAGUSD` 同量纲（1 kg = 32.1507 troy oz）。汇率源优先 **FRED `DEXCHUS`**（CNY per USD，日频，已有客户端 + 9-49 共享缓存），
+  取不到就照 D1 报错（不猜汇率）；
+- **D6｜ETF 流向 = A（已拍板 2026-12-25）**：复用卡 9-10 的 `services/sources/etf_flows_data.py` 客户端
+  （`isaergun/etf-flows-data` CSV），把它翻成 `EtfFlowClient.fetch()` 现有形状（`net_flow_usd`），
+  占位域名 `etf.example.test` 退役；
+- **D7｜并入原油（卡 9-50 §7.3）**：`crude_oil` 走同一套外部源 —— 报价 Yahoo `CL=F` 日线、
+  CFTC `CL`（NYMEX WTI）、ETF `USO`；合约规格表按 NYMEX CL（1000 桶/手、tick 0.01 美元/桶）逐条注明来源。
 
 ## 5. 验收标准 (Acceptance Criteria)
 
@@ -82,3 +90,7 @@ L3 燃料与 L4 资金面也永远缺两路（`_quality` 只有 1/3）。
 ## 8. 修订记录
 
 - 2026-12-25 立项（由卡 9-47 §7.2 的真网复跑结论派生：报价已通，卡在 CFTC/ETF 两个占位域名）。
+- 2026-12-25 拍板（用户）：**ETF 走 A**（9-10 `etf_flows_data` 客户端）、**银源走 B**（沪银 `AG0` + 汇率，
+  汇率优先 FRED `DEXCHUS`）；并按卡 9-50 §7.3 **并入原油**（Yahoo `CL=F` + CFTC `CL` + ETF `USO`）
+  ⇒ 见 D5 / D6 / D7。开工时把 `crude_oil` 一并注册（`COMMODITY_*`? 不：原油走的是**外盘口径**，
+  注册到 `metal.py` 同族的外部源适配器更合适，见开工时的修订）。

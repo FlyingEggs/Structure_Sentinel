@@ -16,6 +16,7 @@ from structure_sentinel.models.contracts import Bar, EventWindow, MacroState
 from structure_sentinel.models.market import FragilityInput, FundingFlowSnapshot
 from structure_sentinel.services import DataSourceError
 from structure_sentinel.services.adapters import available_instruments
+from structure_sentinel.services.universe import DEFAULT_UNIVERSE
 
 NOW = datetime(2026, 12, 20, 3, 26, 0, tzinfo=timezone.utc)
 STAMP = "2026-12-20T03:26:00Z"
@@ -136,17 +137,29 @@ def test_build_row_swing_failure_only_empties_hits() -> None:
 # -------------------------------------------------------------------------- main
 
 
-def test_main_default_covers_registry_and_prints_markdown(
+def test_main_default_covers_universe_and_prints_markdown(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    """卡 9-50：缺省范围 = 池 + 金属 52 个（不是注册表 90）。"""
     code = w.main([], decide=_decide_ok, swing=_swing_ok, clock=lambda: NOW, env={})
     out = capsys.readouterr().out
     assert code == w.EXIT_OK
     assert out.startswith(f"# {TITLE}\n")
     assert f"- 生成时间（UTC）：{STAMP}" in out
     assert "## 一、重点候选（TRADE / NEED_CONFIRM / WAIT）" in out
-    assert out.count("#### ") == len(available_instruments())
+    assert out.count("#### ") == len(DEFAULT_UNIVERSE)
     assert "主力连续" in out
+
+
+def test_main_all_covers_full_registry(capsys: pytest.CaptureFixture[str]) -> None:
+    """`--all` 仍能跑注册表全集（9-36 那 90 个没被删，只是不再是默认）。"""
+    code = w.main(
+        ["--all"], decide=_decide_ok, swing=_swing_ok, clock=lambda: NOW, env={}
+    )
+    out = capsys.readouterr().out
+    assert code == w.EXIT_OK
+    assert out.count("#### ") == len(available_instruments())
+    assert len(available_instruments()) > len(DEFAULT_UNIVERSE)
 
 
 def test_main_writes_markdown_and_json_files(
@@ -166,7 +179,7 @@ def test_main_writes_markdown_and_json_files(
     assert md.read_text(encoding="utf-8").startswith(f"# {TITLE}\n")
     payload = json.loads(js.read_text(encoding="utf-8"))
     assert payload["meta"] == {"title": TITLE, "generated_at": STAMP}
-    assert len(payload["instruments"]) == len(available_instruments())
+    assert len(payload["instruments"]) == len(DEFAULT_UNIVERSE)
 
 
 def test_main_out_json_only_does_not_print(
@@ -259,13 +272,17 @@ def test_main_uses_sys_argv_when_argv_missing(
     assert "#### msft（US_STOCK · MSFT）" in capsys.readouterr().out
 
 
-def test_resolve_instruments_default_is_registry() -> None:
-    assert w._resolve_instruments(None) == available_instruments()
+def test_resolve_instruments_default_is_universe() -> None:
+    """卡 9-50：缺省是「池 + 金属」52 个；`all_instruments=True` 才回注册表全集。"""
+    assert w._resolve_instruments(None) == DEFAULT_UNIVERSE
+    assert w._resolve_instruments(None, all_instruments=True) == available_instruments()
+    assert set(DEFAULT_UNIVERSE) <= set(available_instruments())
 
 
 def test_parse_defaults() -> None:
     args = w._parse([])
     assert args.instruments is None
+    assert args.all_instruments is False
     assert args.swing_bars == w.DEFAULT_SWING_BARS
     assert args.workers == w.DEFAULT_WORKERS
     assert args.out is None
