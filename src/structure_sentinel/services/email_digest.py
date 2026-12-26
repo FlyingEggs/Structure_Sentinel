@@ -49,6 +49,12 @@ CST = timezone(CST_OFFSET)
 ONE_HOUR = timedelta(hours=1)
 # 卡 9-33：先总结（入场 / 待观察点名）→ 逐品种详情（块间虚线）→ AI 叙事段（读 9-34 产物）
 DIGEST_SEPARATOR = " ".join(["-"] * 20)
+# 卡 9-55：观察段只在「本轮有候选卡」时插入；不传 observe 时后面的编号与今天一致（旧金标零改动）
+AI_TITLE = "三、AI 叙事（DeepSeek）"
+NOTES_TITLE = "四、口径与免责"
+OBSERVE_HEADING = "三、观察（扫荡候选，只观察，不是入场信号）"
+AI_TITLE_AFTER_OBSERVE = "四、AI 叙事（DeepSeek）"
+NOTES_TITLE_AFTER_OBSERVE = "五、口径与免责"
 ENTRY_TIER = TIER_TRADE
 WATCH_TIERS: tuple[str, ...] = (TIER_NEED_CONFIRM, TIER_WAIT)
 DETAIL_TIERS: tuple[str, ...] = (
@@ -251,8 +257,13 @@ def render_digest(
     now: datetime,
     ai: Mapping[str, object] | None = None,
     ai_status: str | None = None,
+    observe: Sequence[str] | None = None,
 ) -> tuple[str, str]:
-    """十层分析邮件 ``(subject, body)``（卡 9-26 + 卡 9-33 重排：总结 → 逐品种 → AI 段）。"""
+    """十层分析邮件 ``(subject, body)``（卡 9-26 + 卡 9-33 重排：总结 → 逐品种 → AI 段）。
+
+    卡 9-55：``observe`` 传了（且非空）才插入「三、观察」段（后续两段顺延为 四 / 五）；
+    不传 / 空时正文与今天**逐字相同**（旧金标零改动）。
+    """
     local = _beijing(now)
     subject = f"[Structure_Sentinel] 十层分析 {local.strftime(LOCAL_FORMAT)}（北京）· {_tier_summary(rows)}"
     lines = [
@@ -265,12 +276,22 @@ def render_digest(
     lines.extend(["", "二、逐品种详情", ""])
     lines.extend(_detail_blocks(rows))
     lines.append("")
-    lines.extend(render_ai_block(ai, status=ai_status))
-    lines.extend(["四、口径与免责", ""])
+    ai_title, notes_title = _tail_titles(bool(observe))
+    if observe:
+        lines.extend([OBSERVE_HEADING, *observe, ""])
+    lines.extend(render_ai_block(ai, status=ai_status, heading=ai_title))
+    lines.extend([notes_title, ""])
     lines.extend(
         f"- {note}" for note in (*WATCHLIST_NOTES, MODEL_DISCLAIMER, *AI_NOTES)
     )
     return subject, "\n".join(lines)
+
+
+def _tail_titles(has_observe: bool) -> tuple[str, str]:
+    """AI 段 / 口径段的标题：带观察段时顺延一位（三、观察 → 四、AI → 五、口径）。"""
+    if has_observe:
+        return AI_TITLE_AFTER_OBSERVE, NOTES_TITLE_AFTER_OBSERVE
+    return AI_TITLE, NOTES_TITLE
 
 
 def _tier_summary(rows: Sequence[InstrumentRow]) -> str:
@@ -343,10 +364,16 @@ def _detail_key(row: InstrumentRow) -> int:
 
 
 def render_ai_block(
-    ai: Mapping[str, object] | None, *, status: str | None = None
+    ai: Mapping[str, object] | None,
+    *,
+    status: str | None = None,
+    heading: str = AI_TITLE,
 ) -> list[str]:
-    """三、AI 叙事（DeepSeek）（卡 9-33 D3）：只读 9-34 产物，缺失/关闭只写一行。"""
-    lines = ["三、AI 叙事（DeepSeek）", ""]
+    """三、AI 叙事（DeepSeek）（卡 9-33 D3）：只读 9-34 产物，缺失/关闭只写一行。
+
+    ``heading`` 默认不变（卡 9-55：有观察段时由 ``render_digest`` 传顺延后的标题）。
+    """
+    lines = [heading, ""]
     if status is not None:
         return [*lines, f"- {status}", ""]
     if ai is None:
@@ -605,6 +632,7 @@ def dump_digest_state(last_slot: str) -> str:
 __all__ = [
     "ACTIVE_WEEKDAYS",
     "AI_NOTES",
+    "AI_TITLE",
     "AI_TOP_N",
     "CST",
     "DETAIL_TIERS",
@@ -613,6 +641,8 @@ __all__ = [
     "EXPAND_TIERS",
     "FIRST_SLOT_HOUR",
     "LAST_SLOT_HOUR",
+    "NOTES_TITLE",
+    "OBSERVE_HEADING",
     "SLOT_MINUTE",
     "TIERS",
     "WATCH_TIERS",

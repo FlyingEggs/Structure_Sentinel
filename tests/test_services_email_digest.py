@@ -906,3 +906,56 @@ def test_compact_rows_collapsed_to_count() -> None:
     assert "- 已略过 2 个不适做品种（ERROR 1 / NO_TRADE 1）" in body
     assert "BTCUSDT" not in body.split("二、")[1].split("三、")[0]
     assert "XAUUSD" not in body.split("二、")[1].split("三、")[0]
+
+
+# ---------------------------------------------- 卡 9-55：观察段（只加展示，D4）
+
+OBSERVE_LINES = (
+    "## btc（TRADE）",
+    "候选衰竭点（只观察，不是入场信号）：上方扫荡 @ 4.996e+04",
+    "三态=RELAY_UNKNOWN（OI 缺 · CVD 缺 · 量能 缺 缺）",
+    "口径：卡 9-51 读数 ⇒ 扫荡→反转无统计优势",
+)
+
+
+def test_render_digest_observe_section_pushes_later_sections_down() -> None:
+    """有候选卡 → 插「三、观察」，AI 顺延四、口径顺延五；卡行原样落进观察段。"""
+    rows = ed.parse_report(_payload(ROW))
+
+    _, body = ed.render_digest(rows, now=NOW, observe=OBSERVE_LINES)
+
+    assert ed.OBSERVE_HEADING in body
+    assert "四、AI 叙事（DeepSeek）" in body
+    assert "五、口径与免责" in body
+    assert "三、AI 叙事（DeepSeek）" not in body
+    assert "四、口径与免责" not in body
+    assert (
+        body.index("二、逐品种详情")
+        < body.index(ed.OBSERVE_HEADING)
+        < body.index("四、AI 叙事（DeepSeek）")
+        < body.index("五、口径与免责")
+    )
+    assert OBSERVE_LINES[1] in body
+    assert body.index(OBSERVE_LINES[1]) > body.index(ed.OBSERVE_HEADING)
+
+
+def test_render_digest_without_observe_keeps_old_numbering() -> None:
+    """不传 / 传空 → 正文与 9-33 逐字相同（没有观察段，仍是 三、AI / 四、口径）。"""
+    rows = ed.parse_report(_payload(ROW))
+
+    plain = ed.render_digest(rows, now=NOW)
+    empty = ed.render_digest(rows, now=NOW, observe=())
+
+    assert plain == empty
+    body = plain[1]
+    assert ed.OBSERVE_HEADING not in body
+    assert "三、AI 叙事（DeepSeek）" in body
+    assert "四、口径与免责" in body
+
+
+def test_render_ai_block_heading_defaults_and_can_be_overridden() -> None:
+    """`render_ai_block` 的标题默认仍是 9-33 的「三、AI 叙事」（只有观察段顺延时才换）。"""
+    assert ed.render_ai_block(None)[0] == ed.AI_TITLE == "三、AI 叙事（DeepSeek）"
+    assert ed.render_ai_block(None, heading="四、AI 叙事（DeepSeek）")[0] == (
+        "四、AI 叙事（DeepSeek）"
+    )

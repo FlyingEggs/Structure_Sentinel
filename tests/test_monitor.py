@@ -14,6 +14,9 @@ from typing import ClassVar
 import pytest
 
 from scripts import monitor as script
+from structure_sentinel.models.contracts import PriceBar
+from structure_sentinel.models.market import FundingFlowSnapshot
+from structure_sentinel.services.sweep_observe import ObserveSource
 
 NOW = datetime(2026, 12, 20, 5, 0, 0, tzinfo=timezone.utc)
 COOLDOWN = 120
@@ -1099,3 +1102,348 @@ def test_main_digest_ai_force_reruns_when_file_exists(tmp_path: Path) -> None:
 
     assert code == script.EXIT_OK
     assert runner.calls == [ai_dir / f"{AI_DAY}.json"]
+
+
+# ------------------------------------------------- 卡 9-55：观察提醒（只观察）
+
+OBSERVE_BARS = 30
+OBSERVE_RECENT = 3
+OBSERVE_SUBJECT = "[Structure_Sentinel] 观察提醒 3 条（只观察，不是入场信号）"
+
+
+def _rising_bars(count: int = OBSERVE_BARS) -> tuple[PriceBar, ...]:
+    """每根都在抬高：第 20 根起每根都是上方 swing 扫荡（30 根 → 10 个事件）。"""
+    return tuple(
+        PriceBar(close=100.0 + index, volume=10.0, high=101.0 + index, low=99.0 + index)
+        for index in range(count)
+    )
+
+
+def _observe_source(calls: list[str] | None = None) -> ObserveSource:
+    """离线取数替身：bars 抬高（有扫荡）、资金面缺 taker（三态如实 UNKNOWN）。"""
+    recorded = [] if calls is None else calls
+
+    def bars(instrument: str) -> tuple[PriceBar, ...]:
+        recorded.append(f"bars:{instrument}")
+        return _rising_bars()
+
+    def funding(instrument: str) -> FundingFlowSnapshot | None:
+        recorded.append(f"funding:{instrument}")
+        return FundingFlowSnapshot(open_interest_change_pct=1.0)
+
+    return ObserveSource(bars=bars, funding=funding)
+
+
+def _observe_state_path(state_dir: Path) -> Path:
+    return state_dir / script.OBSERVE_STATE_FILE
+
+
+def _write_report(state_dir: Path, payload: object) -> None:
+    _Reporter(payload)(None, state_dir / script.REPORT_FILE)
+
+
+def _observe_payload() -> dict[str, object]:
+    return {"instruments": [_row("btc", "TRADE")]}
+
+
+def test_observe_round_sends_and_cools_down(tmp_path: Path) -> None:
+    """首轮：取数 → 发一封观察提醒 → 写状态（取数门 + 逐卡戳）；冷却期内取数门压住，不再取数。"""
+    calls: list[str] = []
+    sender = _Sender()
+    _write_report(tmp_path, _observe_payload())
+
+    cards = script.run_observe_round(
+        state_dir=tmp_path,
+        cooldown_minutes=COOLDOWN,
+        config=_config(),
+        send=sender,
+        clock=lambda: NOW,
+        source=_observe_source(calls),
+        recent=OBSERVE_RECENT,
+    )
+
+    assert [card.instrument for card in cards] == ["btc"]
+    ((_, subject, body),) = sender.sent
+    assert subject == OBSERVE_SUBJECT
+    assert "候选衰竭点（只观察，不是入场信号）" in body
+    assert "9-51" in body
+    state = json.loads(_observe_state_path(tmp_path).read_text(encoding="utf-8"))
+    assert state["last_sent_at"] == NOW.isoformat()
+    assert set(state["cards"]) == {"btc|swing_sweep|above"}
+    assert calls == ["bars:btc", "funding:btc"]
+
+    again = script.run_observe_round(
+        state_dir=tmp_path,
+        cooldown_minutes=COOLDOWN,
+        config=_config(),
+        send=sender,
+        clock=lambda: NOW + timedelta(minutes=ONE),
+        source=_observe_source(calls),
+        recent=OBSERVE_RECENT,
+    )
+
+    assert again == ()
+    assert len(sender.sent) == ONE
+    assert calls == ["bars:btc", "funding:btc"]
+
+
+def test_observe_round_gate_blocks_refetch(tmp_path: Path) -> None:
+    """取数门（``last_sent_at``）在冷却期内 → 连 bars 都不取，也不发信。"""
+    _write_report(tmp_path, _observe_payload())
+    _observe_state_path(tmp_path).write_text(
+        script.dump_observe_state((NOW - timedelta(minutes=ONE)).isoformat(), {}),
+        encoding="utf-8",
+    )
+    calls: list[str] = []
+    sender = _Sender()
+
+    cards = script.run_observe_round(
+        state_dir=tmp_path,
+        cooldown_minutes=COOLDOWN,
+        config=_config(),
+        send=sender,
+        clock=lambda: NOW,
+        source=_observe_source(calls),
+    )
+
+    assert cards == ()
+    assert calls == []
+    assert sender.sent == []
+
+
+def test_observe_round_no_candidates_refreshes_gate_without_mail(
+    tmp_path: Path,
+) -> None:
+    """本轮无候选（非币圈）→ 不发信，但刷新取数门（否则每轮都要重取）。"""
+    _write_report(tmp_path, {"instruments": [_row("nvda", "TRADE")]})
+    sender = _Sender()
+
+    cards = script.run_observe_round(
+        state_dir=tmp_path,
+        cooldown_minutes=COOLDOWN,
+        config=_config(),
+        send=sender,
+        clock=lambda: NOW,
+        source=_observe_source(),
+    )
+
+    assert cards == ()
+    assert sender.sent == []
+    state = json.loads(_observe_state_path(tmp_path).read_text(encoding="utf-8"))
+    assert state["last_sent_at"] == NOW.isoformat()
+    assert state["cards"] == {}
+
+
+def test_observe_round_zero_cooldown_sends_every_round(tmp_path: Path) -> None:
+    """``--cooldown-minutes 0`` → 取数门与逐卡冷却都关闭（每轮都提醒）。"""
+    _write_report(tmp_path, _observe_payload())
+    sender = _Sender()
+    source = _observe_source()
+
+    for _round in range(TWO_ROUNDS):
+        script.run_observe_round(
+            state_dir=tmp_path,
+            cooldown_minutes=0,
+            config=_config(),
+            send=sender,
+            clock=lambda: NOW,
+            source=source,
+            recent=OBSERVE_RECENT,
+        )
+
+    assert len(sender.sent) == TWO_ROUNDS
+
+
+def test_observe_round_send_failure_keeps_state_for_retry(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """发信失败 → **不写状态**（下轮重试，不吞卡）。"""
+    _write_report(tmp_path, _observe_payload())
+    sender = _Sender(fail=OSError("网络挂了"))
+
+    with caplog.at_level(logging.WARNING):
+        cards = script.run_observe_round(
+            state_dir=tmp_path,
+            cooldown_minutes=COOLDOWN,
+            config=_config(),
+            send=sender,
+            clock=lambda: NOW,
+            source=_observe_source(),
+            recent=OBSERVE_RECENT,
+        )
+
+    assert cards == ()
+    assert not _observe_state_path(tmp_path).exists()
+    assert "观察提醒发送失败" in caplog.text
+
+
+def test_observe_round_no_mail_prints_subject(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--no-mail`` 冒烟：只打印 subject，状态照旧写（与 9-22 同口径）。"""
+    _write_report(tmp_path, _observe_payload())
+
+    cards = script.run_observe_round(
+        state_dir=tmp_path,
+        cooldown_minutes=COOLDOWN,
+        config=None,
+        clock=lambda: NOW,
+        source=_observe_source(),
+        recent=OBSERVE_RECENT,
+    )
+
+    assert [card.instrument for card in cards] == ["btc"]
+    assert capsys.readouterr().out == f"[no-mail] {OBSERVE_SUBJECT}\n"
+    assert _observe_state_path(tmp_path).is_file()
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["{not json", json.dumps({"instruments": {}}), None],
+    ids=["not-json", "bad-shape", "missing"],
+)
+def test_observe_round_unusable_report_is_silent(
+    tmp_path: Path, text: str | None
+) -> None:
+    """日报缺失 / 坏形状 → 观察轮静默返回空（不崩、不写状态）。"""
+    if text is not None:
+        (tmp_path / script.REPORT_FILE).write_text(text, encoding="utf-8")
+    sender = _Sender()
+
+    cards = script.run_observe_round(
+        state_dir=tmp_path,
+        cooldown_minutes=COOLDOWN,
+        config=_config(),
+        send=sender,
+        clock=lambda: NOW,
+        source=_observe_source(),
+    )
+
+    assert cards == ()
+    assert sender.sent == []
+    assert not _observe_state_path(tmp_path).exists()
+
+
+def test_main_no_observe_flag_skips_observe_round(tmp_path: Path) -> None:
+    """``--no-observe`` 整块不跑；不加开关时主循环每轮接上观察提醒（触发邮件 + 观察邮件各一封）。"""
+    calls: list[str] = []
+    sender = _Sender()
+
+    code = script.main(
+        ["--once", "--state-dir", str(tmp_path), "--no-observe"],
+        run=_Reporter(_observe_payload()),
+        send=sender,
+        clock=lambda: NOW,
+        sleep=lambda _s: None,
+        env=_env(),
+        source=_observe_source(calls),
+    )
+
+    assert code == script.EXIT_OK
+    assert calls == []
+    assert [subject for _, subject, _ in sender.sent] == [
+        "[Structure_Sentinel] 触发提醒 1 条 · btc"
+    ]
+    assert not _observe_state_path(tmp_path).exists()
+
+    wired = _Sender()
+    code2 = script.main(
+        ["--once", "--state-dir", str(tmp_path / "wired")],
+        run=_Reporter(_observe_payload()),
+        send=wired,
+        clock=lambda: NOW,
+        sleep=lambda _s: None,
+        env=_env(),
+        source=_observe_source(calls),
+    )
+
+    assert code2 == script.EXIT_OK
+    assert calls == ["bars:btc", "funding:btc"]
+    assert [subject for _, subject, _ in wired.sent] == [
+        "[Structure_Sentinel] 触发提醒 1 条 · btc",
+        "[Structure_Sentinel] 观察提醒 10 条（只观察，不是入场信号）",
+    ]
+
+
+def test_run_digest_round_passes_observe_section(tmp_path: Path) -> None:
+    """digest 有候选卡 → 插「三、观察」，AI / 口径顺延为 四 / 五。"""
+    sender = _Sender()
+
+    ok, slot = script.run_digest_round(
+        state_dir=tmp_path,
+        instruments=None,
+        config=_config(),
+        run=_Reporter(_observe_payload()),
+        send=sender,
+        clock=lambda: DIGEST_NOW,
+        ai_dir=_ai_dir(tmp_path),
+        ai_run=_AiRunner(),
+        env={},
+        source=_observe_source(),
+    )
+
+    assert (ok, slot) == (True, DIGEST_SLOT)
+    body = sender.sent[0][2]
+    assert "三、观察（扫荡候选，只观察，不是入场信号）" in body
+    assert "候选衰竭点（只观察，不是入场信号）" in body
+    assert "四、AI 叙事（DeepSeek）" in body
+    assert "五、口径与免责" in body
+    assert (
+        body.index("二、逐品种详情")
+        < body.index("三、观察")
+        < body.index("四、AI 叙事")
+        < body.index("五、口径与免责")
+    )
+
+
+def test_run_digest_round_observe_absent_keeps_numbering(tmp_path: Path) -> None:
+    """无候选（非币圈品种）→ 观察段不出现，编号仍是 三、AI / 四、口径（D4）。"""
+    sender = _Sender()
+
+    ok, _slot = script.run_digest_round(
+        state_dir=tmp_path,
+        instruments=None,
+        config=_config(),
+        run=_Reporter({"instruments": [_row("nvda", "TRADE")]}),
+        send=sender,
+        clock=lambda: DIGEST_NOW,
+        ai_dir=_ai_dir(tmp_path),
+        ai_run=_AiRunner(),
+        env={},
+        source=_observe_source(),
+    )
+
+    body = sender.sent[0][2]
+    assert ok is True
+    assert "三、观察" not in body
+    assert "三、AI 叙事（DeepSeek）" in body
+    assert "四、口径与免责" in body
+
+
+def test_main_digest_no_observe_flag_skips_observe_section(tmp_path: Path) -> None:
+    """``--digest --no-observe`` → 即使有币圈候选也不取数、不插观察段。"""
+    calls: list[str] = []
+    sender = _Sender()
+
+    code = script.main(
+        [
+            "--digest",
+            "--once",
+            "--state-dir",
+            str(tmp_path),
+            "--ai-dir",
+            str(_ai_dir(tmp_path)),
+            "--no-observe",
+        ],
+        run=_Reporter(_observe_payload()),
+        send=sender,
+        clock=lambda: DIGEST_NOW,
+        sleep=lambda _s: None,
+        env=_env(),
+        ai_run=_AiRunner(),
+        source=_observe_source(calls),
+    )
+
+    assert code == script.EXIT_OK
+    assert calls == []
+    assert "三、观察" not in sender.sent[0][2]
