@@ -33,6 +33,7 @@ from structure_sentinel.execution.risk_gate import evaluate_gate
 from structure_sentinel.models.analysis import (
     FlowEvidence,
     FragilityEvidence,
+    LiquidationEvidence,
     flow_evidence,
     fragility_evidence,
 )
@@ -57,6 +58,10 @@ from structure_sentinel.services.daily_report import ReportMeta
 from structure_sentinel.services.decision import CRYPTO_ASSET_CLASS
 from structure_sentinel.services.expectancy import model_setup
 from structure_sentinel.services.history import PAGE_LIMIT, FetchRequest, fetch_range
+from structure_sentinel.services.liquidation_stats import (
+    DEFAULT_DIR as LIQUIDATION_DIR,
+)
+from structure_sentinel.services.liquidation_stats import load_window
 from structure_sentinel.services.sources.binance import HttpxJsonTransport
 from structure_sentinel.services.sources.coinglass import utc_now
 from structure_sentinel.services.sources.http import HttpTransport, HttpxTransport
@@ -176,6 +181,7 @@ def decide_live(
         notes=view.notes,
         reasoning=view.reasoning,
         fragility=view.fragility,
+        flow=view.flow,
     )
 
 
@@ -197,6 +203,17 @@ def proxy_fragility(
     """代理口径的 L3.6 输入（卡 9-41）：由 bars 派生（7-4 / 9-8）；全缺 → None。"""
     adapter = _crypto_adapter(instrument)
     return None if adapter is None else adapter.fragility_from(bars)
+
+
+def local_liquidations(
+    symbol: str, *, now: datetime, directory: Path = LIQUIDATION_DIR
+) -> LiquidationEvidence | None:
+    """卡 9-61：本地清算流窗口统计（9-54 落盘；**采样**；无文件 → None，不造 0）。"""
+    try:
+        return load_window(directory, symbol=symbol, now=now)
+    except (OSError, ValueError) as exc:
+        LOGGER.warning("清算流聚合失败（%s）：%s", symbol, exc)
+        return None
 
 
 def proxy_macro(instrument: str) -> MacroState | None:
@@ -420,7 +437,12 @@ def _swing_series(
 
 
 def build_row(
-    instrument: str, *, decide: Decider, swing: SwingHits, bars: int
+    instrument: str,
+    *,
+    decide: Decider,
+    swing: SwingHits,
+    bars: int,
+    liquidations: LiquidationEvidence | None = None,
 ) -> InstrumentRow:
     """组装一只品种的行：判定 → R:R/幅度；波段单独取，失败只让命中为空（不阻断）。"""
     params = get_params(instrument)
@@ -465,6 +487,7 @@ def build_row(
         model=model,
         flow=outcome.flow,
         fragility=outcome.fragility,
+        liquidations=liquidations,
     )
 
 
@@ -523,23 +546,40 @@ def _validate(args: argparse.Namespace) -> str | None:
     return None
 
 
-def _collect(
+def _collect(  # noqa: PLR0913  # reason: 并发/单线程两路径共用同一组依赖注入参数（测试逐项替身）
     names: Sequence[str],
     *,
     decide: Decider,
     swing: SwingHits,
     bars: int,
     workers: int,
+    liquidations: Callable[[str], LiquidationEvidence | None] | None = None,
 ) -> tuple[InstrumentRow, ...]:
     """按注册表顺序跑一遍（卡 9-36 阶段 D：``workers > 1`` 时并发抓取，输出顺序不变）。"""
+    sink: Callable[[str], LiquidationEvidence | None] = (
+        (lambda name: None) if liquidations is None else liquidations
+    )
     if workers <= 1 or len(names) <= 1:
         return tuple(
-            build_row(name, decide=decide, swing=swing, bars=bars) for name in names
+            build_row(
+                name,
+                decide=decide,
+                swing=swing,
+                bars=bars,
+                liquidations=sink(name),
+            )
+            for name in names
         )
     with ThreadPoolExecutor(max_workers=workers) as pool:
         return tuple(
             pool.map(
-                lambda name: build_row(name, decide=decide, swing=swing, bars=bars),
+                lambda name: build_row(
+                    name,
+                    decide=decide,
+                    swing=swing,
+                    bars=bars,
+                    liquidations=sink(name),
+                ),
                 names,
             )
         )
@@ -550,13 +590,14 @@ def _write(path: Path, text: str) -> None:
     path.write_text(text + "\n", encoding="utf-8", newline="\n")
 
 
-def main(
+def main(  # noqa: PLR0913  # reason: 入口：可注入 decide/swing/clock/env/liquidations（测试逐项替身）
     argv: Sequence[str] | None = None,
     *,
     decide: Decider | None = None,
     swing: SwingHits | None = None,
     clock: Callable[[], datetime] = utc_now,
     env: Mapping[str, str] = os.environ,
+    liquidations: Callable[[str], LiquidationEvidence | None] | None = None,
 ) -> int:
     """遍历品种 → 组装 → 输出；退出码见模块 docstring。"""
     args = _parse(sys.argv[1:] if argv is None else argv)
@@ -581,7 +622,13 @@ def main(
         )
     )
     rows = _collect(
-        names, decide=decider, swing=hits_fn, bars=args.swing_bars, workers=args.workers
+        names,
+        decide=decider,
+        swing=hits_fn,
+        bars=args.swing_bars,
+        workers=args.workers,
+        liquidations=liquidations
+        or (lambda symbol: local_liquidations(symbol, now=now)),
     )
     report = WatchlistReport(
         meta=ReportMeta(

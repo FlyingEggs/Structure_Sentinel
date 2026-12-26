@@ -484,6 +484,8 @@ def test_validate_focus_accepts_fact_prices_and_sorts_missing_ack() -> None:
             "trigger_structure": "",
             "suggested_tier": None,
             "evidence": [],
+            "bias_conflict": False,
+            "evidence_checks": [],
         }
     ]
 
@@ -916,6 +918,7 @@ def test_prompt_constants_are_pinned() -> None:
         "reasoning",
         "flow",
         "fragility",
+        "liquidations",
     )
     assert an.FOCUS_LIMIT == EXPECTED_FOCUS_LIMIT
     assert an.TAIL_ROWS == EXPECTED_TAIL_ROWS
@@ -1068,6 +1071,7 @@ def test_focus_payload_full_equality() -> None:
             "reasoning": {"layer_0_trend": "UP"},
             "flow": None,
             "fragility": None,
+            "liquidations": None,
         },
         "data_gaps": [],
     }
@@ -1965,3 +1969,256 @@ def test_render_markdown_adds_network_line_when_web_search_on() -> None:
     text = an.render_markdown(result)
 
     assert "- 联网：开启 · 搜索 2 次 · 引用 1 条" in text
+
+
+# ------------------------------------------- 卡 9-61：外证交叉校验（cross_check_evidence）
+
+CROSS_FLOW: dict[str, object] = {"funding_rate": 0.0005, "long_short_ratio": 2.0}
+CROSS_LIQ: dict[str, object] = {
+    "events": 3,
+    "long_usd": 100.0,
+    "short_usd": 300.0,
+    "short_share": 0.75,
+}
+
+
+def _cross_packet(**ten: object) -> dict[str, object]:
+    """带 flow / liquidations 的 packet（`_bars()` 的 last_close=115.0）。"""
+    packet = _full()
+    packet["ten_layer"] = {
+        **_ten(),
+        "flow": CROSS_FLOW,
+        "liquidations": CROSS_LIQ,
+        **ten,
+    }
+    return packet
+
+
+def _evidence_item(title: str, *, thesis: str = "t") -> dict[str, object]:
+    return {
+        "thesis": thesis,
+        "evidence": [{"url": "https://a.test", "title": title}],
+    }
+
+
+@pytest.mark.parametrize(
+    ("title", "status"),
+    [
+        ("资金费率 +0.0078% 偏多", an.CHECK_MATCH),
+        ("资金费率 -0.0078% 偏空", an.CHECK_CONFLICT),
+        ("8h资金费率约+0.0017%接近中性", an.CHECK_MATCH),
+    ],
+)
+def test_cross_check_funding_compares_sign_only(title: str, status: str) -> None:
+    """资金费率只比符号（外部 8h / 我们口径不同，幅度不可比）。"""
+    checks = an.cross_check_evidence(_evidence_item(title), _cross_packet())
+
+    assert [check["status"] for check in checks] == [status]
+
+
+def test_cross_check_funding_unverified_without_program_value() -> None:
+    checks = an.cross_check_evidence(
+        _evidence_item("资金费率0.0078%"), _cross_packet(flow=None)
+    )
+
+    assert checks == [
+        {
+            "claim": "资金费率 0.0078%",
+            "status": an.CHECK_UNVERIFIED,
+            "detail": "程序无 funding_rate",
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("title", "status"),
+    [
+        ("账户多空比 2.05 偏多拥挤", an.CHECK_MATCH),
+        ("多空比 2.90 极度拥挤", an.CHECK_CONFLICT),
+    ],
+)
+def test_cross_check_long_short_ratio_tolerance(title: str, status: str) -> None:
+    """多空比：相对差 ≤10% 一致，否则冲突。"""
+    checks = an.cross_check_evidence(_evidence_item(title), _cross_packet())
+
+    assert [check["status"] for check in checks] == [status]
+
+
+@pytest.mark.parametrize(
+    ("title", "status"),
+    [
+        ("24h空单爆仓占 73%", an.CHECK_MATCH),
+        ("空单爆仓占 40% 偏空", an.CHECK_CONFLICT),
+        ("24h多单强平占 22%", an.CHECK_MATCH),
+    ],
+)
+def test_cross_check_liquidation_share(title: str, status: str) -> None:
+    """爆仓占比 ±10pp 内一致；`多单` 用 `1 - short_share`。"""
+    checks = an.cross_check_evidence(_evidence_item(title), _cross_packet())
+
+    assert [check["status"] for check in checks] == [status]
+
+
+def test_cross_check_liquidation_share_unverified_without_local_stats() -> None:
+    checks = an.cross_check_evidence(
+        _evidence_item("24h空单爆仓占 66%"), _cross_packet(liquidations=None)
+    )
+
+    assert checks == [
+        {
+            "claim": "空单爆仓占 66%",
+            "status": an.CHECK_UNVERIFIED,
+            "detail": "程序无本地清算统计",
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("title", "status"),
+    [
+        ("上方空单清算区 48,600–49,700", an.CHECK_CONFLICT),
+        ("阻力 110-120 区间", an.CHECK_UNVERIFIED),
+    ],
+)
+def test_cross_check_price_band_deviation(title: str, status: str) -> None:
+    """价位带：离 last_close >40% → 冲突（可疑）；否则未核实。"""
+    checks = an.cross_check_evidence(_evidence_item(title), _cross_packet())
+
+    assert [check["status"] for check in checks] == [status]
+
+
+def test_cross_check_returns_empty_for_unparsable_claims() -> None:
+    """解析不到任何数字断言 → 空列表（不猜、不加噪音）。"""
+    assert (
+        an.cross_check_evidence(_evidence_item("市场情绪偏谨慎"), _cross_packet()) == []
+    )
+    assert an.cross_check_evidence({"symbol": "NVDA"}, _cross_packet()) == []
+
+
+def test_cross_check_caps_number_of_checks() -> None:
+    """断言再多也只留 `MAX_EVIDENCE_CHECKS` 条。"""
+    title = "资金费率+0.0078% 多空比 2.0 空单爆仓占 73% 阻力 110-120 支撑 100-105"
+
+    checks = an.cross_check_evidence(_evidence_item(title), _cross_packet())
+
+    assert len(checks) == an.MAX_EVIDENCE_CHECKS
+
+
+def test_validate_focus_attaches_evidence_checks_and_records_conflict() -> None:
+    """`validate_focus` 落 `evidence_checks`；冲突记一条 problem（不改 verdict）。"""
+    item = _focus_item(
+        evidence=[{"url": "https://a.test", "title": "资金费率 -0.0078%"}],
+        thesis="t",
+    )
+    packet = _cross_packet()
+    packet["symbol"] = "NVDA"
+
+    validated, problems = an.validate_focus({"items": [item]}, [packet])
+
+    entry = validated["items"][0]
+    assert cast(list[dict[str, str]], entry["evidence_checks"])[0]["status"] == (
+        an.CHECK_CONFLICT
+    )
+    assert any("外证与程序数字冲突" in text for text in problems)
+    assert entry["verdict"] == "偏多"
+
+
+def test_focus_item_extra_lines_adds_check_counts_and_conflict_line() -> None:
+    """有对账结果 → 外部证据行加「已核 / 冲突 / 未核」，冲突单列 `⚠`。"""
+    lines = an.focus_item_extra_lines(
+        {
+            "evidence": [{"url": "https://a.test", "title": "x"}],
+            "evidence_checks": [
+                {
+                    "claim": "资金费率 -0.0078%",
+                    "status": an.CHECK_CONFLICT,
+                    "detail": "程序 +0.0500%",
+                },
+                {
+                    "claim": "多空比 2.0",
+                    "status": an.CHECK_MATCH,
+                    "detail": "程序 2.00",
+                },
+                {
+                    "claim": "空单爆仓占 66%",
+                    "status": an.CHECK_UNVERIFIED,
+                    "detail": "程序无本地清算统计",
+                },
+            ],
+        }
+    )
+
+    assert lines[0] == "- 外部证据：1 条（已核 1 / 冲突 1 / 未核 1）（https://a.test）"
+    assert lines[1] == "- ⚠ 外证冲突：资金费率 -0.0078%（程序 +0.0500%）"
+
+
+# ------------------------------------------- 卡 9-62：bias 与触发结构方向一致性
+
+
+@pytest.mark.parametrize(
+    ("bias", "trigger", "structure", "conflict"),
+    [
+        ("SHORT", "放量站上62.69", "放量突破62.69后回抽不破", True),
+        ("LONG", "跌破60.6", "跌破60.6则转弱", True),
+        ("SHORT", "跌破60.6", "跌破60.6后反抽不过", False),
+        ("LONG", "放量站上62.69", "突破62.69后回抽不破", False),
+        ("SHORT", "站上62.69；跌破60.6则转弱", "双向", False),
+        ("NEUTRAL", "放量站上62.69", "突破62.69", False),
+        ("UNKNOWN", "跌破60.6", "跌破", False),
+        ("LONG", "无方向词", "区间震荡", False),
+    ],
+)
+def test_bias_conflict_only_flags_one_sided_opposite(
+    bias: str, trigger: str, structure: str, conflict: bool
+) -> None:
+    """卡 9-62 D1：**单向**反向词才判矛盾；双向 / 无方向词 / NEUTRAL 不判。"""
+    flagged = an.bias_conflict(bias=bias, trigger=trigger, trigger_structure=structure)
+    assert flagged is conflict
+
+
+@pytest.mark.parametrize(
+    ("text", "direction"),
+    [
+        ("放量站上62.69", an.DIRECTION_UP),
+        ("跌破60.6", an.DIRECTION_DOWN),
+        ("站上后跌破", an.DIRECTION_BOTH),
+        ("区间震荡", an.DIRECTION_NONE),
+    ],
+)
+def test_direction_of_words(text: str, direction: str) -> None:
+    assert an.direction_of(text) == direction
+
+
+def test_validate_focus_sets_bias_conflict_flag_and_problem() -> None:
+    """`SHORT` + 只写向上触发 → `bias_conflict=True` 且记一条 problem（verdict 不动）。"""
+    item = _focus_item(
+        bias="SHORT",
+        trigger="放量站上62.69",
+        trigger_structure="放量突破62.69后回抽不破",
+    )
+
+    validated, problems = an.validate_focus({"items": [item]}, [_full()])
+
+    entry = validated["items"][0]
+    assert entry["bias_conflict"] is True
+    assert any("方向与触发结构矛盾" in text for text in problems)
+    assert entry["verdict"] == "偏多"
+    assert entry["bias"] == "SHORT"
+
+
+def test_validate_focus_keeps_bias_conflict_false_by_default() -> None:
+    """旧产物（没有 trigger_structure / bias=UNKNOWN）→ `bias_conflict=False`，不记 problem。"""
+    validated, problems = an.validate_focus({"items": [_focus_item()]}, [_full()])
+
+    assert validated["items"][0]["bias_conflict"] is False
+    assert problems == ()
+
+
+def test_focus_item_extra_lines_adds_direction_conflict_line() -> None:
+    """`bias_conflict=True` → 多一行提示；False / 缺省 → 不多行。"""
+    lines = an.focus_item_extra_lines({"bias": "SHORT", "bias_conflict": True})
+
+    assert lines[-1] == an.BIAS_CONFLICT_LINE
+    assert an.focus_item_extra_lines({"bias": "SHORT", "bias_conflict": False}) == [
+        f"- 方向倾斜：SHORT（依据：{an.DASH}）"
+    ]

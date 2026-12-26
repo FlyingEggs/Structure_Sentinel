@@ -993,3 +993,88 @@ def test_render_ai_block_prints_bias_trigger_tier_and_evidence() -> None:
     assert "  - 建议档位：NEED_CONFIRM（AI 建议，程序 tier 未被改写）" in lines
     assert "  - 外部证据：1 条（https://a.test/liq）" in lines
     assert all("方向倾斜" not in line for line in ed.render_ai_block(AI_RESULT))
+
+
+def test_render_ai_block_prints_evidence_cross_check() -> None:
+    """卡 9-61：有 `evidence_checks` → 外部证据行带「已核/冲突/未核」，冲突行 `⚠`。"""
+    item: dict[str, object] = {
+        "symbol": "NVDA",
+        "verdict": "偏空",
+        "thesis": "论点",
+        "trigger": "触发",
+        "invalidation": "失效",
+        "levels": {"entry": None, "stop": None, "target": None},
+        "confidence": 0.62,
+        "missing_ack": [],
+        "evidence": [{"url": "https://a.test/liq", "title": "清算地图"}],
+        "evidence_checks": [
+            {
+                "claim": "资金费率 -0.0078%",
+                "status": "conflict",
+                "detail": "程序 +0.0500%（只比符号）",
+            },
+            {"claim": "多空比 2.0", "status": "match", "detail": "程序 2.00（差 0%）"},
+        ],
+    }
+    payload: dict[str, object] = {
+        "called": 1,
+        "table": [],
+        "focus": {"items": [item], "error": None},
+        "summary": {"observations": [], "error": None},
+        "skipped": [],
+    }
+
+    lines = ed.render_ai_block(payload)
+
+    assert (
+        "  - 外部证据：1 条（已核 1 / 冲突 1 / 未核 0）（https://a.test/liq）" in lines
+    )
+    assert "  - ⚠ 外证冲突：资金费率 -0.0078%（程序 +0.0500%（只比符号））" in lines
+
+
+def test_ai_block_groups_by_suggested_tier_with_summary() -> None:
+    """卡 9-62：AI 段按建议档位分组（TRADE → NEED_CONFIRM → WAIT）+ 段首汇总行。"""
+    base: dict[str, object] = {
+        "verdict": "中性",
+        "thesis": "论点",
+        "trigger": "触发",
+        "invalidation": "失效",
+        "levels": {"entry": None, "stop": None, "target": None},
+        "confidence": 0.4,
+        "missing_ack": [],
+    }
+    items = [
+        {**base, "symbol": "BTCUSDT", "suggested_tier": "WAIT"},
+        {**base, "symbol": "SOLUSDT", "suggested_tier": "NEED_CONFIRM"},
+        {**base, "symbol": "ADAUSDT", "suggested_tier": "NEED_CONFIRM"},
+    ]
+    payload: dict[str, object] = {
+        "called": 1,
+        "table": [],
+        "focus": {"items": items, "error": None},
+        "summary": {"observations": [], "error": None},
+        "skipped": [],
+    }
+
+    lines = ed.render_ai_block(payload)
+
+    assert "- AI 建议档位：NEED_CONFIRM 2 / WAIT 1" in lines
+    tiers = [line for line in lines if line.startswith("【建议档位")]
+    assert tiers == [
+        "【建议档位 NEED_CONFIRM】（AI 建议，非程序判定）",
+        "【建议档位 WAIT】（AI 建议，非程序判定）",
+    ]
+    symbols = [
+        line.split(" · ")[0]
+        for line in lines
+        if line.startswith("- ") and "· 置信度" in line
+    ]
+    assert symbols == ["- SOLUSDT", "- ADAUSDT", "- BTCUSDT"]
+
+
+def test_ai_block_keeps_flat_output_without_suggested_tier() -> None:
+    """没有任何 `suggested_tier` → 不分组、不打印汇总（旧文案逐字不变）。"""
+    lines = ed.render_ai_block(AI_RESULT)
+
+    assert all("AI 建议档位" not in line for line in lines)
+    assert all(not line.startswith("【建议档位") for line in lines)

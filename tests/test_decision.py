@@ -26,7 +26,11 @@ from structure_sentinel.app.decision import (
     run_decision,
 )
 from structure_sentinel.execution import paper_trader, trade_log
-from structure_sentinel.models.analysis import DecisionView
+from structure_sentinel.models.analysis import (
+    DecisionView,
+    FlowEvidence,
+    capital_evidence,
+)
 from structure_sentinel.models.contracts import (
     CapitalFlow,
     DataQuality,
@@ -302,6 +306,55 @@ def test_run_decision_maps_every_field(
     assert view.gate_status == "NEED_CONFIRM"
     assert view.gate_reason == "NEED_HUMAN"
     assert view.notes == ()
+
+
+def test_run_decision_exposes_capital_flow_evidence(
+    sample_snapshot_path: Path,
+    make_trade_plan: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """卡 9-60：`DecisionView.flow` 带出非加密 L4（capital）+ missing；未提供的字段不填 0。"""
+    plan = _distinct_plan(make_trade_plan)
+    gate = GateResult(status="APPROVE", reason="OK", adjusted_plan=None)
+    real_build = app_decision.build_engine_input
+    monkeypatch.setattr(
+        app_decision,
+        "build_engine_input",
+        lambda **kwargs: replace(
+            real_build(**kwargs),
+            capital=CapitalFlow(etf_flow=1_000_000.0, put_call_ratio=0.61),
+        ),
+    )
+    monkeypatch.setattr(app_decision, "run_pipeline", lambda *a, **k: plan)
+    monkeypatch.setattr(app_decision, "evaluate_gate", lambda *a, **k: gate)
+    monkeypatch.setattr(app_decision, "adapter_for", lambda *a, **k: _StubAdapter())
+
+    view = run_decision(
+        DecisionRequest(snapshot_path=sample_snapshot_path, clock=lambda: FIXED_NOW)
+    )
+
+    assert view.flow == FlowEvidence(
+        etf_flow=1_000_000.0,
+        put_call_ratio=0.61,
+        missing=("gex_flip_level",),
+    )
+
+
+def test_capital_evidence_returns_none_without_capital() -> None:
+    """`None` 与全默认 `CapitalFlow()` 都是「没提供」→ `None`（不造结论）。"""
+    assert capital_evidence(None) is None
+    assert capital_evidence(CapitalFlow()) is None
+
+
+def test_capital_evidence_lists_missing_and_present_fields() -> None:
+    """有货的填、缺的列进 `missing`（不填 0）。"""
+    evidence = capital_evidence(CapitalFlow(etf_flow=2_000_000.0, gex_flip_level=181.5))
+
+    assert evidence == FlowEvidence(
+        etf_flow=2_000_000.0,
+        gex_flip_level=181.5,
+        missing=("put_call_ratio",),
+    )
 
 
 def test_run_decision_merges_adapter_source_notes(
@@ -876,6 +929,7 @@ def test_render_json_is_exact() -> None:
         "direction",
         "reasoning",
         "fragility",
+        "flow",
     ]
     assert payload["data_gaps"] == ["macro", "bars"]
     assert payload["notes"] == ["未成交，无需记账"]

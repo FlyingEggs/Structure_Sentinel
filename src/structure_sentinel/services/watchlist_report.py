@@ -14,7 +14,11 @@ import json
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 
-from structure_sentinel.models.analysis import FlowEvidence, FragilityEvidence
+from structure_sentinel.models.analysis import (
+    FlowEvidence,
+    FragilityEvidence,
+    LiquidationEvidence,
+)
 from structure_sentinel.services.daily_report import DISCLAIMER_LINES, ReportMeta
 from structure_sentinel.services.evidence import (
     CRITICAL_LAYER_TOTAL,
@@ -123,6 +127,8 @@ class InstrumentRow:
     # 卡 9-59：L4 数值证据（**只有币圈**有 funding 四项）与 L3.6 分位（**全资产类**）→ 喂给 AI
     flow: FlowEvidence | None = None
     fragility: FragilityEvidence | None = None
+    # 卡 9-61：本地清算流窗口统计（9-54 落盘；采样；无数据 → None，不造 0）
+    liquidations: LiquidationEvidence | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -370,6 +376,9 @@ def _row_payload(row: InstrumentRow) -> dict[str, object]:
         "model": None if row.model is None else asdict(row.model),
         "flow": None if row.flow is None else asdict(row.flow),
         "fragility": None if row.fragility is None else asdict(row.fragility),
+        "liquidations": (
+            None if row.liquidations is None else asdict(row.liquidations)
+        ),
         "signal_credibility": _credibility_payload(row),
     }
 

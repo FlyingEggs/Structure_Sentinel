@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from structure_sentinel.models.contracts import FuelQuality
+from structure_sentinel.models.contracts import CapitalFlow, FuelQuality
 from structure_sentinel.models.market import (
     FUEL_TYPE_UNKNOWN,
     FragilityInput,
@@ -177,16 +177,26 @@ class DecisionView:
     reasoning: tuple[tuple[str, str], ...] = ()
     # 卡 9-59：L3.6 分位证据（全资产类；缺 → None）；只做喂料/展示，不改判定
     fragility: "FragilityEvidence | None" = None
+    # 卡 9-60：L4 证据（非加密 = capital 三项；缺 → None）；只做喂料/展示，不改判定
+    flow: "FlowEvidence | None" = None
 
 
 @dataclass(frozen=True, slots=True)
 class FlowEvidence:
-    """卡 9-59：L4 已有数值（币圈的免费合约四项）+ 缺项名（缺的不填 0、不改判定）。"""
+    """卡 9-59：L4 已有数值（币圈的免费合约四项）+ 缺项名（缺的不填 0、不改判定）。
+
+    卡 9-60：非加密的 L4 是 **capital**（``etf_flow`` / ``put_call_ratio`` / ``gex_flip_level``）——
+    同一类型承载，字段缺就是 ``None``（谁有谁填，不造 0）。
+    """
 
     funding_rate: float | None = None
     open_interest_change_pct: float | None = None
     long_short_ratio: float | None = None
     taker_buy_sell_ratio: float | None = None
+    # 卡 9-60：非加密 L4 三项（币圈行恒为 None）
+    etf_flow: float | None = None
+    put_call_ratio: float | None = None
+    gex_flip_level: float | None = None
     missing: tuple[str, ...] = ()
 
 
@@ -206,6 +216,12 @@ FLOW_EVIDENCE_FIELDS: tuple[str, ...] = (
     "long_short_ratio",
     "taker_buy_sell_ratio",
 )
+# 卡 9-60：非加密 L4（capital）三项
+CAPITAL_EVIDENCE_FIELDS: tuple[str, ...] = (
+    "etf_flow",
+    "put_call_ratio",
+    "gex_flip_level",
+)
 
 
 def flow_evidence(funding: FundingFlowSnapshot | None) -> FlowEvidence | None:
@@ -224,6 +240,25 @@ def flow_evidence(funding: FundingFlowSnapshot | None) -> FlowEvidence | None:
     )
 
 
+def capital_evidence(capital: "CapitalFlow | None") -> FlowEvidence | None:
+    """卡 9-60：非加密 L4（ETF 净流入 / Put-Call / Gamma flip）→ ``FlowEvidence``。
+
+    ``capital is None`` 或**全字段默认**（= 没提供）→ ``None``（缺数据不造结论，同 8-14 口径）；
+    有货的填，缺的列进 ``missing``（不填 0）。
+    """
+    if capital is None or capital == CapitalFlow():
+        return None
+    missing = tuple(
+        name for name in CAPITAL_EVIDENCE_FIELDS if getattr(capital, name) is None
+    )
+    return FlowEvidence(
+        etf_flow=capital.etf_flow,
+        put_call_ratio=capital.put_call_ratio,
+        gex_flip_level=capital.gex_flip_level,
+        missing=missing,
+    )
+
+
 def fragility_evidence(source: FragilityInput | None) -> FragilityEvidence | None:
     """L3.6 输入 → ``FragilityEvidence``（``None`` 进、``None`` 出；三项齐才算 assessed）。"""
     if source is None:
@@ -238,4 +273,40 @@ def fragility_evidence(source: FragilityInput | None) -> FragilityEvidence | Non
         crowding_percentile=source.crowding_percentile,
         deviation_percentile=source.deviation_percentile,
         assessed=assessed,
+    )
+
+
+LIQUIDATION_WINDOW_HOURS = 24.0
+
+
+@dataclass(frozen=True, slots=True)
+class LiquidationEvidence:
+    """卡 9-61：本地清算流窗口聚合（**采样**，9-54 只能实时落盘；缺 → None，不造 0）。"""
+
+    events: int
+    long_usd: float
+    short_usd: float
+    short_share: float | None = None
+    window_hours: float = LIQUIDATION_WINDOW_HOURS
+    sampled: bool = True
+
+
+def liquidation_evidence(
+    *,
+    events: int,
+    long_usd: float,
+    short_usd: float,
+    window_hours: float = LIQUIDATION_WINDOW_HOURS,
+) -> LiquidationEvidence | None:
+    """原始聚合 → ``LiquidationEvidence``；``events <= 0`` / 金额为负 → ``None``（不造 0）。"""
+    if events <= 0 or long_usd < 0.0 or short_usd < 0.0:
+        return None
+    total = long_usd + short_usd
+    share = short_usd / total if total > 0.0 else None
+    return LiquidationEvidence(
+        events=events,
+        long_usd=long_usd,
+        short_usd=short_usd,
+        short_share=share,
+        window_hours=window_hours,
     )

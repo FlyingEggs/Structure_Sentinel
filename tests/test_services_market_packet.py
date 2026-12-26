@@ -64,6 +64,7 @@ THREE = 3
 STALE_DAYS_OLD = 11
 FUNDING_RATE = 0.0001
 OI_CHANGE_PCT = 1.5
+LIQ_EVENTS = 12
 
 
 def _num2(value: object) -> str:
@@ -761,6 +762,27 @@ def test_ten_layer_projects_flow_and_fragility() -> None:
     assert cast(dict[str, object], projected["fragility"])["assessed"] is True
     assert legacy["flow"] is None
     assert legacy["fragility"] is None
+
+
+def test_ten_layer_projects_liquidations() -> None:
+    """卡 9-61：`liquidations` 进 ten_layer 白名单投影；旧行没有该字段 → None（不猜）。"""
+    row = {
+        **TEN_ROW,
+        "liquidations": {
+            "events": LIQ_EVENTS,
+            "long_usd": 300.0,
+            "short_usd": 900.0,
+            "short_share": 0.75,
+            "sampled": True,
+        },
+    }
+
+    projected = cast(dict[str, object], mp.packet_ten_layer(row))
+    legacy = cast(dict[str, object], mp.packet_ten_layer(TEN_ROW))
+
+    assert cast(dict[str, object], projected["liquidations"])["events"] == LIQ_EVENTS
+    assert legacy["liquidations"] is None
+    assert "liquidations" in mp.TEN_LAYER_KEYS
 
 
 def test_fragility_evidence_marks_assessed_only_when_all_three_present() -> None:

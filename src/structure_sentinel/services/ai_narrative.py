@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -61,6 +62,28 @@ MAX_BIAS_BASIS = 3
 MAX_EVIDENCE = 5
 EVIDENCE_TOP_N = 3
 EVIDENCE_PREFIXES: tuple[str, ...] = ("http://", "https://")
+# 卡 9-61：外证数字与程序事实对账（启发式；解析不到一律 unverified，不猜）
+CHECK_MATCH = "match"
+CHECK_CONFLICT = "conflict"
+CHECK_UNVERIFIED = "unverified"
+MAX_EVIDENCE_CHECKS = 5
+# 卡 9-62：bias 与触发结构的方向一致性（启发式；**单向**反向词才判冲突，双向出现不判）
+UP_WORDS: tuple[str, ...] = ("上破", "突破", "站上", "站稳", "收复", "上看")
+DOWN_WORDS: tuple[str, ...] = ("跌破", "失守", "下破", "下看", "转弱", "回落")
+DIRECTION_UP = "up"
+DIRECTION_DOWN = "down"
+DIRECTION_BOTH = "both"
+DIRECTION_NONE = "none"
+BIAS_CONFLICT_LINE = "- ⚠ 方向与触发结构矛盾（仅提示，不下结论）"
+RATIO_TOLERANCE = 0.10
+SHARE_TOLERANCE_PP = 10.0
+PRICE_BAND_DEVIATION = 0.40
+CLAIM_TEXT_LIMIT = 60
+PERCENT = 100.0
+FUNDING_RE = re.compile(r"资金费率[^0-9+\-]{0,6}([+-]?\d+(?:\.\d+)?)\s*%")
+RATIO_RE = re.compile(r"多空比[^0-9]{0,4}(\d+(?:\.\d+)?)")
+LIQ_SHARE_RE = re.compile(r"(空单|多单)(?:爆仓|清算|强平)占?\s*(\d+(?:\.\d+)?)\s*%")
+PRICE_BAND_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*[–\-~—至]\s*(\d[\d,]*(?:\.\d+)?)")
 # 卡 9-45：不适做档不进「规则概览表」，只在表尾一行计数（前缀固定，便于机读与金标）
 TIER_ERROR = "ERROR"
 SKIPPED_PREFIX = "已略过"
@@ -104,6 +127,7 @@ TEN_KEYS: tuple[str, ...] = (
     "reasoning",
     "flow",
     "fragility",
+    "liquidations",
 )
 STATS_KEYS: tuple[str, ...] = (
     "last_close",
@@ -687,6 +711,34 @@ def _suggested_tier(value: object, *, symbol: str, problems: list[str]) -> str |
     return None
 
 
+def direction_of(text: str) -> str:
+    """文本的方向（卡 9-62）：只出现上行词 / 只出现下行词 / 两边都有 / 都没有。"""
+    up = any(word in text for word in UP_WORDS)
+    down = any(word in text for word in DOWN_WORDS)
+    if up and down:
+        return DIRECTION_BOTH
+    if up:
+        return DIRECTION_UP
+    if down:
+        return DIRECTION_DOWN
+    return DIRECTION_NONE
+
+
+def bias_conflict(*, bias: str, trigger: str, trigger_structure: str) -> bool:
+    """`bias` 与触发结构方向矛盾？（卡 9-62 D1：**单向**反向词才判，双向 / 无方向词不判）。
+
+    只看 ``bias ∈ {LONG, SHORT}``；``NEUTRAL`` / ``UNKNOWN`` 一律不判。
+    """
+    if bias not in (BIAS_LONG, BIAS_SHORT):
+        return False
+    direction = direction_of(f"{trigger} {trigger_structure}")
+    if direction == DIRECTION_UP:
+        return bias == BIAS_SHORT
+    if direction == DIRECTION_DOWN:
+        return bias == BIAS_LONG
+    return False
+
+
 def _evidence(value: object) -> list[dict[str, str]]:
     """外部证据：只收 http(s) url、同 url 去重、最多 ``MAX_EVIDENCE`` 条（缺 title → 空串）。"""
     out: list[dict[str, str]] = []
@@ -708,6 +760,164 @@ def _evidence(value: object) -> list[dict[str, str]]:
         if len(out) >= MAX_EVIDENCE:
             break
     return out
+
+
+@dataclass(frozen=True, slots=True)
+class _CrossFacts:
+    """交叉校验用到的**程序事实**（取不到就是 ``None``，不猜）。"""
+
+    funding_rate: float | None = None
+    long_short_ratio: float | None = None
+    short_share: float | None = None
+    last_close: float | None = None
+
+
+def _cross_facts(packet: Mapping[str, object]) -> _CrossFacts:
+    ten = _mapping(packet.get("ten_layer"))
+    flow = _mapping(ten.get("flow"))
+    liq = _mapping(ten.get("liquidations"))
+    stats = _mapping(_mapping(packet.get("bars")).get("stats"))
+    return _CrossFacts(
+        funding_rate=_number(flow.get("funding_rate")),
+        long_short_ratio=_number(flow.get("long_short_ratio")),
+        short_share=_number(liq.get("short_share")),
+        last_close=_number(stats.get("last_close")),
+    )
+
+
+def _claim_texts(item: Mapping[str, object]) -> tuple[str, ...]:
+    """参与对账的文本：**外部证据标题 + thesis**（别的不猜）。"""
+    texts: list[str] = []
+    for entry in _sequence(item.get("evidence")):
+        if not isinstance(entry, Mapping):
+            continue
+        title = entry.get("title")
+        if isinstance(title, str) and title.strip():
+            texts.append(title.strip())
+    thesis = item.get("thesis")
+    if isinstance(thesis, str) and thesis.strip():
+        texts.append(thesis.strip())
+    return tuple(texts)
+
+
+def _check(claim: str, status: str, detail: str) -> dict[str, str]:
+    return {
+        "claim": claim.strip()[:CLAIM_TEXT_LIMIT],
+        "status": status,
+        "detail": detail,
+    }
+
+
+def _plain_number(raw: str) -> float | None:
+    """带千分位的数字文本 → float（解析不了 → ``None``）。"""
+    try:
+        return float(raw.replace(",", ""))
+    except ValueError:
+        return None
+
+
+def _funding_checks(text: str, facts: _CrossFacts) -> list[dict[str, str]]:
+    """资金费率：**只比符号**（外部常给 8h、我们的口径不同，幅度不可比）。"""
+    out: list[dict[str, str]] = []
+    for raw in FUNDING_RE.findall(text):
+        claim = f"资金费率 {raw}%"
+        if facts.funding_rate is None:
+            out.append(_check(claim, CHECK_UNVERIFIED, "程序无 funding_rate"))
+            continue
+        program = facts.funding_rate * PERCENT
+        same_sign = (float(raw) >= 0.0) == (program >= 0.0)
+        out.append(
+            _check(
+                claim,
+                CHECK_MATCH if same_sign else CHECK_CONFLICT,
+                f"程序 {program:+.4f}%（只比符号）",
+            )
+        )
+    return out
+
+
+def _ratio_checks(text: str, facts: _CrossFacts) -> list[dict[str, str]]:
+    """多空比：相对差 ≤10% 算一致。"""
+    out: list[dict[str, str]] = []
+    for raw in RATIO_RE.findall(text):
+        claim = f"多空比 {raw}"
+        program = facts.long_short_ratio
+        if program is None or program <= 0.0:
+            out.append(_check(claim, CHECK_UNVERIFIED, "程序无 long_short_ratio"))
+            continue
+        gap = abs(float(raw) - program) / program
+        out.append(
+            _check(
+                claim,
+                CHECK_MATCH if gap <= RATIO_TOLERANCE else CHECK_CONFLICT,
+                f"程序 {program:.2f}（差 {gap:.0%}）",
+            )
+        )
+    return out
+
+
+def _share_checks(text: str, facts: _CrossFacts) -> list[dict[str, str]]:
+    """爆仓占比：±10pp 内算一致；程序无本地清算统计 → ``unverified``。"""
+    out: list[dict[str, str]] = []
+    for side, raw in LIQ_SHARE_RE.findall(text):
+        claim = f"{side}爆仓占 {raw}%"
+        share = facts.short_share
+        if share is None:
+            out.append(_check(claim, CHECK_UNVERIFIED, "程序无本地清算统计"))
+            continue
+        program = share * PERCENT if side == "空单" else (1.0 - share) * PERCENT
+        gap = abs(float(raw) - program)
+        out.append(
+            _check(
+                claim,
+                CHECK_MATCH if gap <= SHARE_TOLERANCE_PP else CHECK_CONFLICT,
+                f"程序 {program:.0f}%（差 {gap:.0f}pp）",
+            )
+        )
+    return out
+
+
+def _band_checks(text: str, facts: _CrossFacts) -> list[dict[str, str]]:
+    """价位带：离 ``last_close`` >40% → ``conflict``（可疑），否则 ``unverified``。"""
+    out: list[dict[str, str]] = []
+    for low_raw, high_raw in PRICE_BAND_RE.findall(text):
+        low = _plain_number(low_raw)
+        high = _plain_number(high_raw)
+        if low is None or high is None:
+            continue
+        claim = f"价位带 {low_raw}–{high_raw}"
+        last = facts.last_close
+        if last is None or last <= 0.0:
+            out.append(_check(claim, CHECK_UNVERIFIED, "程序无 last_close"))
+            continue
+        deviation = max(abs(low - last) / last, abs(high - last) / last)
+        status = (
+            CHECK_CONFLICT if deviation > PRICE_BAND_DEVIATION else CHECK_UNVERIFIED
+        )
+        out.append(
+            _check(claim, status, f"程序 last_close {last:g}（偏离 {deviation:.0%}）")
+        )
+    return out
+
+
+def cross_check_evidence(
+    item: Mapping[str, object], packet: Mapping[str, object]
+) -> list[dict[str, str]]:
+    """卡 9-61：AI 外证里的数字断言 vs packet 事实 → ``match`` / ``conflict`` / ``unverified``。
+
+    启发式（D2）：只比 4 类能解析的断言（资金费率 / 多空比 / 爆仓占比 / 价位带），
+    解析不到就不出条目；最多 ``MAX_EVIDENCE_CHECKS`` 条。**不改 AI 结论、不改判定**。
+    """
+    facts = _cross_facts(packet)
+    checks: list[dict[str, str]] = []
+    for text in _claim_texts(item):
+        checks.extend(_funding_checks(text, facts))
+        checks.extend(_ratio_checks(text, facts))
+        checks.extend(_share_checks(text, facts))
+        checks.extend(_band_checks(text, facts))
+        if len(checks) >= MAX_EVIDENCE_CHECKS:
+            break
+    return checks[:MAX_EVIDENCE_CHECKS]
 
 
 def validate_focus(
@@ -758,26 +968,75 @@ def validate_focus(
             )
             degraded = True
         items.append(
-            {
-                "symbol": symbol,
-                "verdict": VERDICT_UNKNOWN if degraded else verdict,
-                "thesis": _text(raw.get("thesis")),
-                "trigger": _text(raw.get("trigger")),
-                "invalidation": _text(raw.get("invalidation")),
-                "levels": ({key: None for key in PRICE_KEYS} if degraded else levels),
-                "confidence": None if degraded else confidence,
-                "missing_ack": sorted(_accepted_ack(raw.get("missing_ack"))),
-                # 卡 9-59：方向倾斜 / 触发结构 / 建议档位（仅展示） / 外部证据（必须 http(s)）
-                "bias": _bias(raw.get("bias"), symbol=symbol, problems=problems),
-                "bias_basis": _bias_basis(raw.get("bias_basis")),
-                "trigger_structure": _trigger_structure(raw.get("trigger_structure")),
-                "suggested_tier": _suggested_tier(
-                    raw.get("suggested_tier"), symbol=symbol, problems=problems
-                ),
-                "evidence": _evidence(raw.get("evidence")),
-            }
+            _focus_item_payload(
+                raw,
+                symbol=symbol,
+                verdict=verdict,
+                degraded=degraded,
+                levels=levels,
+                confidence=confidence,
+                packet=packet,
+                problems=problems,
+            )
         )
     return {"items": items}, tuple(problems)
+
+
+def _focus_item_payload(  # noqa: PLR0913  # reason: 逐字段校验结果打包传入，避免在校验循环里重复取参
+    raw: Mapping[str, object],
+    *,
+    symbol: str,
+    verdict: str,
+    degraded: bool,
+    levels: dict[str, float | None],
+    confidence: float | None,
+    packet: Mapping[str, object],
+    problems: list[str],
+) -> dict[str, object]:
+    """一条 focus 条目（卡 9-59 新字段 + 卡 9-61 外证对账 + 卡 9-62 方向一致性）。"""
+    bias = _bias(raw.get("bias"), symbol=symbol, problems=problems)
+    trigger_structure = _trigger_structure(raw.get("trigger_structure"))
+    item: dict[str, object] = {
+        "symbol": symbol,
+        "verdict": VERDICT_UNKNOWN if degraded else verdict,
+        "thesis": _text(raw.get("thesis")),
+        "trigger": _text(raw.get("trigger")),
+        "invalidation": _text(raw.get("invalidation")),
+        "levels": ({key: None for key in PRICE_KEYS} if degraded else levels),
+        "confidence": None if degraded else confidence,
+        "missing_ack": sorted(_accepted_ack(raw.get("missing_ack"))),
+        # 卡 9-59：方向倾斜 / 触发结构 / 建议档位（仅展示） / 外部证据（必须 http(s)）
+        "bias": bias,
+        "bias_basis": _bias_basis(raw.get("bias_basis")),
+        "trigger_structure": trigger_structure,
+        "suggested_tier": _suggested_tier(
+            raw.get("suggested_tier"), symbol=symbol, problems=problems
+        ),
+        "evidence": _evidence(raw.get("evidence")),
+    }
+    # 卡 9-62：bias 与触发结构方向一致性（只提示；矛盾记 problem，不改结论/判定）
+    conflict = bias_conflict(
+        bias=bias,
+        trigger=_focus_text(raw.get("trigger")),
+        trigger_structure=trigger_structure,
+    )
+    item["bias_conflict"] = conflict
+    if conflict:
+        problems.append(f"focus: {symbol} 方向与触发结构矛盾（bias={bias}）")
+    # 卡 9-61：外证数字 vs 程序事实对账（只提示；冲突记 problem，不改结论/判定）
+    checks = cross_check_evidence(item, packet)
+    item["evidence_checks"] = checks
+    problems.extend(
+        f"focus: {symbol} 外证与程序数字冲突（{check['claim']}）"
+        for check in checks
+        if check["status"] == CHECK_CONFLICT
+    )
+    return item
+
+
+def _focus_text(value: object) -> str:
+    """触发文案的裸文本（缺 / 非字符串 → 空串，供方向判定拼接用）。"""
+    return value.strip() if isinstance(value, str) else ""
 
 
 def validate_summary(
@@ -1029,6 +1288,8 @@ def _focus_item(item: Mapping[str, object]) -> list[str]:
 def focus_item_extra_lines(item: Mapping[str, object]) -> list[str]:
     """卡 9-59：方向倾斜 / 触发结构 / 建议档位 / 外部证据（**缺省不打印** → 旧产物逐字不变）。
 
+    卡 9-61：外证对账有结果时，外部证据行加「已核 / 冲突 / 未核」，冲突行单列 ``⚠``。
+
     email_digest 的 AI 段也调这一份，避免两处文案分叉。
     """
     out: list[str] = []
@@ -1048,9 +1309,49 @@ def focus_item_extra_lines(item: Mapping[str, object]) -> list[str]:
         for entry in _sequence(item.get("evidence"))
         if isinstance(entry, Mapping)
     ]
+    checks = _evidence_check_rows(item)
     if urls:
-        out.append(f"- 外部证据：{len(urls)} 条（{', '.join(urls[:EVIDENCE_TOP_N])}）")
+        out.append(
+            f"- 外部证据：{len(urls)} 条{_check_counts(checks)}"
+            f"（{', '.join(urls[:EVIDENCE_TOP_N])}）"
+        )
+    out.extend(
+        f"- ⚠ 外证冲突：{_check_field(check, 'claim')}"
+        f"（{_check_field(check, 'detail')}）"
+        for check in checks
+        if check.get("status") == CHECK_CONFLICT
+    )
+    if item.get("bias_conflict") is True:
+        out.append(BIAS_CONFLICT_LINE)
     return out
+
+
+def _evidence_check_rows(item: Mapping[str, object]) -> list[Mapping[str, object]]:
+    """``evidence_checks`` 里的对象条目（旧产物无此键 → 空）。"""
+    return [
+        entry
+        for entry in _sequence(item.get("evidence_checks"))
+        if isinstance(entry, Mapping)
+    ]
+
+
+def _check_field(check: Mapping[str, object], key: str) -> str:
+    value = check.get(key)
+    return value.strip() if isinstance(value, str) and value.strip() else DASH
+
+
+def _check_counts(checks: Sequence[Mapping[str, object]]) -> str:
+    """``（已核 X / 冲突 Y / 未核 Z）``；没有对账结果 → 空串（保持 9-59 文案）。"""
+    if not checks:
+        return ""
+    counted = {
+        status: sum(1 for check in checks if check.get("status") == status)
+        for status in (CHECK_MATCH, CHECK_CONFLICT, CHECK_UNVERIFIED)
+    }
+    return (
+        f"（已核 {counted[CHECK_MATCH]} / 冲突 {counted[CHECK_CONFLICT]}"
+        f" / 未核 {counted[CHECK_UNVERIFIED]}）"
+    )
 
 
 def _focus_mode_blocks(result: Mapping[str, object]) -> list[str]:
@@ -1122,14 +1423,24 @@ def _join(value: object) -> str:
 
 __all__ = [
     "BIASES",
+    "BIAS_CONFLICT_LINE",
     "BIAS_UNKNOWN",
     "BUDGET_STATE_VERSION",
+    "CHECK_CONFLICT",
+    "CHECK_MATCH",
+    "CHECK_UNVERIFIED",
     "DAILY_CALL_BUDGET",
+    "DIRECTION_BOTH",
+    "DIRECTION_DOWN",
+    "DIRECTION_NONE",
+    "DIRECTION_UP",
+    "DOWN_WORDS",
     "EMPTY",
     "FOCUS_LIMIT",
     "FOCUS_TIERS",
     "MAX_BIAS_BASIS",
     "MAX_EVIDENCE",
+    "MAX_EVIDENCE_CHECKS",
     "MISSING",
     "MODE_FOCUS",
     "MODE_FULL",
@@ -1143,9 +1454,11 @@ __all__ = [
     "SYSTEM_PROMPT",
     "TABLE_HEADER",
     "TABLE_RULE",
+    "UP_WORDS",
     "VERDICTS",
     "VERDICT_UNKNOWN",
     "CallBudget",
+    "bias_conflict",
     "budget_allows",
     "build_focus_batch_prompt",
     "build_focus_prompt",
@@ -1156,6 +1469,8 @@ __all__ = [
     "chunk_packets",
     "classify_packets",
     "compact_row",
+    "cross_check_evidence",
+    "direction_of",
     "dump_call_budget",
     "focus_item_extra_lines",
     "local_day",

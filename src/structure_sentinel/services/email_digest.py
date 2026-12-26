@@ -22,6 +22,7 @@ from datetime import datetime, timedelta, timezone
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.services.ai_narrative import (
     SKIPPED_PREFIX,
+    SUGGESTED_TIERS,
     focus_item_extra_lines,
 )
 from structure_sentinel.services.expectancy import MODEL_DISCLAIMER, SetupModel
@@ -74,6 +75,9 @@ AI_NOTES: tuple[str, ...] = (
     "AI 可联网补充实时数据（外部事实必须带 http(s) 来源 URL）；方向倾斜 / 建议档位只是 AI 参考，不是程序判定。",
 )
 AI_TOP_N = 3
+# 卡 9-62：AI 建议档位分组与段首汇总（**只是 AI 建议，不改程序 tier**）
+TIER_SUMMARY_PREFIX = "AI 建议档位"
+TIER_GROUP_TEMPLATE = "【建议档位 {tier}】（AI 建议，非程序判定）"
 AI_CONF_DIGITS = 2
 SLOT_MINUTE = 50
 FIRST_SLOT_HOUR = 8
@@ -384,6 +388,7 @@ def render_ai_block(
         return [*lines, f"- {EMPTY}", ""]
     lines.extend(_ai_reading(ai))
     lines.extend(_ai_table(ai))
+    lines.extend(_ai_suggested_tier_summary(ai))
     lines.extend(_ai_focus(ai))
     lines.extend(_ai_observations(ai))
     lines.extend(_ai_problems(ai))
@@ -427,7 +432,7 @@ def _ai_table(ai: Mapping[str, object]) -> list[str]:
 
 def _ai_focus(ai: Mapping[str, object]) -> list[str]:
     focus = _ai_map(ai.get("focus"))
-    items = [item for item in _ai_seq(focus.get("items")) if isinstance(item, Mapping)]
+    items = _focus_items(ai)
     lines: list[str] = []
     error = focus.get("error")
     if error:
@@ -435,22 +440,68 @@ def _ai_focus(ai: Mapping[str, object]) -> list[str]:
     if not items:
         return [*lines, f"- 重点：{EMPTY}"] if lines else []
     lines.extend(["", "重点（AI 叙事）："])
-    for item in items:
-        levels = _ai_map(item.get("levels"))
-        lines.extend(
-            [
-                f"- {_ai_text(item.get('symbol'))} · {_ai_text(item.get('verdict'))}"
-                f" · 置信度 {_num(_as_number(item.get('confidence')), CONF_DIGITS)}",
-                f"  - thesis：{_ai_text(item.get('thesis'))}",
-                f"  - trigger：{_ai_text(item.get('trigger'))}",
-                f"  - invalidation：{_ai_text(item.get('invalidation'))}",
-                f"  - levels：入场 {_as_price(levels.get('entry'))}"
-                f" / 止损 {_as_price(levels.get('stop'))}"
-                f" / 目标 {_as_price(levels.get('target'))}",
-                *(f"  {line}" for line in focus_item_extra_lines(item)),
-            ]
-        )
+    for tier, group in _focus_groups(items):
+        if tier is not None:
+            lines.append(TIER_GROUP_TEMPLATE.format(tier=tier))
+        for item in group:
+            lines.extend(_focus_item_lines(item))
     return lines
+
+
+def _focus_item_lines(item: Mapping[str, object]) -> list[str]:
+    levels = _ai_map(item.get("levels"))
+    return [
+        f"- {_ai_text(item.get('symbol'))} · {_ai_text(item.get('verdict'))}"
+        f" · 置信度 {_num(_as_number(item.get('confidence')), CONF_DIGITS)}",
+        f"  - thesis：{_ai_text(item.get('thesis'))}",
+        f"  - trigger：{_ai_text(item.get('trigger'))}",
+        f"  - invalidation：{_ai_text(item.get('invalidation'))}",
+        f"  - levels：入场 {_as_price(levels.get('entry'))}"
+        f" / 止损 {_as_price(levels.get('stop'))}"
+        f" / 目标 {_as_price(levels.get('target'))}",
+        *(f"  {line}" for line in focus_item_extra_lines(item)),
+    ]
+
+
+def _focus_items(ai: Mapping[str, object]) -> list[Mapping[str, object]]:
+    focus = _ai_map(ai.get("focus"))
+    return [item for item in _ai_seq(focus.get("items")) if isinstance(item, Mapping)]
+
+
+def _focus_groups(
+    items: Sequence[Mapping[str, object]],
+) -> list[tuple[str | None, list[Mapping[str, object]]]]:
+    """卡 9-62：按 `suggested_tier` 分组（固定档位序 → 未知档 → 未给）；只有一组时不分组（旧文案不变）。"""
+    buckets: dict[str | None, list[Mapping[str, object]]] = {}
+    for item in items:
+        tier = item.get("suggested_tier")
+        key = tier.strip() if isinstance(tier, str) and tier.strip() else None
+        buckets.setdefault(key, []).append(item)
+    if len(buckets) <= 1:
+        return [(None, list(items))]
+    order: list[str | None] = [tier for tier in SUGGESTED_TIERS if tier in buckets]
+    order.extend(
+        sorted(key for key in buckets if key is not None and key not in SUGGESTED_TIERS)
+    )
+    if None in buckets:
+        order.append(None)
+    return [(key, buckets[key]) for key in order]
+
+
+def _ai_suggested_tier_summary(ai: Mapping[str, object]) -> list[str]:
+    """卡 9-62：段首一行「AI 建议档位：NEED_CONFIRM 2 / WAIT 1」；没有任何建议档位 → 不打印。"""
+    tally: dict[str, int] = {}
+    for item in _focus_items(ai):
+        tier = item.get("suggested_tier")
+        if isinstance(tier, str) and tier.strip():
+            key = tier.strip()
+            tally[key] = tally.get(key, 0) + 1
+    if not tally:
+        return []
+    order = [tier for tier in SUGGESTED_TIERS if tier in tally]
+    order.extend(sorted(tier for tier in tally if tier not in SUGGESTED_TIERS))
+    parts = " / ".join(f"{tier} {tally[tier]}" for tier in order)
+    return [f"- {TIER_SUMMARY_PREFIX}：{parts}"]
 
 
 def _as_number(value: object) -> float | None:

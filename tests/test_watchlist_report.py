@@ -524,3 +524,88 @@ def test_proxy_decider_keeps_gaps_when_free_sources_fail(
     assert "capital(L4 未生效)" in outcome.notes
     assert NOTE_L0_MISSING in outcome.notes
     assert NOTE_L10_MISSING in outcome.notes
+
+
+# --------------------------------------------------------- 卡 9-61：本地清算流聚合接线
+
+LIQ_EVENTS = 2
+HOUR_MS = 3_600_000
+LIQ_SHORT_USD = 200.0
+LIQ_EVIDENCE = w.LiquidationEvidence(
+    events=LIQ_EVENTS, long_usd=100.0, short_usd=300.0, short_share=0.75
+)
+
+
+def test_build_row_carries_liquidations() -> None:
+    row = w.build_row(
+        "btc", decide=_decide_ok, swing=_swing_ok, bars=400, liquidations=LIQ_EVIDENCE
+    )
+
+    assert row.liquidations == LIQ_EVIDENCE
+
+
+def test_collect_passes_liquidations_sink() -> None:
+    """`_collect` 把 sink 结果逐品种交给 `build_row`（单线程 + 并发两路径同结果）。"""
+    for workers in (1, LIQ_EVENTS):
+        rows = w._collect(
+            ("btc", "eth"),
+            decide=_decide_ok,
+            swing=_swing_ok,
+            bars=400,
+            workers=workers,
+            liquidations=lambda symbol: LIQ_EVIDENCE if symbol == "btc" else None,
+        )
+
+        assert rows[0].liquidations == LIQ_EVIDENCE
+        assert rows[1].liquidations is None
+
+
+def test_local_liquidations_reads_window(tmp_path: Path) -> None:
+    now_ms = int(NOW.timestamp() * 1000)
+    line = json.dumps(
+        {
+            "ts": now_ms - HOUR_MS,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "price": 100.0,
+            "qty": 2.0,
+        }
+    )
+    (tmp_path / "2026-12-20.jsonl").write_text(line + "\n", encoding="utf-8")
+
+    evidence = w.local_liquidations("BTCUSDT", now=NOW, directory=tmp_path)
+
+    assert evidence is not None
+    assert evidence.events == 1
+    assert evidence.short_usd == LIQ_SHORT_USD
+
+
+def test_local_liquidations_missing_dir_returns_none(tmp_path: Path) -> None:
+    assert (
+        w.local_liquidations("BTCUSDT", now=NOW, directory=tmp_path / "absent") is None
+    )
+
+
+def test_local_liquidations_swallows_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*args: object, **kwargs: object) -> None:
+        raise OSError("disk")
+
+    monkeypatch.setattr(w, "load_window", boom)
+
+    assert w.local_liquidations("BTCUSDT", now=NOW) is None
+
+
+def test_main_accepts_liquidations_injection(tmp_path: Path) -> None:
+    js = tmp_path / "out.json"
+    code = w.main(
+        ["--instruments", "btc", "--out-json", str(js)],
+        decide=_decide_ok,
+        swing=_swing_ok,
+        clock=lambda: NOW,
+        env={},
+        liquidations=lambda symbol: LIQ_EVIDENCE,
+    )
+
+    payload = json.loads(js.read_text(encoding="utf-8"))
+    assert code == w.EXIT_OK
+    assert payload["instruments"][0]["liquidations"]["events"] == LIQ_EVENTS
