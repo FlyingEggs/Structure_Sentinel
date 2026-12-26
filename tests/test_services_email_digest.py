@@ -959,3 +959,37 @@ def test_render_ai_block_heading_defaults_and_can_be_overridden() -> None:
     assert ed.render_ai_block(None, heading="四、AI 叙事（DeepSeek）")[0] == (
         "四、AI 叙事（DeepSeek）"
     )
+
+
+def test_render_ai_block_prints_bias_trigger_tier_and_evidence() -> None:
+    """卡 9-59：重点条目有方向倾斜 / 触发结构 / 建议档位 / 外部证据时多打印；缺省逐字不变。"""
+    item: dict[str, object] = {
+        "symbol": "NVDA",
+        "verdict": "偏空",
+        "thesis": "论点",
+        "trigger": "触发",
+        "invalidation": "失效",
+        "levels": {"entry": None, "stop": None, "target": None},
+        "confidence": 0.62,
+        "missing_ack": [],
+        "bias": "SHORT",
+        "bias_basis": ["layer_3_fuel=down_side_heavy"],
+        "trigger_structure": "放量跌破 44468 后回抽不过 45000",
+        "suggested_tier": "NEED_CONFIRM",
+        "evidence": [{"url": "https://a.test/liq", "title": "清算地图"}],
+    }
+    payload: dict[str, object] = {
+        "called": 1,
+        "table": [],
+        "focus": {"items": [item], "error": None},
+        "summary": {"observations": [], "error": None},
+        "skipped": [],
+    }
+
+    lines = ed.render_ai_block(payload)
+
+    assert "  - 方向倾斜：SHORT（依据：layer_3_fuel=down_side_heavy）" in lines
+    assert "  - 触发结构：放量跌破 44468 后回抽不过 45000" in lines
+    assert "  - 建议档位：NEED_CONFIRM（AI 建议，程序 tier 未被改写）" in lines
+    assert "  - 外部证据：1 条（https://a.test/liq）" in lines
+    assert all("方向倾斜" not in line for line in ed.render_ai_block(AI_RESULT))

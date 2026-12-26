@@ -5,10 +5,17 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from types import MappingProxyType
+from typing import cast
 
 import pytest
 
+from structure_sentinel.models.analysis import (
+    FragilityEvidence,
+    flow_evidence,
+    fragility_evidence,
+)
 from structure_sentinel.models.errors import SnapshotValidationError
+from structure_sentinel.models.market import FragilityInput, FundingFlowSnapshot
 from structure_sentinel.services import market_packet as mp
 from structure_sentinel.services.bars_pool import BarPoint, CachedBars, PoolEntry
 
@@ -55,6 +62,8 @@ TEN_ROW: dict[str, object] = {
 TWO = 2
 THREE = 3
 STALE_DAYS_OLD = 11
+FUNDING_RATE = 0.0001
+OI_CHANGE_PCT = 1.5
 
 
 def _num2(value: object) -> str:
@@ -724,3 +733,69 @@ def test_misc_helpers_text_cell_join_list() -> None:
     assert mp._cell("a\rb\nc|d") == "a b c\\|d"
     assert mp._join_list(["a", "b"]) == "a, b"
     assert mp._join_list([]) == "-"
+
+
+# ----------------------------------------------- 卡 9-59：flow / fragility 喂料
+
+
+def test_ten_layer_projects_flow_and_fragility() -> None:
+    """`flow` / `fragility` 进 ten_layer 白名单投影；旧行没有这两个字段 → None（不猜）。"""
+    row = {
+        **TEN_ROW,
+        "flow": {"funding_rate": 0.0001, "missing": ["long_short_ratio"]},
+        "fragility": {
+            "compression_percentile": 10.0,
+            "crowding_percentile": 92.0,
+            "deviation_percentile": 97.0,
+            "assessed": True,
+        },
+    }
+
+    projected = cast(dict[str, object], mp.packet_ten_layer(row))
+    legacy = cast(dict[str, object], mp.packet_ten_layer(TEN_ROW))
+
+    assert projected["flow"] == {
+        "funding_rate": 0.0001,
+        "missing": ["long_short_ratio"],
+    }
+    assert cast(dict[str, object], projected["fragility"])["assessed"] is True
+    assert legacy["flow"] is None
+    assert legacy["fragility"] is None
+
+
+def test_fragility_evidence_marks_assessed_only_when_all_three_present() -> None:
+    """三项分位齐才 `assessed=True`；缺一项 → `False`；`None` 进 `None` 出。"""
+    assert fragility_evidence(None) is None
+
+    partial = fragility_evidence(FragilityInput(compression_percentile=10.0))
+    full = fragility_evidence(
+        FragilityInput(
+            compression_percentile=10.0,
+            crowding_percentile=92.0,
+            deviation_percentile=97.0,
+        )
+    )
+
+    assert partial is not None and partial.assessed is False
+    assert full == FragilityEvidence(
+        compression_percentile=10.0,
+        crowding_percentile=92.0,
+        deviation_percentile=97.0,
+        assessed=True,
+    )
+
+
+def test_flow_evidence_lists_missing_field_names() -> None:
+    """缺的字段列进 `missing`（不填 0）；`None` 进 `None` 出。"""
+    assert flow_evidence(None) is None
+
+    evidence = flow_evidence(
+        FundingFlowSnapshot(
+            funding_rate=FUNDING_RATE, open_interest_change_pct=OI_CHANGE_PCT
+        )
+    )
+
+    assert evidence is not None
+    assert evidence.funding_rate == FUNDING_RATE
+    assert evidence.open_interest_change_pct == OI_CHANGE_PCT
+    assert evidence.missing == ("long_short_ratio", "taker_buy_sell_ratio")

@@ -479,6 +479,11 @@ def test_validate_focus_accepts_fact_prices_and_sorts_missing_ack() -> None:
             "levels": {"entry": 140.0, "stop": 132.0, "target": 152.0},
             "confidence": 0.62,
             "missing_ack": ["a", "z"],
+            "bias": "UNKNOWN",
+            "bias_basis": [],
+            "trigger_structure": "",
+            "suggested_tier": None,
+            "evidence": [],
         }
     ]
 
@@ -682,6 +687,9 @@ def test_build_result_shape_and_version() -> None:
         "focus": {"groups": []},
         "summary": {"observations": []},
         "problems": ["p1"],
+        "web_search": False,
+        "searches": 0,
+        "citations": [],
     }
 
 
@@ -743,7 +751,7 @@ def test_render_markdown_golden() -> None:
             "",
             "- 生成时间（UTC）：2026-12-21T12:00:00Z",
             f"- 模型：deepseek-chat · prompt v{an.PROMPT_VERSION} · 输入包：2",
-            "- 说明：AI 只在 packet 数据内叙事；程序判定（decision / gate / tier）未被改写。",
+            "- 说明：AI 在 packet 数据与联网证据内叙事；程序判定（decision / gate / tier）未被改写。",
             "",
             "## 一、概览",
             "",
@@ -803,7 +811,7 @@ def test_render_markdown_empty_sections_use_placeholder() -> None:
             "",
             f"- 生成时间（UTC）：{STAMP}",
             f"- 模型：m · prompt v{an.PROMPT_VERSION} · 输入包：0",
-            "- 说明：AI 只在 packet 数据内叙事；程序判定（decision / gate / tier）未被改写。",
+            "- 说明：AI 在 packet 数据与联网证据内叙事；程序判定（decision / gate / tier）未被改写。",
             "",
             "## 一、概览",
             "",
@@ -870,12 +878,15 @@ def test_render_markdown_placeholder_for_empty_group_without_error() -> None:
 
 def test_prompt_constants_are_pinned() -> None:
     assert an.SYSTEM_PROMPT == (
-        "你是纪律执行的分析助手：只依据用户给出的 JSON 事实输出结论，不编造任何事实里没有的价格或数据。"
-        "不改变程序结论（decision / gate_status / tier 只可引用，不可改写）。"
+        "你是纪律执行的分析助手：以用户给出的 JSON 事实为基线输出结论，不编造任何事实里没有的价格或数据。"
+        "需要时可用联网搜索补充实时数据（清算热图、资金费率、持仓、新闻等），但外部事实必须在 evidence 里给出 http(s) 来源 URL，"
+        "正文引用外部数字须能追溯到该 URL；程序数据的数值以 JSON 为准。"
+        "不改变程序结论（decision / gate_status / tier 只可引用，不可改写），suggested_tier 只是建议档位。"
         "缺失字段必须原样声明为 MISSING。只输出一个 JSON 对象（可用 json 代码块包裹），不要输出其它文字。"
     )
     assert an.NARRATIVE_NOTES == (
-        "AI 只在 packet 数据内叙事，不构成买卖建议；程序判定（decision / gate_status / tier）未被改写。",
+        "AI 在 packet 数据与联网证据内叙事，不构成买卖建议；程序判定（decision / gate_status / tier）未被改写。",
+        "AI 可联网补充实时数据：外部事实必须带 http(s) 来源 URL（无来源的外部数字被丢弃）；suggested_tier 只是建议档位。",
         "价位只允许引用 packet 里出现过的数字（硬校验；违规条目已降级为「不确定」）。",
         "缺失层必须原样声明（MISSING / data_gaps），不脑补。",
     )
@@ -903,6 +914,8 @@ def test_prompt_constants_are_pinned() -> None:
         "data_gaps",
         "error",
         "reasoning",
+        "flow",
+        "fragility",
     )
     assert an.FOCUS_LIMIT == EXPECTED_FOCUS_LIMIT
     assert an.TAIL_ROWS == EXPECTED_TAIL_ROWS
@@ -948,9 +961,17 @@ def test_focus_prompt_golden() -> None:
         "trigger（≤60 字）、invalidation（≤60 字）、\n"
         "levels：{entry, stop, target}——只能填上面事实里出现过的价位，否则留空字符串；禁止新造数字；\n"
         "confidence（0–1）；missing_ack（数组：该品种 data_gaps 原样列出）。\n"
+        "另加：bias（LONG / SHORT / NEUTRAL / UNKNOWN；方向倾斜，仅观察）、"
+        "bias_basis（数组 ≤3 条：引用上面字段或层标签，如 layer_3_fuel=down_side_heavy）、\n"
+        "trigger_structure（≤60 字：结构确认，如「放量跌破 X 后回抽不过 Y」；没有给空字符串）、"
+        "suggested_tier（TRADE / NEED_CONFIRM / WAIT / NO_TRADE 或空字符串；建议档位，不是程序判定）、\n"
+        "联网要求：对每个重点品种**先用联网搜索**核对上面没有的三件事——① 当前清算集群/热图（强平密集价位）、"
+        "② 资金费率方向与拥挤度、③ 最近 24h 重大消息；**查不到就把该条 evidence 留空、不要编数字**；\n"
+        'evidence（数组：[{"url":"https://…","title":"…"}]：只放你实际检索到的 http(s) 来源；没有给空数组）。\n'
         '只输出 JSON：{"items":[{"symbol":"…","verdict":"…","thesis":"…","trigger":"…",'
         '"invalidation":"…","levels":{"entry":"","stop":"","target":""},'
-        '"confidence":0.5,"missing_ack":[]}]}'
+        '"confidence":0.5,"missing_ack":[],"bias":"UNKNOWN","bias_basis":[],'
+        '"trigger_structure":"","suggested_tier":"","evidence":[]}]}'
     )
     assert messages == [
         {"role": "system", "content": an.SYSTEM_PROMPT},
@@ -1045,6 +1066,8 @@ def test_focus_payload_full_equality() -> None:
             "data_gaps": ["macro"],
             "error": None,
             "reasoning": {"layer_0_trend": "UP"},
+            "flow": None,
+            "fragility": None,
         },
         "data_gaps": [],
     }
@@ -1451,9 +1474,17 @@ def test_focus_batch_prompt_golden() -> None:
         "trigger（≤60 字）、invalidation（≤60 字）、\n"
         "levels：{entry, stop, target}——只能填上面事实里出现过的价位，否则留空字符串；禁止新造数字；\n"
         "confidence（0–1）；missing_ack（数组：该品种 data_gaps 原样列出）。\n"
+        "另加：bias（LONG / SHORT / NEUTRAL / UNKNOWN；方向倾斜，仅观察）、"
+        "bias_basis（数组 ≤3 条：引用上面字段或层标签，如 layer_3_fuel=down_side_heavy）、\n"
+        "trigger_structure（≤60 字：结构确认，如「放量跌破 X 后回抽不过 Y」；没有给空字符串）、"
+        "suggested_tier（TRADE / NEED_CONFIRM / WAIT / NO_TRADE 或空字符串；建议档位，不是程序判定）、\n"
+        "联网要求：对每个重点品种**先用联网搜索**核对上面没有的三件事——① 当前清算集群/热图（强平密集价位）、"
+        "② 资金费率方向与拥挤度、③ 最近 24h 重大消息；**查不到就把该条 evidence 留空、不要编数字**；\n"
+        'evidence（数组：[{"url":"https://…","title":"…"}]：只放你实际检索到的 http(s) 来源；没有给空数组）。\n'
         '只输出 JSON：{"items":[{"symbol":"…","verdict":"…","thesis":"…","trigger":"…",'
         '"invalidation":"…","levels":{"entry":"","stop":"","target":""},'
-        '"confidence":0.5,"missing_ack":[]}]}'
+        '"confidence":0.5,"missing_ack":[],"bias":"UNKNOWN","bias_basis":[],'
+        '"trigger_structure":"","suggested_tier":"","evidence":[]}]}'
     )
     assert messages == [
         {"role": "system", "content": an.SYSTEM_PROMPT},
@@ -1585,6 +1616,9 @@ def test_focus_result_shape_is_pinned() -> None:
         "focus": {"items": [{"symbol": "NVDA"}], "error": None},
         "summary": {"observations": ["观察"], "error": None},
         "problems": ["p"],
+        "web_search": False,
+        "searches": 0,
+        "citations": [],
     }
 
 
@@ -1813,3 +1847,121 @@ def test_speculative_stays_in_table() -> None:
 
     assert _rows(lines) == ["COIN"]
     assert not lines[-1].startswith("> ")
+
+
+# ------------------------------------------------ 卡 9-59：方向倾斜 / 证据 / 建议档位
+
+
+def test_bias_basis_trigger_structure_and_suggested_tier_are_parsed() -> None:
+    """新字段按约定归一：bias 枚举、bias_basis ≤3 条非空串、trigger_structure 去空白、tier 枚举。"""
+    item = _focus_item(
+        bias="SHORT",
+        bias_basis=["layer_3_fuel=down_side_heavy", "L0 DOWN", 5, "  ", "a", "b"],
+        trigger_structure=" 放量跌破 44468 后回抽不过 45000 ",
+        suggested_tier="NEED_CONFIRM",
+    )
+
+    validated, problems = an.validate_focus({"items": [item]}, [_full()])
+
+    assert problems == ()
+    out = validated["items"][0]
+    assert out["bias"] == "SHORT"
+    assert out["bias_basis"] == ["layer_3_fuel=down_side_heavy", "L0 DOWN", "a"]
+    assert out["trigger_structure"] == "放量跌破 44468 后回抽不过 45000"
+    assert out["suggested_tier"] == "NEED_CONFIRM"
+
+
+def test_bias_and_suggested_tier_illegal_values_degrade_with_problems() -> None:
+    """非法 bias → UNKNOWN、非法 suggested_tier → None，都记 problems（不猜）。"""
+    item = _focus_item(bias="看多", suggested_tier="BUY")
+
+    validated, problems = an.validate_focus({"items": [item]}, [_full()])
+
+    out = validated["items"][0]
+    assert out["bias"] == "UNKNOWN"
+    assert out["suggested_tier"] is None
+    assert any("bias 非法" in problem for problem in problems)
+    assert any("suggested_tier 非法" in problem for problem in problems)
+
+
+def test_evidence_keeps_only_http_urls_dedupes_and_caps() -> None:
+    """evidence 只收 http(s)、同 url 去重、最多 MAX_EVIDENCE 条；缺 title 给空串。"""
+    urls = [{"url": f"https://e{index}.test/x"} for index in range(an.MAX_EVIDENCE + 2)]
+    item = _focus_item(
+        evidence=[
+            {"url": " https://a.test/liq ", "title": " 清算地图 "},
+            {"url": "https://a.test/liq", "title": "dup"},
+            {"url": "ftp://b.test", "title": "bad"},
+            {"title": "no-url"},
+            "junk",
+            *urls,
+        ]
+    )
+
+    validated, problems = an.validate_focus({"items": [item]}, [_full()])
+
+    assert problems == ()
+    evidence = cast(list[dict[str, str]], validated["items"][0]["evidence"])
+    assert evidence[0] == {"url": "https://a.test/liq", "title": "清算地图"}
+    assert len(evidence) == an.MAX_EVIDENCE
+    assert all(entry["url"].startswith("https://") for entry in evidence)
+
+
+def test_evidence_and_trigger_structure_absent_give_empty_defaults() -> None:
+    """旧回复（没有这些字段）→ UNKNOWN / 空数组 / 空串 / None（向后兼容）。"""
+    item = _focus_item(evidence="not-a-list", trigger_structure=5)
+
+    validated, problems = an.validate_focus({"items": [item]}, [_full()])
+
+    assert problems == ()
+    out = validated["items"][0]
+    assert out["evidence"] == []
+    assert out["trigger_structure"] == ""
+    assert out["bias"] == "UNKNOWN"
+
+
+def test_focus_item_extra_lines_render_only_when_present() -> None:
+    """缺省 → 不打印任何新行；有值 → 四行（方向倾斜 / 触发结构 / 建议档位 / 外部证据）。"""
+    assert an.focus_item_extra_lines({"symbol": "NVDA"}) == []
+
+    lines = an.focus_item_extra_lines(
+        {
+            "bias": "SHORT",
+            "bias_basis": ["L0 DOWN"],
+            "trigger_structure": "放量跌破后回抽不过",
+            "suggested_tier": "WAIT",
+            "evidence": [
+                {"url": "https://a.test"},
+                {"url": "https://b.test"},
+                {"url": "https://c.test"},
+                {"url": "https://d.test"},
+            ],
+        }
+    )
+
+    assert lines[0] == "- 方向倾斜：SHORT（依据：L0 DOWN）"
+    assert lines[1] == "- 触发结构：放量跌破后回抽不过"
+    assert lines[2] == "- 建议档位：WAIT（AI 建议，程序 tier 未被改写）"
+    assert (
+        lines[3] == "- 外部证据：4 条（https://a.test, https://b.test, https://c.test）"
+    )
+
+
+def test_render_markdown_adds_network_line_when_web_search_on() -> None:
+    """卡 9-59：web_search 为真时头部多一行「联网：开启 · 搜索 N 次 · 引用 M 条」。"""
+    result = an.build_result(
+        generated_at="2026-12-21T12:00:00Z",
+        model="deepseek-flash",
+        packets=1,
+        overview={"items": []},
+        focus={"groups": []},
+        summary={"observations": []},
+        problems=(),
+        web_search=True,
+        searches=2,
+        citations=[{"url": "https://a.test", "title": "t"}],
+    )
+
+    text = an.render_markdown(result)
+
+    assert "- 联网：开启 · 搜索 2 次 · 引用 1 条" in text

@@ -30,6 +30,12 @@ from pathlib import Path
 from structure_sentinel.app import DecisionRequest, run_decision
 from structure_sentinel.engine.pipeline import run_pipeline
 from structure_sentinel.execution.risk_gate import evaluate_gate
+from structure_sentinel.models.analysis import (
+    FlowEvidence,
+    FragilityEvidence,
+    flow_evidence,
+    fragility_evidence,
+)
 from structure_sentinel.models.contracts import (
     Bar,
     EventWindow,
@@ -119,6 +125,9 @@ class DecisionOutcome:
     notes: tuple[str, ...] = ()
     error: str | None = None
     reasoning: tuple[tuple[str, str], ...] = ()
+    # 卡 9-59：`flow` 只有币圈（funding 四项）、`fragility` 全资产类（L3.6 分位）
+    flow: FlowEvidence | None = None
+    fragility: FragilityEvidence | None = None
 
 
 Decider = Callable[[str], DecisionOutcome]
@@ -166,6 +175,7 @@ def decide_live(
         data_gaps=view.data_gaps,
         notes=view.notes,
         reasoning=view.reasoning,
+        fragility=view.fragility,
     )
 
 
@@ -291,6 +301,8 @@ def decide_crypto_proxy(  # noqa: PLR0913  # reason: 公开入口，5 个可选�
         data_gaps=gaps,
         notes=notes,
         reasoning=tuple(executable.reasoning.items()),
+        flow=flow_evidence(funding),
+        fragility=fragility_evidence(fragility),
     )
 
 
@@ -451,6 +463,8 @@ def build_row(
         error=outcome.error,
         reasoning=outcome.reasoning,
         model=model,
+        flow=outcome.flow,
+        fragility=outcome.fragility,
     )
 
 

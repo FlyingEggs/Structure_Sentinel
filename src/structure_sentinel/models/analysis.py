@@ -11,7 +11,9 @@ from typing import Literal
 from structure_sentinel.models.contracts import FuelQuality
 from structure_sentinel.models.market import (
     FUEL_TYPE_UNKNOWN,
+    FragilityInput,
     FuelType,
+    FundingFlowSnapshot,
     Scenario,
     ZoneSide,
 )
@@ -173,3 +175,67 @@ class DecisionView:
     direction: str = "-"
     # 卡 9-27：逐层留痕（``(layer_* 键, 标签)`` 有序对；早退计划是「已评估层」，不带假值）
     reasoning: tuple[tuple[str, str], ...] = ()
+    # 卡 9-59：L3.6 分位证据（全资产类；缺 → None）；只做喂料/展示，不改判定
+    fragility: "FragilityEvidence | None" = None
+
+
+@dataclass(frozen=True, slots=True)
+class FlowEvidence:
+    """卡 9-59：L4 已有数值（币圈的免费合约四项）+ 缺项名（缺的不填 0、不改判定）。"""
+
+    funding_rate: float | None = None
+    open_interest_change_pct: float | None = None
+    long_short_ratio: float | None = None
+    taker_buy_sell_ratio: float | None = None
+    missing: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class FragilityEvidence:
+    """卡 9-59：L3.6 三个分位 + ``assessed``（三项都非空才是已核验）。"""
+
+    compression_percentile: float | None = None
+    crowding_percentile: float | None = None
+    deviation_percentile: float | None = None
+    assessed: bool = False
+
+
+FLOW_EVIDENCE_FIELDS: tuple[str, ...] = (
+    "funding_rate",
+    "open_interest_change_pct",
+    "long_short_ratio",
+    "taker_buy_sell_ratio",
+)
+
+
+def flow_evidence(funding: FundingFlowSnapshot | None) -> FlowEvidence | None:
+    """资金面快照 → ``FlowEvidence``（``None`` 进、``None`` 出；缺的字段列进 ``missing``）。"""
+    if funding is None:
+        return None
+    missing = tuple(
+        name for name in FLOW_EVIDENCE_FIELDS if getattr(funding, name) is None
+    )
+    return FlowEvidence(
+        funding_rate=funding.funding_rate,
+        open_interest_change_pct=funding.open_interest_change_pct,
+        long_short_ratio=funding.long_short_ratio,
+        taker_buy_sell_ratio=funding.taker_buy_sell_ratio,
+        missing=missing,
+    )
+
+
+def fragility_evidence(source: FragilityInput | None) -> FragilityEvidence | None:
+    """L3.6 输入 → ``FragilityEvidence``（``None`` 进、``None`` 出；三项齐才算 assessed）。"""
+    if source is None:
+        return None
+    assessed = (
+        source.compression_percentile is not None
+        and source.crowding_percentile is not None
+        and source.deviation_percentile is not None
+    )
+    return FragilityEvidence(
+        compression_percentile=source.compression_percentile,
+        crowding_percentile=source.crowding_percentile,
+        deviation_percentile=source.deviation_percentile,
+        assessed=assessed,
+    )

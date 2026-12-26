@@ -7,6 +7,7 @@ from dataclasses import replace
 
 import pytest
 
+from structure_sentinel.models.analysis import FlowEvidence, FragilityEvidence
 from structure_sentinel.services import watchlist_report as wr
 from structure_sentinel.services.daily_report import DISCLAIMER_LINES, ReportMeta
 from structure_sentinel.services.expectancy import SetupModel
@@ -311,6 +312,8 @@ def test_render_json_round_trip() -> None:
         "error": None,
         "reasoning": {},
         "model": None,
+        "flow": None,
+        "fragility": None,
     }
     assert payload["instruments"][1]["tier"] == "NO_TRADE"
     assert payload["instruments"][2]["tier"] == "ERROR"
@@ -479,3 +482,43 @@ def test_non_error_rows_keep_gap_based_rating() -> None:
     assert wr.signal_credibility(
         replace(ERROR_ROW, error=None, decision="NO_TRADE")
     ).rating == (wr.RATING_HIGH)
+
+
+# ------------------------------------------- 卡 9-59：flow / fragility 证据进 JSON
+
+
+def test_flow_and_fragility_evidence_serialize_in_json() -> None:
+    """`flow`（币圈四项 + missing）与 `fragility`（三分位 + assessed）按字段进 JSON；缺 → null。"""
+    row = replace(
+        _trade_row(),
+        flow=FlowEvidence(
+            funding_rate=0.0001,
+            open_interest_change_pct=1.5,
+            long_short_ratio=2.0,
+            taker_buy_sell_ratio=1.2,
+            missing=("long_short_ratio",),
+        ),
+        fragility=FragilityEvidence(
+            compression_percentile=10.0,
+            crowding_percentile=92.0,
+            deviation_percentile=97.0,
+            assessed=True,
+        ),
+    )
+
+    payload = json.loads(wr.render_json(_report((row,))))
+
+    first = payload["instruments"][0]
+    assert first["flow"] == {
+        "funding_rate": 0.0001,
+        "open_interest_change_pct": 1.5,
+        "long_short_ratio": 2.0,
+        "taker_buy_sell_ratio": 1.2,
+        "missing": ["long_short_ratio"],
+    }
+    assert first["fragility"] == {
+        "compression_percentile": 10.0,
+        "crowding_percentile": 92.0,
+        "deviation_percentile": 97.0,
+        "assessed": True,
+    }

@@ -13,7 +13,12 @@ from scripts import ai_report as script
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.services import DataSourceError
 from structure_sentinel.services import ai_narrative as an
-from structure_sentinel.services.sources.deepseek import API_KEY_ENV, DeepseekClient
+from structure_sentinel.services.sources.deepseek import (
+    API_KEY_ENV,
+    ChatReply,
+    Citation,
+    DeepseekClient,
+)
 
 NOW = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
 STAMP = "2026-12-21T12:00:00Z"
@@ -1005,3 +1010,89 @@ def test_focus_mode_second_run_keeps_existing_outputs(tmp_path: Path) -> None:
     assert rc == script.EXIT_OK
     assert second.calls == []
     assert (out_dir / f"{AS_OF}.json").read_text(encoding="utf-8") == before
+
+
+# ------------------------------------------------- 卡 9-59：联网引用与 --no-web
+
+
+class _EvidenceClient(FakeClient):
+    """带 ``chat_with_evidence`` 的替身：每次回复都带同一引用与搜索次数（验证累加/去重）。"""
+
+    def __init__(
+        self,
+        replies: list[object],
+        *,
+        citations: tuple[Citation, ...] = (),
+        searches: int = 0,
+    ) -> None:
+        super().__init__(replies)
+        self.citations = citations
+        self.searches = searches
+
+    def chat_with_evidence(self, messages: Sequence[Mapping[str, str]]) -> ChatReply:
+        content = self.chat(messages)
+        return ChatReply(
+            content=content, citations=self.citations, searches=self.searches
+        )
+
+
+def test_citations_and_searches_accumulate_and_dedupe(tmp_path: Path) -> None:
+    """两次调用各回同一引用 → searches 累加、citations 同 url 只留一条，并落进产物。"""
+    root = _seed(tmp_path, [_packet("NVDA"), _packet("MSFT")])
+    out_dir = tmp_path / "ai"
+    citation = Citation(url="https://a.test/liq", title="清算地图")
+    client = _EvidenceClient(
+        [
+            _focus_reply(["NVDA", "MSFT"]),
+            json.dumps({"observations": ["观察"]}, ensure_ascii=False),
+        ],
+        citations=(citation,),
+        searches=2,
+    )
+
+    rc = script.main(
+        ["--packets-dir", str(root), "--out-dir", str(out_dir)],
+        env={API_KEY_ENV: "k"},
+        clock=lambda: NOW,
+        client_factory=_factory(client),
+    )
+
+    assert rc == script.EXIT_OK
+    payload = json.loads((out_dir / f"{AS_OF}.json").read_text(encoding="utf-8"))
+    assert payload["web_search"] is True
+    assert payload["searches"] == FOUR
+    assert payload["citations"] == [{"url": "https://a.test/liq", "title": "清算地图"}]
+    item = payload["focus"]["items"][0]
+    assert item["bias"] == "UNKNOWN"
+    assert item["evidence"] == []
+
+
+def test_no_web_flag_disables_web_search_config() -> None:
+    """``--no-web`` → 客户端 config 的 web_search=False（默认 True）。"""
+    with_web = script._default_factory(script._parse([]))("sk-test")
+    without_web = script._default_factory(script._parse(["--no-web"]))("sk-test")
+
+    assert isinstance(with_web, DeepseekClient)
+    assert isinstance(without_web, DeepseekClient)
+    assert with_web._config.web_search is True
+    assert without_web._config.web_search is False
+
+
+def test_no_web_flag_records_web_search_false(tmp_path: Path) -> None:
+    """``--no-web`` 时产物照实写 web_search=False / searches=0 / citations=[]。"""
+    root = _seed(tmp_path, [_packet("NVDA")])
+    out_dir = tmp_path / "ai"
+    client = FakeClient([_focus_reply(["NVDA"])])
+
+    rc = script.main(
+        ["--packets-dir", str(root), "--out-dir", str(out_dir), "--no-web"],
+        env={API_KEY_ENV: "k"},
+        clock=lambda: NOW,
+        client_factory=_factory(client),
+    )
+
+    assert rc == script.EXIT_OK
+    payload = json.loads((out_dir / f"{AS_OF}.json").read_text(encoding="utf-8"))
+    assert payload["web_search"] is False
+    assert payload["searches"] == 0
+    assert payload["citations"] == []

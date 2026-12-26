@@ -37,7 +37,7 @@ class ObservationsPayload(TypedDict):
 
 
 WHERE = "ai_narrative"
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2
 RESULT_VERSION = 2
 VERDICT_BULL = "偏多"
 VERDICT_BEAR = "偏空"
@@ -50,6 +50,17 @@ VERDICTS: tuple[str, ...] = (
     VERDICT_UNKNOWN,
 )
 FOCUS_TIERS: tuple[str, ...] = ("TRADE", "NEED_CONFIRM", "WAIT")
+# 卡 9-59：方向倾斜与建议档位（**只观察/并列展示，不改程序判定**）、外部证据必须带 URL
+BIAS_LONG = "LONG"
+BIAS_SHORT = "SHORT"
+BIAS_NEUTRAL = "NEUTRAL"
+BIAS_UNKNOWN = "UNKNOWN"
+BIASES: tuple[str, ...] = (BIAS_LONG, BIAS_SHORT, BIAS_NEUTRAL, BIAS_UNKNOWN)
+SUGGESTED_TIERS: tuple[str, ...] = ("TRADE", "NEED_CONFIRM", "WAIT", "NO_TRADE")
+MAX_BIAS_BASIS = 3
+MAX_EVIDENCE = 5
+EVIDENCE_TOP_N = 3
+EVIDENCE_PREFIXES: tuple[str, ...] = ("http://", "https://")
 # 卡 9-45：不适做档不进「规则概览表」，只在表尾一行计数（前缀固定，便于机读与金标）
 TIER_ERROR = "ERROR"
 SKIPPED_PREFIX = "已略过"
@@ -91,6 +102,8 @@ TEN_KEYS: tuple[str, ...] = (
     "data_gaps",
     "error",
     "reasoning",
+    "flow",
+    "fragility",
 )
 STATS_KEYS: tuple[str, ...] = (
     "last_close",
@@ -102,13 +115,16 @@ STATS_KEYS: tuple[str, ...] = (
 BAR_KEYS: tuple[str, ...] = ("date", "open", "high", "low", "close", "volume")
 
 SYSTEM_PROMPT = (
-    "你是纪律执行的分析助手：只依据用户给出的 JSON 事实输出结论，不编造任何事实里没有的价格或数据。"
-    "不改变程序结论（decision / gate_status / tier 只可引用，不可改写）。"
+    "你是纪律执行的分析助手：以用户给出的 JSON 事实为基线输出结论，不编造任何事实里没有的价格或数据。"
+    "需要时可用联网搜索补充实时数据（清算热图、资金费率、持仓、新闻等），但外部事实必须在 evidence 里给出 http(s) 来源 URL，"
+    "正文引用外部数字须能追溯到该 URL；程序数据的数值以 JSON 为准。"
+    "不改变程序结论（decision / gate_status / tier 只可引用，不可改写），suggested_tier 只是建议档位。"
     "缺失字段必须原样声明为 MISSING。只输出一个 JSON 对象（可用 json 代码块包裹），不要输出其它文字。"
 )
 
 NARRATIVE_NOTES: tuple[str, ...] = (
-    "AI 只在 packet 数据内叙事，不构成买卖建议；程序判定（decision / gate_status / tier）未被改写。",
+    "AI 在 packet 数据与联网证据内叙事，不构成买卖建议；程序判定（decision / gate_status / tier）未被改写。",
+    "AI 可联网补充实时数据：外部事实必须带 http(s) 来源 URL（无来源的外部数字被丢弃）；suggested_tier 只是建议档位。",
     "价位只允许引用 packet 里出现过的数字（硬校验；违规条目已降级为「不确定」）。",
     "缺失层必须原样声明（MISSING / data_gaps），不脑补。",
 )
@@ -337,7 +353,7 @@ def _focus_payload(packet: Mapping[str, object]) -> dict[str, object]:
 def build_focus_prompt(
     asset: str, packets: Sequence[Mapping[str, object]]
 ) -> list[dict[str, str]]:
-    """重点层 prompt（一个资产类一组）：详细事实 → 逐条 thesis / 触发 / 失效 / 价位。"""
+    """重点层 prompt（一个资产类一组）：详细事实 → 逐条 thesis / 触发 / 失效 / 价位 / 方向倾斜。"""
     payload = [_focus_payload(packet) for packet in packets]
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     user = "\n".join(
@@ -346,16 +362,31 @@ def build_focus_prompt(
             f"（stats、末 {TAIL_ROWS} 根日线、ten_layer 要点、data_gaps）：",
             body,
             "",
-            "逐条输出：verdict（" + _verdict_hint() + "）、thesis（≤120 字）、"
-            "trigger（≤60 字）、invalidation（≤60 字）、",
-            "levels：{entry, stop, target}——只能填上面事实里出现过的价位，否则留空字符串；禁止新造数字；",
-            "confidence（0–1）；missing_ack（数组：该品种 data_gaps 原样列出）。",
-            '只输出 JSON：{"items":[{"symbol":"…","verdict":"…","thesis":"…","trigger":"…",'
-            '"invalidation":"…","levels":{"entry":"","stop":"","target":""},'
-            '"confidence":0.5,"missing_ack":[]}]}',
+            *_focus_ask_lines(),
         ]
     )
     return _messages(user)
+
+
+def _focus_ask_lines() -> list[str]:
+    """重点层要 AI 输出的字段（卡 9-59 加方向倾斜 / 触发结构 / 建议档位 / 外部证据）。"""
+    return [
+        "逐条输出：verdict（" + _verdict_hint() + "）、thesis（≤120 字）、"
+        "trigger（≤60 字）、invalidation（≤60 字）、",
+        "levels：{entry, stop, target}——只能填上面事实里出现过的价位，否则留空字符串；禁止新造数字；",
+        "confidence（0–1）；missing_ack（数组：该品种 data_gaps 原样列出）。",
+        "另加：bias（LONG / SHORT / NEUTRAL / UNKNOWN；方向倾斜，仅观察）、"
+        "bias_basis（数组 ≤3 条：引用上面字段或层标签，如 layer_3_fuel=down_side_heavy）、",
+        "trigger_structure（≤60 字：结构确认，如「放量跌破 X 后回抽不过 Y」；没有给空字符串）、"
+        "suggested_tier（TRADE / NEED_CONFIRM / WAIT / NO_TRADE 或空字符串；建议档位，不是程序判定）、",
+        "联网要求：对每个重点品种**先用联网搜索**核对上面没有的三件事——① 当前清算集群/热图（强平密集价位）、"
+        "② 资金费率方向与拥挤度、③ 最近 24h 重大消息；**查不到就把该条 evidence 留空、不要编数字**；",
+        'evidence（数组：[{"url":"https://…","title":"…"}]：只放你实际检索到的 http(s) 来源；没有给空数组）。',
+        '只输出 JSON：{"items":[{"symbol":"…","verdict":"…","thesis":"…","trigger":"…",'
+        '"invalidation":"…","levels":{"entry":"","stop":"","target":""},'
+        '"confidence":0.5,"missing_ack":[],"bias":"UNKNOWN","bias_basis":[],'
+        '"trigger_structure":"","suggested_tier":"","evidence":[]}]}',
+    ]
 
 
 def build_focus_batch_prompt(
@@ -370,13 +401,7 @@ def build_focus_batch_prompt(
             f"stats、末 {TAIL_ROWS} 根日线、ten_layer 要点、data_gaps）：",
             body,
             "",
-            "逐条输出：verdict（" + _verdict_hint() + "）、thesis（≤120 字）、"
-            "trigger（≤60 字）、invalidation（≤60 字）、",
-            "levels：{entry, stop, target}——只能填上面事实里出现过的价位，否则留空字符串；禁止新造数字；",
-            "confidence（0–1）；missing_ack（数组：该品种 data_gaps 原样列出）。",
-            '只输出 JSON：{"items":[{"symbol":"…","verdict":"…","thesis":"…","trigger":"…",'
-            '"invalidation":"…","levels":{"entry":"","stop":"","target":""},'
-            '"confidence":0.5,"missing_ack":[]}]}',
+            *_focus_ask_lines(),
         ]
     )
     return _messages(user)
@@ -627,6 +652,64 @@ def _confidence(value: object, *, symbol: str, problems: list[str]) -> float | N
     return number
 
 
+def _bias(value: object, *, symbol: str, problems: list[str]) -> str:
+    """方向倾斜：只收 ``BIASES``；空 → ``UNKNOWN``（不记问题）；非法 → ``UNKNOWN`` + 记问题。"""
+    text = value.strip() if isinstance(value, str) else ""
+    if text in BIASES:
+        return text
+    if text:
+        problems.append(f"focus: {symbol} bias 非法 {text!r}（置 UNKNOWN）")
+    return BIAS_UNKNOWN
+
+
+def _bias_basis(value: object) -> list[str]:
+    """依据：只收非空字符串、最多 ``MAX_BIAS_BASIS`` 条。"""
+    items = [
+        item.strip()
+        for item in _sequence(value)
+        if isinstance(item, str) and item.strip()
+    ]
+    return items[:MAX_BIAS_BASIS]
+
+
+def _trigger_structure(value: object) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _suggested_tier(value: object, *, symbol: str, problems: list[str]) -> str | None:
+    """建议档位：只收 ``SUGGESTED_TIERS``（**不是程序判定**）；空 → ``None``；非法 → ``None`` + 记问题。"""
+    text = value.strip() if isinstance(value, str) else ""
+    if not text:
+        return None
+    if text in SUGGESTED_TIERS:
+        return text
+    problems.append(f"focus: {symbol} suggested_tier 非法 {text!r}（置空）")
+    return None
+
+
+def _evidence(value: object) -> list[dict[str, str]]:
+    """外部证据：只收 http(s) url、同 url 去重、最多 ``MAX_EVIDENCE`` 条（缺 title → 空串）。"""
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for item in _sequence(value):
+        if not isinstance(item, Mapping):
+            continue
+        url = item.get("url")
+        if not isinstance(url, str):
+            continue
+        text = url.strip()
+        if not text.startswith(EVIDENCE_PREFIXES) or text in seen:
+            continue
+        seen.add(text)
+        title = item.get("title")
+        out.append(
+            {"url": text, "title": title.strip() if isinstance(title, str) else ""}
+        )
+        if len(out) >= MAX_EVIDENCE:
+            break
+    return out
+
+
 def validate_focus(
     reply: Mapping[str, object], packets: Sequence[Mapping[str, object]]
 ) -> tuple[ItemsPayload, tuple[str, ...]]:
@@ -684,6 +767,14 @@ def validate_focus(
                 "levels": ({key: None for key in PRICE_KEYS} if degraded else levels),
                 "confidence": None if degraded else confidence,
                 "missing_ack": sorted(_accepted_ack(raw.get("missing_ack"))),
+                # 卡 9-59：方向倾斜 / 触发结构 / 建议档位（仅展示） / 外部证据（必须 http(s)）
+                "bias": _bias(raw.get("bias"), symbol=symbol, problems=problems),
+                "bias_basis": _bias_basis(raw.get("bias_basis")),
+                "trigger_structure": _trigger_structure(raw.get("trigger_structure")),
+                "suggested_tier": _suggested_tier(
+                    raw.get("suggested_tier"), symbol=symbol, problems=problems
+                ),
+                "evidence": _evidence(raw.get("evidence")),
             }
         )
     return {"items": items}, tuple(problems)
@@ -710,7 +801,7 @@ def validate_summary(
     return {"observations": observations}, tuple(problems)
 
 
-def build_result(  # noqa: PLR0913  # reason: 结果 = 元信息(3) + 三层(3) + 问题清单，逐项传参便于单测与审计
+def build_result(  # noqa: PLR0913  # reason: 结果 = 元信息(3) + 三层(3) + 问题 + 联网读数(3)，逐项传参便于单测与审计
     *,
     generated_at: str,
     model: str,
@@ -719,8 +810,11 @@ def build_result(  # noqa: PLR0913  # reason: 结果 = 元信息(3) + 三层(3) 
     focus: Mapping[str, object],
     summary: Mapping[str, object],
     problems: Sequence[str],
+    web_search: bool = False,
+    searches: int = 0,
+    citations: Sequence[Mapping[str, object]] = (),
 ) -> dict[str, object]:
-    """汇总成落盘 JSON（卡 9-31 D6）。"""
+    """汇总成落盘 JSON（卡 9-31 D6；卡 9-59 加 ``web_search``/``searches``/``citations``）。"""
     return {
         "version": RESULT_VERSION,
         "generated_at": generated_at,
@@ -731,6 +825,9 @@ def build_result(  # noqa: PLR0913  # reason: 结果 = 元信息(3) + 三层(3) 
         "focus": dict(focus),
         "summary": dict(summary),
         "problems": list(problems),
+        "web_search": web_search,
+        "searches": searches,
+        "citations": [dict(item) for item in citations],
     }
 
 
@@ -787,7 +884,7 @@ def budget_allows(state: CallBudget, *, budget: int = DAILY_CALL_BUDGET) -> bool
     return state.calls < budget
 
 
-def build_focus_result(  # noqa: PLR0913  # reason: 与 build_result 同构：元信息 + 规则表 + 两层 + 预算读数，逐项传参便于审计
+def build_focus_result(  # noqa: PLR0913  # reason: 与 build_result 同构：元信息 + 规则表 + 两层 + 预算 + 联网读数，逐项传参便于审计
     *,
     generated_at: str,
     model: str,
@@ -800,8 +897,11 @@ def build_focus_result(  # noqa: PLR0913  # reason: 与 build_result 同构：�
     skipped: Sequence[str],
     skipped_budget: Sequence[str],
     reason: str | None = None,
+    web_search: bool = False,
+    searches: int = 0,
+    citations: Sequence[Mapping[str, object]] = (),
 ) -> dict[str, object]:
-    """汇总「按需模式（卡 9-34）」产物：规则概览表 + 重点 + 跨品种 + 预算读数。"""
+    """汇总「按需模式（卡 9-34）」产物：规则概览表 + 重点 + 跨品种 + 预算读数（卡 9-59 加联网读数）。"""
     return {
         "version": RESULT_VERSION,
         "generated_at": generated_at,
@@ -817,6 +917,9 @@ def build_focus_result(  # noqa: PLR0913  # reason: 与 build_result 同构：�
         "focus": dict(focus),
         "summary": dict(summary),
         "problems": list(problems),
+        "web_search": web_search,
+        "searches": searches,
+        "citations": [dict(item) for item in citations],
     }
 
 
@@ -829,9 +932,14 @@ def render_markdown(result: Mapping[str, object]) -> str:
         f"- 生成时间（UTC）：{generated_at}",
         f"- 模型：{_text(result.get('model'))} · prompt v{_text(result.get('prompt_version'))}"
         f" · 输入包：{_text(result.get('packets'))}",
-        "- 说明：AI 只在 packet 数据内叙事；程序判定（decision / gate / tier）未被改写。",
-        "",
+        "- 说明：AI 在 packet 数据与联网证据内叙事；程序判定（decision / gate / tier）未被改写。",
     ]
+    if result.get("web_search"):
+        lines.append(
+            f"- 联网：开启 · 搜索 {_text(result.get('searches'))} 次 · "
+            f"引用 {len(_sequence(result.get('citations')))} 条"
+        )
+    lines.append("")
     if result.get("mode") == MODE_FOCUS:
         lines.extend(_focus_mode_blocks(result))
     else:
@@ -914,7 +1022,35 @@ def _focus_item(item: Mapping[str, object]) -> list[str]:
         f"- levels：入场 {_num(levels.get('entry'))} / 止损 {_num(levels.get('stop'))} "
         f"/ 目标 {_num(levels.get('target'))}",
         f"- missing_ack：{_join(item.get('missing_ack'))}",
+        *focus_item_extra_lines(item),
     ]
+
+
+def focus_item_extra_lines(item: Mapping[str, object]) -> list[str]:
+    """卡 9-59：方向倾斜 / 触发结构 / 建议档位 / 外部证据（**缺省不打印** → 旧产物逐字不变）。
+
+    email_digest 的 AI 段也调这一份，避免两处文案分叉。
+    """
+    out: list[str] = []
+    bias = item.get("bias")
+    if isinstance(bias, str) and bias.strip():
+        out.append(
+            f"- 方向倾斜：{bias.strip()}（依据：{_join(item.get('bias_basis'))}）"
+        )
+    trigger = item.get("trigger_structure")
+    if isinstance(trigger, str) and trigger.strip():
+        out.append(f"- 触发结构：{trigger.strip()}")
+    tier = item.get("suggested_tier")
+    if isinstance(tier, str) and tier.strip():
+        out.append(f"- 建议档位：{tier.strip()}（AI 建议，程序 tier 未被改写）")
+    urls = [
+        str(entry.get("url"))
+        for entry in _sequence(item.get("evidence"))
+        if isinstance(entry, Mapping)
+    ]
+    if urls:
+        out.append(f"- 外部证据：{len(urls)} 条（{', '.join(urls[:EVIDENCE_TOP_N])}）")
+    return out
 
 
 def _focus_mode_blocks(result: Mapping[str, object]) -> list[str]:
@@ -985,11 +1121,15 @@ def _join(value: object) -> str:
 
 
 __all__ = [
+    "BIASES",
+    "BIAS_UNKNOWN",
     "BUDGET_STATE_VERSION",
     "DAILY_CALL_BUDGET",
     "EMPTY",
     "FOCUS_LIMIT",
     "FOCUS_TIERS",
+    "MAX_BIAS_BASIS",
+    "MAX_EVIDENCE",
     "MISSING",
     "MODE_FOCUS",
     "MODE_FULL",
@@ -998,6 +1138,7 @@ __all__ = [
     "PRICE_KEYS",
     "PROMPT_VERSION",
     "RESULT_VERSION",
+    "SUGGESTED_TIERS",
     "SUMMARY_MIN_FOCUS_ITEMS",
     "SYSTEM_PROMPT",
     "TABLE_HEADER",
@@ -1016,6 +1157,7 @@ __all__ = [
     "classify_packets",
     "compact_row",
     "dump_call_budget",
+    "focus_item_extra_lines",
     "local_day",
     "merge_overview",
     "parse_call_budget",

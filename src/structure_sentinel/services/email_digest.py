@@ -20,7 +20,10 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 
 from structure_sentinel.models.errors import SnapshotValidationError
-from structure_sentinel.services.ai_narrative import SKIPPED_PREFIX
+from structure_sentinel.services.ai_narrative import (
+    SKIPPED_PREFIX,
+    focus_item_extra_lines,
+)
 from structure_sentinel.services.expectancy import MODEL_DISCLAIMER, SetupModel
 from structure_sentinel.services.layer_notes import describe_layers, early_exit_note
 from structure_sentinel.services.watchlist_report import (
@@ -68,6 +71,7 @@ DETAIL_TIERS: tuple[str, ...] = (
 EXPAND_TIERS: tuple[str, ...] = (ENTRY_TIER, *WATCH_TIERS)
 AI_NOTES: tuple[str, ...] = (
     "AI 只在 packet 数据内叙事，不构成买卖建议；程序判定（decision / gate / tier）未被改写。",
+    "AI 可联网补充实时数据（外部事实必须带 http(s) 来源 URL）；方向倾斜 / 建议档位只是 AI 参考，不是程序判定。",
 )
 AI_TOP_N = 3
 AI_CONF_DIGITS = 2
@@ -443,6 +447,7 @@ def _ai_focus(ai: Mapping[str, object]) -> list[str]:
                 f"  - levels：入场 {_as_price(levels.get('entry'))}"
                 f" / 止损 {_as_price(levels.get('stop'))}"
                 f" / 目标 {_as_price(levels.get('target'))}",
+                *(f"  {line}" for line in focus_item_extra_lines(item)),
             ]
         )
     return lines

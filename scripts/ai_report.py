@@ -26,7 +26,7 @@ import logging
 import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Protocol
@@ -38,6 +38,7 @@ from structure_sentinel.services.sources.deepseek import (
     API_KEY_ENV,
     DEFAULT_BASE_URL,
     DEFAULT_MODEL,
+    Citation,
     DeepseekClient,
     DeepseekConfig,
     HttpxPostTransport,
@@ -194,28 +195,77 @@ def _group_focus(
     return [(asset, grouped[asset]) for asset in ordered]
 
 
-def _call_layer(
+def _ask(
     client: ChatClient, messages: Sequence[Mapping[str, str]]
-) -> tuple[Mapping[str, object] | None, str | None]:
-    """一次调用 + 解析：成功 → ``(reply, None)``；失败 → ``(None, 错误文案)``（不含 key）。"""
+) -> tuple[str, tuple[Citation, ...], int]:
+    """调一次模型：有 ``chat_with_evidence`` 就取引用/搜索次数，否则回落 ``chat()``（旧替身）。"""
+    method = getattr(client, "chat_with_evidence", None)
+    if callable(method):
+        reply = method(messages)
+        return reply.content, tuple(reply.citations), int(reply.searches)
+    return client.chat(messages), (), 0
+
+
+@dataclass(slots=True)
+class _Evidence:
+    """卡 9-59：一轮里累加的联网读数（搜索次数 + 引用；同 url 只留一条）。"""
+
+    searches: int = 0
+    citations: list[dict[str, str]] = field(default_factory=list)
+
+    def add(self, citations: Sequence[Citation], searches: int) -> None:
+        self.searches += searches
+        seen = {item["url"] for item in self.citations}
+        for citation in citations:
+            if citation.url in seen:
+                continue
+            seen.add(citation.url)
+            self.citations.append({"url": citation.url, "title": citation.title})
+
+
+def _call_layer_evidence(
+    client: ChatClient, messages: Sequence[Mapping[str, str]]
+) -> tuple[Mapping[str, object] | None, str | None, tuple[Citation, ...], int]:
+    """一次调用 + 解析 → ``(reply, error, citations, searches)``（错误文案截断、不含 key）。"""
     try:
-        reply = an.parse_reply(client.chat(messages))
+        text, citations, searches = _ask(client, messages)
+        reply = an.parse_reply(text)
     except (DataSourceError, SnapshotValidationError, OSError, ValueError) as exc:
-        return None, f"{type(exc).__name__}: {str(exc)[:ERROR_LIMIT]}"
-    return reply, None
+        return None, f"{type(exc).__name__}: {str(exc)[:ERROR_LIMIT]}", (), 0
+    return reply, None, citations, searches
+
+
+def _call_layer(
+    client: ChatClient,
+    messages: Sequence[Mapping[str, str]],
+    *,
+    evidence: _Evidence | None = None,
+) -> tuple[Mapping[str, object] | None, str | None]:
+    """一次调用 + 解析：成功 → ``(reply, None)``；失败 → ``(None, 错误文案)``（不含 key）。
+
+    ``evidence`` 非空时把本次的引用/搜索次数累进去（卡 9-59）。
+    """
+    reply, error, citations, searches = _call_layer_evidence(client, messages)
+    if evidence is not None:
+        evidence.add(citations, searches)
+    return reply, error
 
 
 def _run_overview(
     client: ChatClient,
     packets: Sequence[Mapping[str, object]],
     batch_size: int,
+    *,
+    evidence: _Evidence | None = None,
 ) -> tuple[Mapping[str, object], list[str]]:
     """概览层分批调用（卡 9-37 D2/D4）：逐批 prompt → 校验 → 合并；单批失败只缺该批。"""
     chunks = an.chunk_packets(packets, batch_size)
     results: list[tuple[Mapping[str, object], tuple[str, ...]]] = []
     first_error: str | None = None
     for index, chunk in enumerate(chunks, start=1):
-        reply, error = _call_layer(client, an.build_overview_prompt(chunk))
+        reply, error = _call_layer(
+            client, an.build_overview_prompt(chunk), evidence=evidence
+        )
         if reply is None:
             first_error = first_error or error
             results.append(
@@ -238,17 +288,20 @@ def _run_layers(
     groups: Sequence[tuple[str, Sequence[Mapping[str, object]]]],
     *,
     overview_batch: int = an.OVERVIEW_BATCH_SIZE,
+    evidence: _Evidence | None = None,
 ) -> tuple[Mapping[str, object], Mapping[str, object], Mapping[str, object], list[str]]:
     """跑三层（概览分批 → 重点分组 → 跨品种）；单层失败记 error 并继续。"""
     problems: list[str] = []
     overview, overview_problems = _run_overview(
-        client, overview_packets, overview_batch
+        client, overview_packets, overview_batch, evidence=evidence
     )
     problems.extend(overview_problems)
     group_payloads: list[dict[str, object]] = []
     focus_items: list[Mapping[str, object]] = []
     for asset, packets in groups:
-        reply, error = _call_layer(client, an.build_focus_prompt(asset, packets))
+        reply, error = _call_layer(
+            client, an.build_focus_prompt(asset, packets), evidence=evidence
+        )
         if reply is None:
             group_payloads.append({"asset": asset, "items": [], "error": error})
             continue
@@ -259,7 +312,9 @@ def _run_layers(
         group_payloads.append({"asset": asset, "items": items, "error": None})
     overview_items = _items(overview, "items")
     reply, error = _call_layer(
-        client, an.build_summary_prompt(overview_items, focus_items)
+        client,
+        an.build_summary_prompt(overview_items, focus_items),
+        evidence=evidence,
     )
     summary: Mapping[str, object] = {"observations": [], "error": error}
     if reply is not None:
@@ -446,7 +501,7 @@ def _emit_dry_run_focus(
 
 @dataclass(frozen=True, slots=True)
 class FocusOutcome:
-    """按需模式一次执行的产物（卡 9-34；``called`` = 实际调用次数）。"""
+    """按需模式一次执行的产物（卡 9-34；``called`` = 实际调用次数；卡 9-59 加联网读数）。"""
 
     items: tuple[dict[str, object], ...] = ()
     observations: tuple[str, ...] = ()
@@ -454,6 +509,8 @@ class FocusOutcome:
     focus_error: str | None = None
     summary_error: str | None = None
     called: int = 0
+    searches: int = 0
+    citations: tuple[tuple[str, str], ...] = ()
 
 
 def _skip_reason(
@@ -481,7 +538,10 @@ def _execute_focus(
 ) -> tuple[FocusOutcome, an.CallBudget]:
     """重点层 1 次 + 条件跨品种 1 次（重点条目 ≥2 且预算仍允许）；每调一次立刻落预算 state。"""
     problems: list[str] = []
-    reply, error = _call_layer(client, an.build_focus_batch_prompt(fresh))
+    evidence = _Evidence()
+    reply, error = _call_layer(
+        client, an.build_focus_batch_prompt(fresh), evidence=evidence
+    )
     budget = an.spend_call(
         budget, symbols=[_symbol(packet) for packet in fresh], stamp=stamp
     )
@@ -495,7 +555,9 @@ def _execute_focus(
     summary_error: str | None = None
     called = ONE_CALL
     if len(items) >= an.SUMMARY_MIN_FOCUS_ITEMS and an.budget_allows(budget):
-        reply2, error2 = _call_layer(client, an.build_summary_prompt([], items))
+        reply2, error2 = _call_layer(
+            client, an.build_summary_prompt([], items), evidence=evidence
+        )
         budget = an.spend_call(budget, symbols=(), stamp=stamp)
         _write_budget(state_path, budget)
         called += ONE_CALL
@@ -511,6 +573,8 @@ def _execute_focus(
         problems=tuple(problems),
         summary_error=summary_error,
         called=called,
+        searches=evidence.searches,
+        citations=tuple((item["url"], item["title"]) for item in evidence.citations),
     )
     return outcome, budget
 
@@ -573,6 +637,9 @@ def _run_focus(  # noqa: PLR0913  # reason: 模式入口：输入 + 预算 + 客
         skipped=[_symbol(packet) for packet in skipped],
         skipped_budget=skipped_budget,
         reason=reason,
+        web_search=not args.no_web,
+        searches=outcome.searches,
+        citations=[{"url": url, "title": title} for url, title in outcome.citations],
     )
     out_json = args.out if args.out is not None else args.out_dir / f"{as_of}.json"
     wrote: tuple[Path, Path] | None = None
@@ -632,6 +699,12 @@ def _parse(argv: Sequence[str]) -> argparse.Namespace:
         dest="dry_run",
         help="不调 API / 不读 key / 不写 data/ai",
     )
+    parser.add_argument(
+        "--no-web",
+        action="store_true",
+        dest="no_web",
+        help="关闭联网搜索（回落 9-34 口径：不声明 deepseek_web_search）",
+    )
     parser.add_argument("--json", action="store_true", help="stdout 输出 JSON")
     return parser.parse_args(argv)
 
@@ -656,7 +729,11 @@ def _validate(args: argparse.Namespace) -> str | None:
 
 
 def _default_factory(args: argparse.Namespace) -> ClientFactory:
-    config = DeepseekConfig(base_url=args.api_base, model=args.model)
+    config = DeepseekConfig(
+        base_url=args.api_base,
+        model=args.model,
+        web_search=not args.no_web,
+    )
 
     def _build(api_key: str) -> ChatClient:
         return DeepseekClient(api_key, HttpxPostTransport(), config=config)
@@ -712,8 +789,13 @@ def main(
         return EXIT_INPUT_ERROR
     builder = client_factory if client_factory is not None else _default_factory(args)
     client = builder(api_key)
+    evidence = _Evidence()
     overview, focus_payload, summary, problems = _run_layers(
-        client, overview_packets, groups, overview_batch=args.overview_batch
+        client,
+        overview_packets,
+        groups,
+        overview_batch=args.overview_batch,
+        evidence=evidence,
     )
     result = an.build_result(
         generated_at=stamp,
@@ -723,6 +805,9 @@ def main(
         focus=focus_payload,
         summary=summary,
         problems=problems,
+        web_search=not args.no_web,
+        searches=evidence.searches,
+        citations=evidence.citations,
     )
     wrote = _write_outputs(args, as_of, result)
     _emit(args, result, wrote=wrote)

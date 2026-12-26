@@ -875,6 +875,7 @@ def test_render_json_is_exact() -> None:
         "notes",
         "direction",
         "reasoning",
+        "fragility",
     ]
     assert payload["data_gaps"] == ["macro", "bars"]
     assert payload["notes"] == ["未成交，无需记账"]
