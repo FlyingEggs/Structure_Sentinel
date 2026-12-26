@@ -101,7 +101,7 @@
 - [x] CIK 去重 + 多源回退（107 跳过腾讯、空日线降级、失败文案逐源） <!-- check: uv run pytest tests/test_scan_us_market.py -q --no-cov -k "dedupe or fallback or bars_source or dual_source or multi_source or auto_" -->
 - [x] 8-4 既有行为不变（东财/腾讯/轮询/告警全过） <!-- check: uv run pytest tests/test_scan_us_market.py tests/test_sources_eastmoney_us.py tests/test_sources_tencent_us.py -q --no-cov -->
 - [x] 引擎/模型/执行层/依赖零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/models/ src/structure_sentinel/execution/ pyproject.toml uv.lock -->
-- [x] 注册表未扩容（仍 18 个） <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())==18, a()" -->
+- [x] 注册表只增不减（≥18；9-36/9-50 扩池后 91） <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())>=18, a()" -->
 - [x] Lint 0 error <!-- check: uv run ruff check . -->
 - [x] 格式检查通过 <!-- check: uv run ruff format --check . -->
 - [x] 类型检查通过 <!-- check: uv run mypy . -->

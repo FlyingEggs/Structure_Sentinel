@@ -59,7 +59,7 @@
 - [x] 适配器 fragility/macro/events 用例通过 <!-- check: uv run pytest tests/test_adapters_us_stock.py -q --no-cov -->
 - [x] 既有 GEX/bars/ETF 与决策/流水线断言不回退 <!-- check: uv run pytest tests/test_adapters_us_stock.py tests/test_decision.py tests/test_engine_pipeline.py -q --no-cov -->
 - [x] 引擎/模型/阈值/来源/依赖零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/models/ src/structure_sentinel/services/thresholds.py src/structure_sentinel/services/sources/ pyproject.toml uv.lock -->
-- [x] 注册表仍 18 <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())==18, a()" -->
+- [x] 注册表只增不减（≥18；9-36/9-50 扩池后 91） <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())>=18, a()" -->
 - [x] Lint 0 error <!-- check: uv run ruff check . -->
 - [x] 格式检查通过 <!-- check: uv run ruff format --check . -->
 - [x] 类型检查通过 <!-- check: uv run mypy . -->

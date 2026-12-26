@@ -97,7 +97,7 @@
 - [x] 参数校验：`--loop-hours<0`、`--max-rounds<0`、循环 + `--json` 互斥、坏状态文件 → exit 2 <!-- check: uv run pytest tests/test_scan_spot_market.py -q --no-cov -k "reject or invalid or mutex" -->
 - [x] 8-2 既有 10 条用例**不改断言**仍全过（单次输出是超集） <!-- check: uv run pytest tests/test_scan_spot_market.py -q --no-cov -->
 - [x] `src/` 与依赖零改动 <!-- check: git diff --quiet -- src/ pyproject.toml uv.lock -->
-- [x] 注册表未扩容（仍 18 个） <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())==18, a()" -->
+- [x] 注册表只增不减（≥18；9-36/9-50 扩池后 91） <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())>=18, a()" -->
 - [x] `.gitignore` 已忽略建议状态文件 <!-- check: uv run python -c "import pathlib,sys; t=pathlib.Path('.gitignore').read_text(encoding='utf-8'); sys.exit(0 if 'data/scan_watch.json' in t else 1)" -->
 - [x] Lint 0 error <!-- check: uv run ruff check . -->
 - [x] 格式检查通过 <!-- check: uv run ruff format --check . -->

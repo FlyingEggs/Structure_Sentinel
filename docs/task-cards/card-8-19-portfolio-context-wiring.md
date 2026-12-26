@@ -71,7 +71,7 @@ L11（`engine/layers/portfolio.py`）**模块与单测都在**（卡 4-11 ✅，
 - [x] 组合层单测不受影响 <!-- check: uv run pytest tests/test_engine_portfolio.py tests/test_engine_portfolio_internals.py -q --no-cov -->
 - [x] 引擎 / 模型 / 阈值 / 依赖零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/models/ src/structure_sentinel/services/thresholds.py pyproject.toml uv.lock -->
 - [x] 状态存储零改动 <!-- check: git diff --quiet -- src/structure_sentinel/services/state_store.py -->
-- [x] 注册表仍 18 <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())==18, a()" -->
+- [x] 注册表只增不减（≥18；9-36/9-50 扩池后 91） <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())>=18, a()" -->
 - [x] Lint 0 error <!-- check: uv run ruff check . -->
 - [x] 格式检查通过 <!-- check: uv run ruff format --check . -->
 - [x] 类型检查通过 <!-- check: uv run mypy . -->
