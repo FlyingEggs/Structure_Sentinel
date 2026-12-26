@@ -1,11 +1,17 @@
-"""DeepSeek（OpenAI 兼容）聊天补全客户端（卡 9-31）：只做「POST + 取回复文本 + 错误收敛」。
+"""DeepSeek（OpenAI 兼容）聊天补全客户端（卡 9-31；卡 9-59 加联网工具）。
 
 口径：
 
 - ``POST {base_url}/chat/completions``，头 ``Authorization: Bearer <key>`` + ``Content-Type: application/json``；
+- 卡 9-59：模型默认 ``deepseek-flash``（web tools 只支持它）；可声明服务端工具
+  ``deepseek_web_search``（联网搜索，``thinking`` 开 = 深度搜索 / 关 = 普通搜索带引用）与 ``deepseek_read_url``；
+- **声明 web tools 时服务端会忽略 ``temperature``**（官方文档）⇒ 只有不开 web tools 才传 ``temperature``；
 - 只取 ``choices[0].message.content``（缺 / 非串 / 空串 → ``DataSourceError``）；
+  另解析 ``message.annotations`` → ``citations``（url/title/cited_text）与 ``usage.server_tool_use.tool_search`` → ``searches``
+  （缺 / 坏 → 空 / 0，不崩）；
 - 非 200 / 坏 JSON / 网络错误 → ``DataSourceError``（**消息截断 120 字符，绝不含请求头与 key**）；
-- ``attempts`` 重试只对传输层 ``DataSourceError``；传输端口 ``JsonPostTransport`` 可注入（离线测试）。
+- ``attempts`` 重试只对传输层 ``DataSourceError``；传输端口 ``JsonPostTransport`` 可注入（离线测试）；
+- ``chat() -> str`` 是 9-31 的旧契约（现委托 ``chat_with_evidence()``），旧调用方与旧测试零改动。
 """
 
 from __future__ import annotations
@@ -23,15 +29,24 @@ WHERE = "deepseek"
 API_KEY_ENV = "DEEPSEEK_API_KEY"
 DEFAULT_BASE_URL = "https://api.deepseek.com"
 CHAT_PATH = "/chat/completions"
-DEFAULT_MODEL = "deepseek-chat"
+DEFAULT_MODEL = "deepseek-flash"
 DEFAULT_ATTEMPTS = 2
 TIMEOUT_S = 60.0
 HTTP_OK = 200
 ERROR_SNIPPET = 120
 DEFAULT_TEMPERATURE = 0.2
-DEFAULT_MAX_TOKENS = 2048
+# 卡 9-59：thinking 的推理 token 也算 max_tokens（实测 2048 → finish_reason=length 且 content 为空）⇒ 默认放大
+DEFAULT_MAX_TOKENS = 8192
 CONTENT_TYPE_JSON = "application/json"
 BEARER_PREFIX = "Bearer "
+# 卡 9-59：服务端工具（官方文档；web tools 只支持 deepseek-flash）
+WEB_SEARCH_TOOL = "deepseek_web_search"
+READ_URL_TOOL = "deepseek_read_url"
+THINKING_ENABLED = "enabled"
+THINKING_DISABLED = "disabled"
+CITATIONS_KEY = "annotations"
+SERVER_TOOL_USE_KEY = "server_tool_use"
+TOOL_SEARCH_KEY = "tool_search"
 
 
 class JsonPostTransport(Protocol):
@@ -104,7 +119,7 @@ class HttpxPostTransport:
 
 @dataclass(frozen=True, slots=True)
 class DeepseekConfig:
-    """请求静态配置（端点 / 模型 / 重试 / 采样参数）。"""
+    """请求静态配置（端点 / 模型 / 重试 / 采样参数 / web tools 开关）。"""
 
     base_url: str = DEFAULT_BASE_URL
     model: str = DEFAULT_MODEL
@@ -112,6 +127,28 @@ class DeepseekConfig:
     timeout_s: float = TIMEOUT_S
     temperature: float = DEFAULT_TEMPERATURE
     max_tokens: int = DEFAULT_MAX_TOKENS
+    # 卡 9-59：thinking 开 = 深度搜索（多步搜+读链接）/ 关 = 普通搜索带引用；read_url 默认关
+    thinking: bool = True
+    web_search: bool = True
+    read_url: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Citation:
+    """卡 9-59：联网引用（``message.annotations`` 的一项；缺省字段给空串）。"""
+
+    url: str
+    title: str = ""
+    quoted: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ChatReply:
+    """卡 9-59：一次补全的完整结果（正文 + 引用 + 搜索次数）。"""
+
+    content: str
+    citations: tuple[Citation, ...] = ()
+    searches: int = 0
 
 
 class DeepseekClient:
@@ -131,15 +168,14 @@ class DeepseekClient:
         self._config = config
 
     def chat(self, messages: Sequence[Mapping[str, str]]) -> str:
-        """一次 chat 补全 → 回复文本（传输层失败按 ``attempts`` 重试，最终抛 ``DataSourceError``）。"""
+        """一次 chat 补全 → 回复文本（9-31 旧契约；现委托 ``chat_with_evidence``）。"""
+        return self.chat_with_evidence(messages).content
+
+    def chat_with_evidence(self, messages: Sequence[Mapping[str, str]]) -> ChatReply:
+        """一次 chat 补全 → ``ChatReply``（正文 + 联网引用 + 搜索次数；传输失败按 ``attempts`` 重试）。"""
         if not messages:
             raise SnapshotValidationError(f"{WHERE}.messages", "messages 不能为空")
-        payload = {
-            "model": self._config.model,
-            "messages": [dict(message) for message in messages],
-            "temperature": self._config.temperature,
-            "max_tokens": self._config.max_tokens,
-        }
+        payload = self._payload(messages)
         headers = {
             "Authorization": f"{BEARER_PREFIX}{self._api_key}",
             "Content-Type": CONTENT_TYPE_JSON,
@@ -160,11 +196,49 @@ class DeepseekClient:
                 if remaining <= 0:
                     raise
                 continue
-            return _content(response)
+            return _reply(response)
+
+    def _payload(self, messages: Sequence[Mapping[str, str]]) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "model": self._config.model,
+            "messages": [dict(message) for message in messages],
+            "max_tokens": self._config.max_tokens,
+            "thinking": {
+                "type": (
+                    THINKING_ENABLED if self._config.thinking else THINKING_DISABLED
+                )
+            },
+        }
+        tools = _tools(self._config)
+        if tools:
+            payload["tools"] = tools
+        else:
+            # 官方文档：声明 web tools 时服务端接管采样参数（temperature 被忽略）⇒ 只在无 web tools 时传
+            payload["temperature"] = self._config.temperature
+        return payload
 
 
-def _content(payload: Mapping[str, Any]) -> str:
-    """取 ``choices[0].message.content``（结构不符 / 空串 → ``DataSourceError``）。"""
+def _tools(config: DeepseekConfig) -> list[dict[str, str]]:
+    """声明要用的服务端工具（web 搜索 / 读链接）；都不开 → 空（回到 9-31 口径）。"""
+    tools: list[dict[str, str]] = []
+    if config.web_search:
+        tools.append({"type": WEB_SEARCH_TOOL})
+    if config.read_url:
+        tools.append({"type": READ_URL_TOOL})
+    return tools
+
+
+def _reply(payload: Mapping[str, Any]) -> ChatReply:
+    """解析一次补全：正文 + 引用 + 搜索次数（引用 / 计数缺或坏 → 空 / 0，不崩）。"""
+    message = _message(payload)
+    return ChatReply(
+        content=_content_of(message),
+        citations=_citations(message),
+        searches=_searches(payload),
+    )
+
+
+def _message(payload: Mapping[str, Any]) -> Mapping[str, Any]:
     choices = payload.get("choices")
     if (
         not isinstance(choices, Sequence)
@@ -178,21 +252,80 @@ def _content(payload: Mapping[str, Any]) -> str:
     message = first.get("message")
     if not isinstance(message, Mapping):
         raise DataSourceError(f"{WHERE}.choices[0].message 必须是对象")
+    return message
+
+
+def _content_of(message: Mapping[str, Any]) -> str:
     content = message.get("content")
     if not isinstance(content, str) or not content.strip():
         raise DataSourceError(f"{WHERE}.choices[0].message.content 必须是非空字符串")
     return content
 
 
+def _citation_source(item: Mapping[str, Any]) -> Mapping[str, Any]:
+    """引用项两种形状：官方 ``{type, url_citation: {url,title,…}}``（2026-12 实测）或扁平 ``{url,title,…}``。"""
+    nested = item.get("url_citation")
+    return nested if isinstance(nested, Mapping) else item
+
+
+def _citations(message: Mapping[str, Any]) -> tuple[Citation, ...]:
+    """``message.annotations`` → 引用（缺 / 非数组 / 项无 url → 跳过；按出现顺序、同 url 只留一条）。"""
+    raw = message.get(CITATIONS_KEY)
+    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
+        return ()
+    out: list[Citation] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, Mapping):
+            continue
+        source = _citation_source(item)
+        url = source.get("url")
+        if not isinstance(url, str) or not url.strip():
+            continue
+        text = url.strip()
+        if text in seen:
+            continue
+        seen.add(text)
+        title = source.get("title")
+        quoted = source.get("cited_text")
+        out.append(
+            Citation(
+                url=text,
+                title=title.strip() if isinstance(title, str) else "",
+                quoted=quoted.strip() if isinstance(quoted, str) else "",
+            )
+        )
+    return tuple(out)
+
+
+def _searches(payload: Mapping[str, Any]) -> int:
+    """``usage.server_tool_use.tool_search`` → 搜索次数（缺 / 非整数 / 负 → 0）。"""
+    usage = payload.get("usage")
+    if not isinstance(usage, Mapping):
+        return 0
+    tool_use = usage.get(SERVER_TOOL_USE_KEY)
+    if not isinstance(tool_use, Mapping):
+        return 0
+    count = tool_use.get(TOOL_SEARCH_KEY)
+    if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+        return 0
+    return count
+
+
 __all__ = [
     "API_KEY_ENV",
     "CHAT_PATH",
+    "CITATIONS_KEY",
     "DEFAULT_ATTEMPTS",
     "DEFAULT_BASE_URL",
     "DEFAULT_MAX_TOKENS",
     "DEFAULT_MODEL",
     "DEFAULT_TEMPERATURE",
+    "READ_URL_TOOL",
     "TIMEOUT_S",
+    "WEB_SEARCH_TOOL",
+    "ChatReply",
+    "Citation",
     "DeepseekClient",
     "DeepseekConfig",
     "HttpxPostTransport",

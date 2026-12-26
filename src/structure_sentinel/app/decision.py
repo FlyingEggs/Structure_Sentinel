@@ -21,7 +21,11 @@ from typing import Protocol, runtime_checkable
 from structure_sentinel.engine.pipeline import run_pipeline
 from structure_sentinel.execution import paper_trader, trade_log
 from structure_sentinel.execution.risk_gate import evaluate_gate
-from structure_sentinel.models.analysis import DecisionView
+from structure_sentinel.models.analysis import (
+    DecisionView,
+    capital_evidence,
+    fragility_evidence,
+)
 from structure_sentinel.models.contracts import (
     EventWindow,
     GateContext,
@@ -142,6 +146,10 @@ def run_decision(request: DecisionRequest) -> DecisionView:
         data_gaps=gaps,
         notes=notes,
         reasoning=tuple(executable.reasoning.items()),
+        fragility=fragility_evidence(engine_input.fragility),
+        flow=capital_evidence(
+            engine_input.capital, asset_class=adapter.params.asset_class
+        ),
     )
 
 

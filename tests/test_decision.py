@@ -26,7 +26,11 @@ from structure_sentinel.app.decision import (
     run_decision,
 )
 from structure_sentinel.execution import paper_trader, trade_log
-from structure_sentinel.models.analysis import DecisionView
+from structure_sentinel.models.analysis import (
+    DecisionView,
+    FlowEvidence,
+    capital_evidence,
+)
 from structure_sentinel.models.contracts import (
     CapitalFlow,
     DataQuality,
@@ -302,6 +306,103 @@ def test_run_decision_maps_every_field(
     assert view.gate_status == "NEED_CONFIRM"
     assert view.gate_reason == "NEED_HUMAN"
     assert view.notes == ()
+
+
+def test_run_decision_exposes_capital_flow_evidence(
+    sample_snapshot_path: Path,
+    make_trade_plan: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """卡 9-60：`DecisionView.flow` 带出非加密 L4（capital）+ missing；未提供的字段不填 0。"""
+    plan = _distinct_plan(make_trade_plan)
+    gate = GateResult(status="APPROVE", reason="OK", adjusted_plan=None)
+    real_build = app_decision.build_engine_input
+    monkeypatch.setattr(
+        app_decision,
+        "build_engine_input",
+        lambda **kwargs: replace(
+            real_build(**kwargs),
+            capital=CapitalFlow(etf_flow=1_000_000.0, put_call_ratio=0.61),
+        ),
+    )
+    monkeypatch.setattr(app_decision, "run_pipeline", lambda *a, **k: plan)
+    monkeypatch.setattr(app_decision, "evaluate_gate", lambda *a, **k: gate)
+    monkeypatch.setattr(app_decision, "adapter_for", lambda *a, **k: _StubAdapter())
+
+    view = run_decision(
+        DecisionRequest(snapshot_path=sample_snapshot_path, clock=lambda: FIXED_NOW)
+    )
+
+    assert view.flow == FlowEvidence(
+        etf_flow=1_000_000.0,
+        put_call_ratio=0.61,
+        missing=("gex_flip_level",),
+    )
+
+
+def test_capital_evidence_returns_none_without_capital() -> None:
+    """`None` 与全默认 `CapitalFlow()` 都是「没提供」→ `None`（不造结论）。"""
+    assert capital_evidence(None) is None
+    assert capital_evidence(CapitalFlow()) is None
+
+
+def test_capital_evidence_lists_missing_and_present_fields() -> None:
+    """有货的填、缺的列进 `missing`（不填 0）。"""
+    evidence = capital_evidence(CapitalFlow(etf_flow=2_000_000.0, gex_flip_level=181.5))
+
+    assert evidence == FlowEvidence(
+        etf_flow=2_000_000.0,
+        gex_flip_level=181.5,
+        missing=("put_call_ratio",),
+    )
+
+
+SEAT_NET_LONG_CHANGE = -6917.0
+CFTC_NET_LONG = 169813.0
+ETF_GOLD_FLOW = -513287988.0
+
+
+def test_capital_evidence_commodity_expected_fields() -> None:
+    """卡 9-63：商品行 `missing` 只列商品六项里真缺的（不再报美股的 `etf_flow`）。"""
+    evidence = capital_evidence(
+        CapitalFlow(
+            seat_net_long_change=SEAT_NET_LONG_CHANGE, seat_consensus="BEARISH"
+        ),
+        asset_class="COMMODITY",
+    )
+
+    assert evidence is not None
+    assert evidence.seat_net_long_change == SEAT_NET_LONG_CHANGE
+    assert evidence.seat_consensus == "BEARISH"
+    assert evidence.missing == (
+        "roll_yield",
+        "term_structure",
+        "net_buy_ratio",
+        "volume_change_pct",
+    )
+    assert evidence.etf_flow is None
+    assert evidence.cftc_net_long is None
+
+
+def test_capital_evidence_metal_expected_fields() -> None:
+    """卡 9-63：金属行按四项（CFTC / ETF 黄金流向 / 主动买盘 / 放量）算 missing。"""
+    evidence = capital_evidence(
+        CapitalFlow(cftc_net_long=CFTC_NET_LONG, etf_gold_flow=ETF_GOLD_FLOW),
+        asset_class="METAL",
+    )
+
+    assert evidence is not None
+    assert evidence.cftc_net_long == CFTC_NET_LONG
+    assert evidence.etf_gold_flow == ETF_GOLD_FLOW
+    assert evidence.missing == ("net_buy_ratio", "volume_change_pct")
+
+
+def test_capital_evidence_unknown_asset_class_falls_back_to_stock_fields() -> None:
+    """资产类未知 / 省略 → 9-60 的三项口径（向后兼容）。"""
+    evidence = capital_evidence(CapitalFlow(put_call_ratio=0.61))
+
+    assert evidence is not None
+    assert evidence.missing == ("etf_flow", "gex_flip_level")
 
 
 def test_run_decision_merges_adapter_source_notes(
@@ -875,6 +976,8 @@ def test_render_json_is_exact() -> None:
         "notes",
         "direction",
         "reasoning",
+        "fragility",
+        "flow",
     ]
     assert payload["data_gaps"] == ["macro", "bars"]
     assert payload["notes"] == ["未成交，无需记账"]

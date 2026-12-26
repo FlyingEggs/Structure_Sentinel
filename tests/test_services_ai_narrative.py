@@ -479,6 +479,13 @@ def test_validate_focus_accepts_fact_prices_and_sorts_missing_ack() -> None:
             "levels": {"entry": 140.0, "stop": 132.0, "target": 152.0},
             "confidence": 0.62,
             "missing_ack": ["a", "z"],
+            "bias": "UNKNOWN",
+            "bias_basis": [],
+            "trigger_structure": "",
+            "suggested_tier": None,
+            "evidence": [],
+            "bias_conflict": False,
+            "evidence_checks": [],
         }
     ]
 
@@ -682,6 +689,9 @@ def test_build_result_shape_and_version() -> None:
         "focus": {"groups": []},
         "summary": {"observations": []},
         "problems": ["p1"],
+        "web_search": False,
+        "searches": 0,
+        "citations": [],
     }
 
 
@@ -743,7 +753,7 @@ def test_render_markdown_golden() -> None:
             "",
             "- 生成时间（UTC）：2026-12-21T12:00:00Z",
             f"- 模型：deepseek-chat · prompt v{an.PROMPT_VERSION} · 输入包：2",
-            "- 说明：AI 只在 packet 数据内叙事；程序判定（decision / gate / tier）未被改写。",
+            "- 说明：AI 在 packet 数据与联网证据内叙事；程序判定（decision / gate / tier）未被改写。",
             "",
             "## 一、概览",
             "",
@@ -803,7 +813,7 @@ def test_render_markdown_empty_sections_use_placeholder() -> None:
             "",
             f"- 生成时间（UTC）：{STAMP}",
             f"- 模型：m · prompt v{an.PROMPT_VERSION} · 输入包：0",
-            "- 说明：AI 只在 packet 数据内叙事；程序判定（decision / gate / tier）未被改写。",
+            "- 说明：AI 在 packet 数据与联网证据内叙事；程序判定（decision / gate / tier）未被改写。",
             "",
             "## 一、概览",
             "",
@@ -870,12 +880,15 @@ def test_render_markdown_placeholder_for_empty_group_without_error() -> None:
 
 def test_prompt_constants_are_pinned() -> None:
     assert an.SYSTEM_PROMPT == (
-        "你是纪律执行的分析助手：只依据用户给出的 JSON 事实输出结论，不编造任何事实里没有的价格或数据。"
-        "不改变程序结论（decision / gate_status / tier 只可引用，不可改写）。"
+        "你是纪律执行的分析助手：以用户给出的 JSON 事实为基线输出结论，不编造任何事实里没有的价格或数据。"
+        "需要时可用联网搜索补充实时数据（清算热图、资金费率、持仓、新闻等），但外部事实必须在 evidence 里给出 http(s) 来源 URL，"
+        "正文引用外部数字须能追溯到该 URL；程序数据的数值以 JSON 为准。"
+        "不改变程序结论（decision / gate_status / tier 只可引用，不可改写），suggested_tier 只是建议档位。"
         "缺失字段必须原样声明为 MISSING。只输出一个 JSON 对象（可用 json 代码块包裹），不要输出其它文字。"
     )
     assert an.NARRATIVE_NOTES == (
-        "AI 只在 packet 数据内叙事，不构成买卖建议；程序判定（decision / gate_status / tier）未被改写。",
+        "AI 在 packet 数据与联网证据内叙事，不构成买卖建议；程序判定（decision / gate_status / tier）未被改写。",
+        "AI 可联网补充实时数据：外部事实必须带 http(s) 来源 URL（无来源的外部数字被丢弃）；suggested_tier 只是建议档位。",
         "价位只允许引用 packet 里出现过的数字（硬校验；违规条目已降级为「不确定」）。",
         "缺失层必须原样声明（MISSING / data_gaps），不脑补。",
     )
@@ -903,6 +916,9 @@ def test_prompt_constants_are_pinned() -> None:
         "data_gaps",
         "error",
         "reasoning",
+        "flow",
+        "fragility",
+        "liquidations",
     )
     assert an.FOCUS_LIMIT == EXPECTED_FOCUS_LIMIT
     assert an.TAIL_ROWS == EXPECTED_TAIL_ROWS
@@ -948,9 +964,17 @@ def test_focus_prompt_golden() -> None:
         "trigger（≤60 字）、invalidation（≤60 字）、\n"
         "levels：{entry, stop, target}——只能填上面事实里出现过的价位，否则留空字符串；禁止新造数字；\n"
         "confidence（0–1）；missing_ack（数组：该品种 data_gaps 原样列出）。\n"
+        "另加：bias（LONG / SHORT / NEUTRAL / UNKNOWN；方向倾斜，仅观察）、"
+        "bias_basis（数组 ≤3 条：引用上面字段或层标签，如 layer_3_fuel=down_side_heavy）、\n"
+        "trigger_structure（≤60 字：结构确认，如「放量跌破 X 后回抽不过 Y」；没有给空字符串）、"
+        "suggested_tier（TRADE / NEED_CONFIRM / WAIT / NO_TRADE 或空字符串；建议档位，不是程序判定）、\n"
+        "联网要求：对每个重点品种**先用联网搜索**核对上面没有的三件事——① 财报 / 评级 / 指引、"
+        "② 期权隐含波动与 Put-Call、③ 最近 24h 重大消息；**查不到就把该条 evidence 留空、不要编数字**；\n"
+        'evidence（数组：[{"url":"https://…","title":"…"}]：只放你实际检索到的 http(s) 来源；没有给空数组）。\n'
         '只输出 JSON：{"items":[{"symbol":"…","verdict":"…","thesis":"…","trigger":"…",'
         '"invalidation":"…","levels":{"entry":"","stop":"","target":""},'
-        '"confidence":0.5,"missing_ack":[]}]}'
+        '"confidence":0.5,"missing_ack":[],"bias":"UNKNOWN","bias_basis":[],'
+        '"trigger_structure":"","suggested_tier":"","evidence":[]}]}'
     )
     assert messages == [
         {"role": "system", "content": an.SYSTEM_PROMPT},
@@ -1045,6 +1069,9 @@ def test_focus_payload_full_equality() -> None:
             "data_gaps": ["macro"],
             "error": None,
             "reasoning": {"layer_0_trend": "UP"},
+            "flow": None,
+            "fragility": None,
+            "liquidations": None,
         },
         "data_gaps": [],
     }
@@ -1451,9 +1478,18 @@ def test_focus_batch_prompt_golden() -> None:
         "trigger（≤60 字）、invalidation（≤60 字）、\n"
         "levels：{entry, stop, target}——只能填上面事实里出现过的价位，否则留空字符串；禁止新造数字；\n"
         "confidence（0–1）；missing_ack（数组：该品种 data_gaps 原样列出）。\n"
+        "另加：bias（LONG / SHORT / NEUTRAL / UNKNOWN；方向倾斜，仅观察）、"
+        "bias_basis（数组 ≤3 条：引用上面字段或层标签，如 layer_3_fuel=down_side_heavy）、\n"
+        "trigger_structure（≤60 字：结构确认，如「放量跌破 X 后回抽不过 Y」；没有给空字符串）、"
+        "suggested_tier（TRADE / NEED_CONFIRM / WAIT / NO_TRADE 或空字符串；建议档位，不是程序判定）、\n"
+        "联网要求：对每个重点品种**先用联网搜索**核对上面没有的三件事——① 交易所仓单 / 库存（含增减）、"
+        "② 现货基差 / 月差 / 期限结构（contango / backwardation）、③ 最近 24h 政策 / 供需 / 开工消息；"
+        "**查不到就把该条 evidence 留空、不要编数字**；\n"
+        'evidence（数组：[{"url":"https://…","title":"…"}]：只放你实际检索到的 http(s) 来源；没有给空数组）。\n'
         '只输出 JSON：{"items":[{"symbol":"…","verdict":"…","thesis":"…","trigger":"…",'
         '"invalidation":"…","levels":{"entry":"","stop":"","target":""},'
-        '"confidence":0.5,"missing_ack":[]}]}'
+        '"confidence":0.5,"missing_ack":[],"bias":"UNKNOWN","bias_basis":[],'
+        '"trigger_structure":"","suggested_tier":"","evidence":[]}]}'
     )
     assert messages == [
         {"role": "system", "content": an.SYSTEM_PROMPT},
@@ -1585,6 +1621,9 @@ def test_focus_result_shape_is_pinned() -> None:
         "focus": {"items": [{"symbol": "NVDA"}], "error": None},
         "summary": {"observations": ["观察"], "error": None},
         "problems": ["p"],
+        "web_search": False,
+        "searches": 0,
+        "citations": [],
     }
 
 
@@ -1813,3 +1852,476 @@ def test_speculative_stays_in_table() -> None:
 
     assert _rows(lines) == ["COIN"]
     assert not lines[-1].startswith("> ")
+
+
+# ------------------------------------------------ 卡 9-59：方向倾斜 / 证据 / 建议档位
+
+
+def test_bias_basis_trigger_structure_and_suggested_tier_are_parsed() -> None:
+    """新字段按约定归一：bias 枚举、bias_basis ≤3 条非空串、trigger_structure 去空白、tier 枚举。"""
+    item = _focus_item(
+        bias="SHORT",
+        bias_basis=["layer_3_fuel=down_side_heavy", "L0 DOWN", 5, "  ", "a", "b"],
+        trigger_structure=" 放量跌破 44468 后回抽不过 45000 ",
+        suggested_tier="NEED_CONFIRM",
+    )
+
+    validated, problems = an.validate_focus({"items": [item]}, [_full()])
+
+    assert problems == ()
+    out = validated["items"][0]
+    assert out["bias"] == "SHORT"
+    assert out["bias_basis"] == ["layer_3_fuel=down_side_heavy", "L0 DOWN", "a"]
+    assert out["trigger_structure"] == "放量跌破 44468 后回抽不过 45000"
+    assert out["suggested_tier"] == "NEED_CONFIRM"
+
+
+def test_bias_and_suggested_tier_illegal_values_degrade_with_problems() -> None:
+    """非法 bias → UNKNOWN、非法 suggested_tier → None，都记 problems（不猜）。"""
+    item = _focus_item(bias="看多", suggested_tier="BUY")
+
+    validated, problems = an.validate_focus({"items": [item]}, [_full()])
+
+    out = validated["items"][0]
+    assert out["bias"] == "UNKNOWN"
+    assert out["suggested_tier"] is None
+    assert any("bias 非法" in problem for problem in problems)
+    assert any("suggested_tier 非法" in problem for problem in problems)
+
+
+def test_evidence_keeps_only_http_urls_dedupes_and_caps() -> None:
+    """evidence 只收 http(s)、同 url 去重、最多 MAX_EVIDENCE 条；缺 title 给空串。"""
+    urls = [{"url": f"https://e{index}.test/x"} for index in range(an.MAX_EVIDENCE + 2)]
+    item = _focus_item(
+        evidence=[
+            {"url": " https://a.test/liq ", "title": " 清算地图 "},
+            {"url": "https://a.test/liq", "title": "dup"},
+            {"url": "ftp://b.test", "title": "bad"},
+            {"title": "no-url"},
+            "junk",
+            *urls,
+        ]
+    )
+
+    validated, problems = an.validate_focus({"items": [item]}, [_full()])
+
+    assert problems == ()
+    evidence = cast(list[dict[str, str]], validated["items"][0]["evidence"])
+    assert evidence[0] == {"url": "https://a.test/liq", "title": "清算地图"}
+    assert len(evidence) == an.MAX_EVIDENCE
+    assert all(entry["url"].startswith("https://") for entry in evidence)
+
+
+def test_evidence_and_trigger_structure_absent_give_empty_defaults() -> None:
+    """旧回复（没有这些字段）→ UNKNOWN / 空数组 / 空串 / None（向后兼容）。"""
+    item = _focus_item(evidence="not-a-list", trigger_structure=5)
+
+    validated, problems = an.validate_focus({"items": [item]}, [_full()])
+
+    assert problems == ()
+    out = validated["items"][0]
+    assert out["evidence"] == []
+    assert out["trigger_structure"] == ""
+    assert out["bias"] == "UNKNOWN"
+
+
+def test_focus_item_extra_lines_render_only_when_present() -> None:
+    """缺省 → 不打印任何新行；有值 → 四行（方向倾斜 / 触发结构 / 建议档位 / 外部证据）。"""
+    assert an.focus_item_extra_lines({"symbol": "NVDA"}) == []
+
+    lines = an.focus_item_extra_lines(
+        {
+            "bias": "SHORT",
+            "bias_basis": ["L0 DOWN"],
+            "trigger_structure": "放量跌破后回抽不过",
+            "suggested_tier": "WAIT",
+            "evidence": [
+                {"url": "https://a.test"},
+                {"url": "https://b.test"},
+                {"url": "https://c.test"},
+                {"url": "https://d.test"},
+            ],
+        }
+    )
+
+    assert lines[0] == "- 方向倾斜：SHORT（依据：L0 DOWN）"
+    assert lines[1] == "- 触发结构：放量跌破后回抽不过"
+    assert lines[2] == "- 建议档位：WAIT（AI 建议，程序 tier 未被改写）"
+    assert (
+        lines[3] == "- 外部证据：4 条（https://a.test, https://b.test, https://c.test）"
+    )
+
+
+def test_render_markdown_adds_network_line_when_web_search_on() -> None:
+    """卡 9-59：web_search 为真时头部多一行「联网：开启 · 搜索 N 次 · 引用 M 条」。"""
+    result = an.build_result(
+        generated_at="2026-12-21T12:00:00Z",
+        model="deepseek-flash",
+        packets=1,
+        overview={"items": []},
+        focus={"groups": []},
+        summary={"observations": []},
+        problems=(),
+        web_search=True,
+        searches=2,
+        citations=[{"url": "https://a.test", "title": "t"}],
+    )
+
+    text = an.render_markdown(result)
+
+    assert "- 联网：开启 · 搜索 2 次 · 引用 1 条" in text
+
+
+# ------------------------------------------- 卡 9-61：外证交叉校验（cross_check_evidence）
+
+CROSS_FLOW: dict[str, object] = {"funding_rate": 0.0005, "long_short_ratio": 2.0}
+CROSS_LIQ: dict[str, object] = {
+    "events": 3,
+    "long_usd": 100.0,
+    "short_usd": 300.0,
+    "short_share": 0.75,
+}
+
+
+def _cross_packet(**ten: object) -> dict[str, object]:
+    """带 flow / liquidations 的 packet（`_bars()` 的 last_close=115.0）。"""
+    packet = _full()
+    packet["ten_layer"] = {
+        **_ten(),
+        "flow": CROSS_FLOW,
+        "liquidations": CROSS_LIQ,
+        **ten,
+    }
+    return packet
+
+
+def _evidence_item(title: str, *, thesis: str = "t") -> dict[str, object]:
+    return {
+        "thesis": thesis,
+        "evidence": [{"url": "https://a.test", "title": title}],
+    }
+
+
+@pytest.mark.parametrize(
+    ("title", "status"),
+    [
+        ("资金费率 +0.0078% 偏多", an.CHECK_MATCH),
+        ("资金费率 -0.0078% 偏空", an.CHECK_CONFLICT),
+        ("8h资金费率约+0.0017%接近中性", an.CHECK_MATCH),
+    ],
+)
+def test_cross_check_funding_compares_sign_only(title: str, status: str) -> None:
+    """资金费率只比符号（外部 8h / 我们口径不同，幅度不可比）。"""
+    checks = an.cross_check_evidence(_evidence_item(title), _cross_packet())
+
+    assert [check["status"] for check in checks] == [status]
+
+
+def test_cross_check_funding_unverified_without_program_value() -> None:
+    checks = an.cross_check_evidence(
+        _evidence_item("资金费率0.0078%"), _cross_packet(flow=None)
+    )
+
+    assert checks == [
+        {
+            "claim": "资金费率 0.0078%",
+            "status": an.CHECK_UNVERIFIED,
+            "detail": "程序无 funding_rate",
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("title", "status"),
+    [
+        ("账户多空比 2.05 偏多拥挤", an.CHECK_MATCH),
+        ("多空比 2.90 极度拥挤", an.CHECK_CONFLICT),
+    ],
+)
+def test_cross_check_long_short_ratio_tolerance(title: str, status: str) -> None:
+    """多空比：相对差 ≤10% 一致，否则冲突。"""
+    checks = an.cross_check_evidence(_evidence_item(title), _cross_packet())
+
+    assert [check["status"] for check in checks] == [status]
+
+
+@pytest.mark.parametrize(
+    ("title", "status"),
+    [
+        ("24h空单爆仓占 73%", an.CHECK_MATCH),
+        ("空单爆仓占 40% 偏空", an.CHECK_CONFLICT),
+        ("24h多单强平占 22%", an.CHECK_MATCH),
+    ],
+)
+def test_cross_check_liquidation_share(title: str, status: str) -> None:
+    """爆仓占比 ±10pp 内一致；`多单` 用 `1 - short_share`。"""
+    checks = an.cross_check_evidence(_evidence_item(title), _cross_packet())
+
+    assert [check["status"] for check in checks] == [status]
+
+
+def test_cross_check_liquidation_share_unverified_without_local_stats() -> None:
+    checks = an.cross_check_evidence(
+        _evidence_item("24h空单爆仓占 66%"), _cross_packet(liquidations=None)
+    )
+
+    assert checks == [
+        {
+            "claim": "空单爆仓占 66%",
+            "status": an.CHECK_UNVERIFIED,
+            "detail": "程序无本地清算统计",
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("title", "status"),
+    [
+        ("上方空单清算区 48,600–49,700", an.CHECK_CONFLICT),
+        ("阻力 110-120 区间", an.CHECK_UNVERIFIED),
+    ],
+)
+def test_cross_check_price_band_deviation(title: str, status: str) -> None:
+    """价位带：离 last_close >40% → 冲突（可疑）；否则未核实。"""
+    checks = an.cross_check_evidence(_evidence_item(title), _cross_packet())
+
+    assert [check["status"] for check in checks] == [status]
+
+
+def test_cross_check_returns_empty_for_unparsable_claims() -> None:
+    """解析不到任何数字断言 → 空列表（不猜、不加噪音）。"""
+    assert (
+        an.cross_check_evidence(_evidence_item("市场情绪偏谨慎"), _cross_packet()) == []
+    )
+    assert an.cross_check_evidence({"symbol": "NVDA"}, _cross_packet()) == []
+
+
+def test_cross_check_caps_number_of_checks() -> None:
+    """断言再多也只留 `MAX_EVIDENCE_CHECKS` 条。"""
+    title = "资金费率+0.0078% 多空比 2.0 空单爆仓占 73% 阻力 110-120 支撑 100-105"
+
+    checks = an.cross_check_evidence(_evidence_item(title), _cross_packet())
+
+    assert len(checks) == an.MAX_EVIDENCE_CHECKS
+
+
+def test_validate_focus_attaches_evidence_checks_and_records_conflict() -> None:
+    """`validate_focus` 落 `evidence_checks`；冲突记一条 problem（不改 verdict）。"""
+    item = _focus_item(
+        evidence=[{"url": "https://a.test", "title": "资金费率 -0.0078%"}],
+        thesis="t",
+    )
+    packet = _cross_packet()
+    packet["symbol"] = "NVDA"
+
+    validated, problems = an.validate_focus({"items": [item]}, [packet])
+
+    entry = validated["items"][0]
+    assert cast(list[dict[str, str]], entry["evidence_checks"])[0]["status"] == (
+        an.CHECK_CONFLICT
+    )
+    assert any("外证与程序数字冲突" in text for text in problems)
+    assert entry["verdict"] == "偏多"
+
+
+def test_focus_item_extra_lines_adds_check_counts_and_conflict_line() -> None:
+    """有对账结果 → 外部证据行加「已核 / 冲突 / 未核」，冲突单列 `⚠`。"""
+    lines = an.focus_item_extra_lines(
+        {
+            "evidence": [{"url": "https://a.test", "title": "x"}],
+            "evidence_checks": [
+                {
+                    "claim": "资金费率 -0.0078%",
+                    "status": an.CHECK_CONFLICT,
+                    "detail": "程序 +0.0500%",
+                },
+                {
+                    "claim": "多空比 2.0",
+                    "status": an.CHECK_MATCH,
+                    "detail": "程序 2.00",
+                },
+                {
+                    "claim": "空单爆仓占 66%",
+                    "status": an.CHECK_UNVERIFIED,
+                    "detail": "程序无本地清算统计",
+                },
+            ],
+        }
+    )
+
+    assert lines[0] == "- 外部证据：1 条（已核 1 / 冲突 1 / 未核 1）（https://a.test）"
+    assert lines[1] == "- ⚠ 外证冲突：资金费率 -0.0078%（程序 +0.0500%）"
+
+
+# ------------------------------------------- 卡 9-62：bias 与触发结构方向一致性
+
+
+@pytest.mark.parametrize(
+    ("bias", "trigger", "structure", "conflict"),
+    [
+        ("SHORT", "放量站上62.69", "放量突破62.69后回抽不破", True),
+        ("LONG", "跌破60.6", "跌破60.6则转弱", True),
+        ("SHORT", "跌破60.6", "跌破60.6后反抽不过", False),
+        ("LONG", "放量站上62.69", "突破62.69后回抽不破", False),
+        ("SHORT", "站上62.69；跌破60.6则转弱", "双向", False),
+        ("NEUTRAL", "放量站上62.69", "突破62.69", False),
+        ("UNKNOWN", "跌破60.6", "跌破", False),
+        ("LONG", "无方向词", "区间震荡", False),
+    ],
+)
+def test_bias_conflict_only_flags_one_sided_opposite(
+    bias: str, trigger: str, structure: str, conflict: bool
+) -> None:
+    """卡 9-62 D1：**单向**反向词才判矛盾；双向 / 无方向词 / NEUTRAL 不判。"""
+    flagged = an.bias_conflict(bias=bias, trigger=trigger, trigger_structure=structure)
+    assert flagged is conflict
+
+
+@pytest.mark.parametrize(
+    ("text", "direction"),
+    [
+        ("放量站上62.69", an.DIRECTION_UP),
+        ("跌破60.6", an.DIRECTION_DOWN),
+        ("站上后跌破", an.DIRECTION_BOTH),
+        ("区间震荡", an.DIRECTION_NONE),
+    ],
+)
+def test_direction_of_words(text: str, direction: str) -> None:
+    assert an.direction_of(text) == direction
+
+
+def test_validate_focus_sets_bias_conflict_flag_and_problem() -> None:
+    """`SHORT` + 只写向上触发 → `bias_conflict=True` 且记一条 problem（verdict 不动）。"""
+    item = _focus_item(
+        bias="SHORT",
+        trigger="放量站上62.69",
+        trigger_structure="放量突破62.69后回抽不破",
+    )
+
+    validated, problems = an.validate_focus({"items": [item]}, [_full()])
+
+    entry = validated["items"][0]
+    assert entry["bias_conflict"] is True
+    assert any("方向与触发结构矛盾" in text for text in problems)
+    assert entry["verdict"] == "偏多"
+    assert entry["bias"] == "SHORT"
+
+
+def test_validate_focus_keeps_bias_conflict_false_by_default() -> None:
+    """旧产物（没有 trigger_structure / bias=UNKNOWN）→ `bias_conflict=False`，不记 problem。"""
+    validated, problems = an.validate_focus({"items": [_focus_item()]}, [_full()])
+
+    assert validated["items"][0]["bias_conflict"] is False
+    assert problems == ()
+
+
+def test_focus_item_extra_lines_adds_direction_conflict_line() -> None:
+    """`bias_conflict=True` → 多一行提示；False / 缺省 → 不多行。"""
+    lines = an.focus_item_extra_lines({"bias": "SHORT", "bias_conflict": True})
+
+    assert lines[-1] == an.BIAS_CONFLICT_LINE
+    assert an.focus_item_extra_lines({"bias": "SHORT", "bias_conflict": False}) == [
+        f"- 方向倾斜：SHORT（依据：{an.DASH}）"
+    ]
+
+
+# ------------------------------------------- 卡 9-64：AI 按资产类分流（prompt + 对账）
+
+
+@pytest.mark.parametrize(
+    ("asset", "needle"),
+    [
+        ("crypto", "① 当前清算集群/热图"),
+        ("commodity", "① 交易所仓单 / 库存"),
+        ("metal", "① CFTC 持仓与 ETF 流向"),
+        ("us", "① 财报 / 评级 / 指引"),
+        ("weird", "按该品种的 asset 选口径"),
+    ],
+)
+def test_network_requirement_by_asset(asset: str, needle: str) -> None:
+    """卡 9-64：联网核对口径按资产类分流；未知资产类 → 混合口径（不猜）。"""
+    assert needle in an.network_requirement(asset)
+
+
+def test_network_requirement_crypto_text_unchanged() -> None:
+    """crypto 文案逐字保持 9-59 原样。"""
+    assert an.network_requirement("crypto") == an.NETWORK_REQUIREMENT_CRYPTO
+    assert "② 资金费率方向与拥挤度" in an.NETWORK_REQUIREMENT_CRYPTO
+
+
+def test_batch_prompt_single_asset_uses_that_requirement() -> None:
+    messages = an.build_focus_batch_prompt([_bars_only("RB")])
+
+    assert an.NETWORK_REQUIREMENT_COMMODITY in messages[1]["content"]
+
+
+def test_batch_prompt_mixed_assets_uses_mixed_requirement() -> None:
+    messages = an.build_focus_batch_prompt([_full("NVDA"), _bars_only("RB")])
+
+    assert "按该品种的 asset 选口径" in messages[1]["content"]
+
+
+COMMODITY_SEAT = -6900.0
+COMMODITY_WARRANT = 120000.0
+METAL_CFTC = 170000.0
+
+
+def _asset_packet(asset: str, *, cftc: float | None = METAL_CFTC) -> dict[str, object]:
+    """带商品 / 金属 L4 事实的 packet（席位 / CFTC / 仓单）。"""
+    packet = _full("RB", asset)
+    packet["ten_layer"] = {
+        **_ten(),
+        "flow": {
+            "seat_net_long_change": COMMODITY_SEAT,
+            "cftc_net_long": cftc,
+        },
+        "inventory": {
+            "date": "2026-12-26",
+            "warrant": COMMODITY_WARRANT,
+            "change": -500.0,
+            "days": 9,
+        },
+    }
+    return packet
+
+
+@pytest.mark.parametrize(
+    ("title", "asset", "status"),
+    [
+        ("席位净多变化 -6900 手", "commodity", an.CHECK_MATCH),
+        ("席位净多 -2000 手（多头减仓）", "commodity", an.CHECK_CONFLICT),
+        ("CFTC 净多 170000 手", "metal", an.CHECK_MATCH),
+        ("CFTC 净多 90000 手", "metal", an.CHECK_CONFLICT),
+        ("仓单 12 万吨", "commodity", an.CHECK_MATCH),
+        ("仓单 30 万吨", "commodity", an.CHECK_CONFLICT),
+    ],
+)
+def test_asset_specific_cross_check(title: str, asset: str, status: str) -> None:
+    """卡 9-64：商品 / 金属口径的断言（席位净多 / CFTC 净多 / 仓单）能与程序事实对上账。"""
+    checks = an.cross_check_evidence(_evidence_item(title), _asset_packet(asset))
+
+    assert [check["status"] for check in checks] == [status]
+
+
+def test_asset_specific_cross_check_unverified_without_program_value() -> None:
+    """程序没有对应字段（如商品行没有 CFTC）→ unverified，不猜。"""
+    checks = an.cross_check_evidence(
+        _evidence_item("CFTC 净多 170000 手"), _asset_packet("commodity", cftc=None)
+    )
+
+    assert checks == [
+        {
+            "claim": "CFTC 净多 170000",
+            "status": an.CHECK_UNVERIFIED,
+            "detail": "程序无 cftc_net_long",
+        }
+    ]
+
+
+def test_asset_specific_rules_are_skipped_for_crypto() -> None:
+    """`asset=crypto` 不跑商品 / 金属口径的规则（D1 按资产类分流）。"""
+    packet = _asset_packet("crypto")
+
+    checks = an.cross_check_evidence(_evidence_item("席位净多变化 -6900 手"), packet)
+
+    assert checks == []

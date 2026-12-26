@@ -3,19 +3,23 @@
 from __future__ import annotations
 
 import json
+import logging
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from scripts import watchlist_report as w
+from structure_sentinel.models.analysis import InventoryEvidence
 from structure_sentinel.models.contracts import Bar, EventWindow, MacroState
 from structure_sentinel.models.market import FragilityInput, FundingFlowSnapshot
 from structure_sentinel.services import DataSourceError
 from structure_sentinel.services.adapters import available_instruments
+from structure_sentinel.services.sources.eastmoney_inventory import InventoryPoint
 from structure_sentinel.services.universe import DEFAULT_UNIVERSE
 
 NOW = datetime(2026, 12, 20, 3, 26, 0, tzinfo=timezone.utc)
@@ -58,6 +62,17 @@ def _swing_ok(asset_class: str, symbol: str, bars: int) -> tuple[str, ...]:
 
 def _decide_fail(instrument: str) -> w.DecisionOutcome:
     return w.DecisionOutcome(error="DataSourceError: down")
+
+
+def _no_inventory(symbol: str) -> None:
+    """卡 9-66：单测默认不取库存（不发网络请求）。"""
+    return
+
+
+def _main(argv: Sequence[str] | None = None, /, **kwargs: Any) -> int:
+    """包一层 `w.main`：默认注入「不取库存」sink（其余参数原样透传）。"""
+    kwargs.setdefault("inventory", _no_inventory)
+    return w.main(argv, **kwargs)
 
 
 def _swing_fail(asset_class: str, symbol: str, bars: int) -> tuple[str, ...]:
@@ -141,7 +156,7 @@ def test_main_default_covers_universe_and_prints_markdown(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """卡 9-50：缺省范围 = 池 + 金属 52 个（不是注册表 90）；卡 9-48 又并入原油 → 53 个。"""
-    code = w.main([], decide=_decide_ok, swing=_swing_ok, clock=lambda: NOW, env={})
+    code = _main([], decide=_decide_ok, swing=_swing_ok, clock=lambda: NOW, env={})
     out = capsys.readouterr().out
     assert code == w.EXIT_OK
     assert out.startswith(f"# {TITLE}\n")
@@ -153,7 +168,7 @@ def test_main_default_covers_universe_and_prints_markdown(
 
 def test_main_all_covers_full_registry(capsys: pytest.CaptureFixture[str]) -> None:
     """`--all` 仍能跑注册表全集（9-36 那 90 个没被删，只是不再是默认）。"""
-    code = w.main(
+    code = _main(
         ["--all"], decide=_decide_ok, swing=_swing_ok, clock=lambda: NOW, env={}
     )
     out = capsys.readouterr().out
@@ -167,7 +182,7 @@ def test_main_writes_markdown_and_json_files(
 ) -> None:
     md = tmp_path / "out" / "daily.md"
     js = tmp_path / "out" / "daily.json"
-    code = w.main(
+    code = _main(
         ["--out", str(md), "--out-json", str(js)],
         decide=_decide_ok,
         swing=_swing_ok,
@@ -186,7 +201,7 @@ def test_main_out_json_only_does_not_print(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     js = tmp_path / "daily.json"
-    code = w.main(
+    code = _main(
         ["--out-json", str(js)],
         decide=_decide_ok,
         swing=_swing_ok,
@@ -199,7 +214,7 @@ def test_main_out_json_only_does_not_print(
 
 
 def test_main_instruments_subset(capsys: pytest.CaptureFixture[str]) -> None:
-    code = w.main(
+    code = _main(
         ["--instruments", "nvda,rebar"],
         decide=_decide_ok,
         swing=_swing_ok,
@@ -224,7 +239,7 @@ def test_main_instruments_subset(capsys: pytest.CaptureFixture[str]) -> None:
 def test_main_rejects_bad_input(
     argv: list[str], message: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    code = w.main(argv, decide=_decide_ok, swing=_swing_ok, clock=lambda: NOW, env={})
+    code = _main(argv, decide=_decide_ok, swing=_swing_ok, clock=lambda: NOW, env={})
     captured = capsys.readouterr()
     assert code == w.EXIT_INPUT_ERROR
     assert message in captured.err
@@ -232,7 +247,7 @@ def test_main_rejects_bad_input(
 
 
 def test_main_all_failed_returns_exit_1(capsys: pytest.CaptureFixture[str]) -> None:
-    code = w.main(
+    code = _main(
         ["--instruments", "nvda,msft"],
         decide=_decide_fail,
         swing=_swing_ok,
@@ -253,7 +268,7 @@ def test_main_uses_env_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
         return _decide_ok
 
     monkeypatch.setattr(w, "build_decider", fake_build)
-    code = w.main(
+    code = _main(
         ["--instruments", "btc"],
         clock=lambda: NOW,
         env={w.COINGLASS_KEY_ENV: "secret-key"},
@@ -267,7 +282,7 @@ def test_main_uses_sys_argv_when_argv_missing(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(sys, "argv", ["watchlist_report.py", "--instruments", "msft"])
-    code = w.main(None, decide=_decide_ok, swing=_swing_ok, clock=lambda: NOW, env={})
+    code = _main(None, decide=_decide_ok, swing=_swing_ok, clock=lambda: NOW, env={})
     assert code == w.EXIT_OK
     assert "#### msft（US_STOCK · MSFT）" in capsys.readouterr().out
 
@@ -293,7 +308,7 @@ def test_main_workers_keeps_registry_order(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """卡 9-36 阶段 D：并发（``--workers 3``）与串行输出逐字相同（顺序不漂）。"""
-    code = w.main(
+    code = _main(
         ["--workers", "1"],
         decide=_decide_ok,
         swing=_swing_ok,
@@ -301,7 +316,7 @@ def test_main_workers_keeps_registry_order(
         env={},
     )
     serial = capsys.readouterr().out
-    code_many = w.main(
+    code_many = _main(
         ["--instruments", "nvda,rebar,btc", "--workers", "3"],
         decide=_decide_ok,
         swing=_swing_ok,
@@ -309,7 +324,7 @@ def test_main_workers_keeps_registry_order(
         env={},
     )
     concurrent = capsys.readouterr().out
-    code_single = w.main(
+    code_single = _main(
         ["--instruments", "nvda,rebar,btc", "--workers", "1"],
         decide=_decide_ok,
         swing=_swing_ok,
@@ -323,7 +338,7 @@ def test_main_workers_keeps_registry_order(
 
 
 def test_main_rejects_bad_workers(capsys: pytest.CaptureFixture[str]) -> None:
-    code = w.main(
+    code = _main(
         ["--workers", "0"],
         decide=_decide_ok,
         swing=_swing_ok,
@@ -524,3 +539,258 @@ def test_proxy_decider_keeps_gaps_when_free_sources_fail(
     assert "capital(L4 未生效)" in outcome.notes
     assert NOTE_L0_MISSING in outcome.notes
     assert NOTE_L10_MISSING in outcome.notes
+
+
+# --------------------------------------------------------- 卡 9-61：本地清算流聚合接线
+
+LIQ_EVENTS = 2
+HOUR_MS = 3_600_000
+LIQ_SHORT_USD = 200.0
+LIQ_EVIDENCE = w.LiquidationEvidence(
+    events=LIQ_EVENTS, long_usd=100.0, short_usd=300.0, short_share=0.75
+)
+
+
+def test_build_row_carries_liquidations() -> None:
+    row = w.build_row(
+        "btc", decide=_decide_ok, swing=_swing_ok, bars=400, liquidations=LIQ_EVIDENCE
+    )
+
+    assert row.liquidations == LIQ_EVIDENCE
+
+
+def test_collect_passes_liquidations_sink() -> None:
+    """`_collect` 把 sink 结果逐品种交给 `build_row`（单线程 + 并发两路径同结果）。"""
+    for workers in (1, LIQ_EVENTS):
+        rows = w._collect(
+            ("btc", "eth"),
+            decide=_decide_ok,
+            swing=_swing_ok,
+            bars=400,
+            workers=workers,
+            liquidations=lambda symbol: LIQ_EVIDENCE if symbol == "BTCUSDT" else None,
+        )
+
+        assert rows[0].liquidations == LIQ_EVIDENCE
+        assert rows[1].liquidations is None
+
+
+def test_local_liquidations_reads_window(tmp_path: Path) -> None:
+    now_ms = int(NOW.timestamp() * 1000)
+    line = json.dumps(
+        {
+            "ts": now_ms - HOUR_MS,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "price": 100.0,
+            "qty": 2.0,
+        }
+    )
+    (tmp_path / "2026-12-20.jsonl").write_text(line + "\n", encoding="utf-8")
+
+    evidence = w.local_liquidations("BTCUSDT", now=NOW, directory=tmp_path)
+
+    assert evidence is not None
+    assert evidence.events == 1
+    assert evidence.short_usd == LIQ_SHORT_USD
+
+
+def test_local_liquidations_missing_dir_returns_none(tmp_path: Path) -> None:
+    assert (
+        w.local_liquidations("BTCUSDT", now=NOW, directory=tmp_path / "absent") is None
+    )
+
+
+def test_local_liquidations_swallows_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*args: object, **kwargs: object) -> None:
+        raise OSError("disk")
+
+    monkeypatch.setattr(w, "load_window", boom)
+
+    assert w.local_liquidations("BTCUSDT", now=NOW) is None
+
+
+def test_main_accepts_liquidations_injection(tmp_path: Path) -> None:
+    js = tmp_path / "out.json"
+    code = _main(
+        ["--instruments", "btc", "--out-json", str(js)],
+        decide=_decide_ok,
+        swing=_swing_ok,
+        clock=lambda: NOW,
+        env={},
+        liquidations=lambda symbol: LIQ_EVIDENCE,
+    )
+
+    payload = json.loads(js.read_text(encoding="utf-8"))
+    assert code == w.EXIT_OK
+    assert payload["instruments"][0]["liquidations"]["events"] == LIQ_EVENTS
+
+
+# --------------------------------------------------------- 卡 9-66：库存 / 仓单接线
+
+INVENTORY_CODES = {"螺纹钢": "rb"}
+INVENTORY_WARRANT = 119500.0
+INVENTORY_CHANGE = -500.0
+INVENTORY_DAYS = 2
+INJECT_WARRANT = 2.0
+INJECT_CHANGE = -3.0
+INJECT_DAYS = 5
+INVENTORY_POINTS = (
+    InventoryPoint(date="2026-12-24", warrant=120000.0, change=-500.0),
+    InventoryPoint(
+        date="2026-12-25", warrant=INVENTORY_WARRANT, change=INVENTORY_CHANGE
+    ),
+)
+
+
+class _InventoryClient:
+    """假库存客户端：返回给定点（或抛错），并记录调用参数。"""
+
+    def __init__(
+        self,
+        points: tuple[InventoryPoint, ...] = INVENTORY_POINTS,
+        error: Exception | None = None,
+    ) -> None:
+        self._points = points
+        self._error = error
+        self.calls: list[tuple[str, str]] = []
+
+    def fetch_product_codes(self) -> dict[str, str]:
+        if self._error is not None:
+            raise self._error
+        return dict(INVENTORY_CODES)
+
+    def fetch_inventory(
+        self, product: str, *, since: str
+    ) -> tuple[InventoryPoint, ...]:
+        self.calls.append((product, since))
+        if self._error is not None:
+            raise self._error
+        return tuple(self._points)
+
+
+def test_local_inventory_takes_last_point_and_counts_days() -> None:
+    """取最后一个交易日的仓单 / 增减，`days` = 覆盖的交易日数；`since` 按回溯窗口算。"""
+    client = _InventoryClient()
+
+    evidence = w.local_inventory("RB", now=NOW, client=client, codes=INVENTORY_CODES)
+
+    assert evidence == InventoryEvidence(
+        date="2026-12-25",
+        warrant=INVENTORY_WARRANT,
+        change=INVENTORY_CHANGE,
+        days=INVENTORY_DAYS,
+    )
+    assert client.calls == [("rb", "2026-11-20")]
+
+
+def test_local_inventory_failure_warns_and_returns_none(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING, logger="scripts.watchlist_report")
+    client = _InventoryClient(error=DataSourceError("boom"))
+
+    assert (
+        w.local_inventory("RB", now=NOW, client=client, codes=INVENTORY_CODES) is None
+    )
+    assert "库存/仓单不可用" in caplog.text
+
+
+def test_local_inventory_empty_points_returns_none() -> None:
+    client = _InventoryClient(points=())
+
+    assert (
+        w.local_inventory("RB", now=NOW, client=client, codes=INVENTORY_CODES) is None
+    )
+
+
+def test_build_inventory_sink_uses_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = _InventoryClient()
+    monkeypatch.setattr(w, "EastmoneyInventoryClient", lambda transport: client)
+
+    sink = w.build_inventory_sink(now=NOW)
+
+    assert sink("RB") == InventoryEvidence(
+        date="2026-12-25",
+        warrant=INVENTORY_WARRANT,
+        change=INVENTORY_CHANGE,
+        days=INVENTORY_DAYS,
+    )
+
+
+def test_build_inventory_sink_without_codes_returns_none_sink(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING, logger="scripts.watchlist_report")
+    client = _InventoryClient(error=DataSourceError("no codes"))
+    monkeypatch.setattr(w, "EastmoneyInventoryClient", lambda transport: client)
+
+    sink = w.build_inventory_sink(now=NOW)
+
+    assert sink("RB") is None
+    assert "库存品种码表不可用" in caplog.text
+
+
+def test_build_row_carries_inventory() -> None:
+    evidence = InventoryEvidence(
+        date="2026-12-25", warrant=INVENTORY_WARRANT, change=INVENTORY_CHANGE, days=1
+    )
+    row = w.build_row(
+        "rebar", decide=_decide_ok, swing=_swing_ok, bars=400, inventory=evidence
+    )
+
+    assert row.inventory == evidence
+
+
+def test_collect_passes_inventory_sink() -> None:
+    """库存 sink 只喂**商品**行（卡 9-66 D2：币圈 / 美股 / 金属不取库存）。"""
+    evidence = InventoryEvidence(
+        date="2026-12-25", warrant=INVENTORY_WARRANT, change=INVENTORY_CHANGE, days=1
+    )
+    seen: list[str] = []
+
+    def sink(symbol: str) -> InventoryEvidence:
+        seen.append(symbol)
+        return evidence
+
+    for workers in (1, LIQ_EVENTS):
+        seen.clear()
+        rows = w._collect(
+            ("rebar", "btc"),
+            decide=_decide_ok,
+            swing=_swing_ok,
+            bars=400,
+            workers=workers,
+            inventory=sink,
+        )
+
+        assert rows[0].inventory == evidence
+        assert rows[1].inventory is None
+        assert seen == ["RB"]
+
+
+def test_main_accepts_inventory_injection(tmp_path: Path) -> None:
+    js = tmp_path / "out.json"
+    evidence = InventoryEvidence(
+        date="2026-12-25",
+        warrant=INJECT_WARRANT,
+        change=INJECT_CHANGE,
+        days=INJECT_DAYS,
+    )
+    code = _main(
+        ["--instruments", "rebar", "--out-json", str(js)],
+        decide=_decide_ok,
+        swing=_swing_ok,
+        clock=lambda: NOW,
+        env={},
+        inventory=lambda symbol: evidence,
+    )
+
+    payload = json.loads(js.read_text(encoding="utf-8"))
+    assert code == w.EXIT_OK
+    assert payload["instruments"][0]["inventory"] == {
+        "date": "2026-12-25",
+        "warrant": INJECT_WARRANT,
+        "change": INJECT_CHANGE,
+        "days": INJECT_DAYS,
+    }

@@ -14,12 +14,13 @@ from structure_sentinel.services.sources import deepseek as ds
 
 API_KEY = "sk-unit-test"
 TWO = 2
+THREE = 3
 CUSTOM_TEMPERATURE = 0.5
 CUSTOM_MAX_TOKENS = 10
 DEFAULT_ATTEMPTS = 2
 DEFAULT_TIMEOUT_S = 60.0
 DEFAULT_TEMPERATURE = 0.2
-DEFAULT_MAX_TOKENS = 2048
+DEFAULT_MAX_TOKENS = 8192
 
 
 class FakePost:
@@ -45,6 +46,22 @@ def _reply(content: str) -> dict[str, object]:
     return {"choices": [{"message": {"content": content}}]}
 
 
+def _reply_with_evidence(
+    content: str,
+    *,
+    annotations: object = None,
+    tool_search: object = None,
+) -> dict[str, object]:
+    """带联网证据的补全响应（``annotations`` 引用 + ``usage.server_tool_use.tool_search``）。"""
+    message: dict[str, object] = {"content": content}
+    if annotations is not None:
+        message["annotations"] = annotations
+    payload: dict[str, object] = {"choices": [{"message": message}]}
+    if tool_search is not None:
+        payload["usage"] = {"server_tool_use": {"tool_search": tool_search}}
+    return payload
+
+
 def test_chat_posts_expected_url_payload_and_headers() -> None:
     port = FakePost([_reply('{"ok":true}')])
     client = ds.DeepseekClient(API_KEY, port)
@@ -55,10 +72,11 @@ def test_chat_posts_expected_url_payload_and_headers() -> None:
     url, payload, headers = port.calls[0]
     assert url == "https://api.deepseek.com/chat/completions"
     assert payload == {
-        "model": "deepseek-chat",
+        "model": "deepseek-flash",
         "messages": [{"role": "user", "content": "hi"}],
-        "temperature": 0.2,
-        "max_tokens": 2048,
+        "max_tokens": 8192,
+        "thinking": {"type": "enabled"},
+        "tools": [{"type": ds.WEB_SEARCH_TOOL}],
     }
     assert headers == {
         "Authorization": f"Bearer {API_KEY}",
@@ -76,6 +94,8 @@ def test_chat_uses_custom_config() -> None:
         timeout_s=5.0,
         temperature=CUSTOM_TEMPERATURE,
         max_tokens=CUSTOM_MAX_TOKENS,
+        web_search=False,
+        thinking=False,
     )
     client = ds.DeepseekClient(API_KEY, port, config=config)
 
@@ -86,17 +106,22 @@ def test_chat_uses_custom_config() -> None:
     assert payload["model"] == "m-custom"
     assert payload["temperature"] == CUSTOM_TEMPERATURE
     assert payload["max_tokens"] == CUSTOM_MAX_TOKENS
+    assert payload["thinking"] == {"type": "disabled"}
+    assert "tools" not in payload
 
 
 def test_default_config_values() -> None:
     config = ds.DeepseekConfig()
 
     assert config.base_url == "https://api.deepseek.com"
-    assert config.model == "deepseek-chat"
+    assert config.model == "deepseek-flash"
     assert config.attempts == DEFAULT_ATTEMPTS
     assert config.timeout_s == DEFAULT_TIMEOUT_S
     assert config.temperature == DEFAULT_TEMPERATURE
     assert config.max_tokens == DEFAULT_MAX_TOKENS
+    assert config.thinking is True
+    assert config.web_search is True
+    assert config.read_url is False
 
 
 @pytest.mark.parametrize("key", ["", "   "])
@@ -176,6 +201,174 @@ def test_content_shape_errors(payload: dict[str, object], detail: str) -> None:
 
 def _mock_client(handler: Any) -> httpx.Client:
     return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+# ---------------------------------------------------- 卡 9-59：web tools / citations
+
+
+def test_web_search_payload_declares_tool_and_omits_temperature() -> None:
+    port = FakePost([_reply("ok")])
+
+    reply = ds.DeepseekClient(API_KEY, port).chat_with_evidence(
+        [{"role": "user", "content": "x"}]
+    )
+
+    assert reply.content == "ok"
+    _url, payload, _headers = port.calls[0]
+    assert payload["model"] == "deepseek-flash"
+    assert payload["tools"] == [{"type": ds.WEB_SEARCH_TOOL}]
+    assert payload["thinking"] == {"type": "enabled"}
+    assert "temperature" not in payload
+
+
+def test_web_search_disabled_keeps_temperature_and_no_tools() -> None:
+    port = FakePost([_reply("ok")])
+    config = ds.DeepseekConfig(web_search=False)
+
+    ds.DeepseekClient(API_KEY, port, config=config).chat(
+        [{"role": "user", "content": "x"}]
+    )
+
+    _url, payload, _headers = port.calls[0]
+    assert "tools" not in payload
+    assert payload["temperature"] == ds.DEFAULT_TEMPERATURE
+
+
+def test_read_url_tool_declared_when_enabled() -> None:
+    port = FakePost([_reply("ok")])
+    config = ds.DeepseekConfig(web_search=False, read_url=True)
+
+    ds.DeepseekClient(API_KEY, port, config=config).chat(
+        [{"role": "user", "content": "x"}]
+    )
+
+    _url, payload, _headers = port.calls[0]
+    assert payload["tools"] == [{"type": ds.READ_URL_TOOL}]
+    assert "temperature" not in payload
+
+
+def test_thinking_flag_controls_payload() -> None:
+    port = FakePost([_reply("ok")])
+    config = ds.DeepseekConfig(thinking=False)
+
+    ds.DeepseekClient(API_KEY, port, config=config).chat(
+        [{"role": "user", "content": "x"}]
+    )
+
+    _url, payload, _headers = port.calls[0]
+    assert payload["thinking"] == {"type": "disabled"}
+
+
+def test_annotations_become_citations() -> None:
+    port = FakePost(
+        [
+            _reply_with_evidence(
+                "ok",
+                annotations=[
+                    {"url": " https://a.test/x ", "title": " A ", "cited_text": " q "},
+                    {"url": "https://a.test/x", "title": "dup"},
+                    {"title": "no-url"},
+                    "bad",
+                    {"url": "https://b.test/y", "title": 5, "cited_text": None},
+                ],
+                tool_search=3,
+            )
+        ]
+    )
+
+    reply = ds.DeepseekClient(API_KEY, port).chat_with_evidence(
+        [{"role": "user", "content": "x"}]
+    )
+
+    assert reply.searches == THREE
+    assert reply.citations == (
+        ds.Citation(url="https://a.test/x", title="A", quoted="q"),
+        ds.Citation(url="https://b.test/y", title="", quoted=""),
+    )
+
+
+def test_nested_url_citation_annotations_are_parsed() -> None:
+    """官方 2026-12 实测形状：``{type: url_citation, url_citation: {url, title, …}}`` 也能解析。"""
+    port = FakePost(
+        [
+            _reply_with_evidence(
+                "ok",
+                annotations=[
+                    {
+                        "type": "url_citation",
+                        "url_citation": {
+                            "url": "https://c.test/liq",
+                            "title": "清算地图",
+                            "start_index": 0,
+                            "end_index": 10,
+                        },
+                    }
+                ],
+                tool_search=2,
+            )
+        ]
+    )
+
+    reply = ds.DeepseekClient(API_KEY, port).chat_with_evidence(
+        [{"role": "user", "content": "x"}]
+    )
+
+    assert reply.citations == (
+        ds.Citation(url="https://c.test/liq", title="清算地图", quoted=""),
+    )
+    assert reply.searches == TWO
+
+
+def test_chat_returns_text() -> None:
+    port = FakePost(
+        [
+            _reply_with_evidence(
+                "正文",
+                annotations=[{"url": "https://a.test"}],
+                tool_search=1,
+            )
+        ]
+    )
+
+    assert (
+        ds.DeepseekClient(API_KEY, port).chat([{"role": "user", "content": "x"}])
+        == "正文"
+    )
+
+
+@pytest.mark.parametrize("annotations", ["x", {"url": "https://a.test"}, 5, None])
+def test_missing_annotations_yields_no_citations(annotations: object) -> None:
+    payload: dict[str, object] = {
+        "choices": [{"message": {"content": "ok", "annotations": annotations}}]
+    }
+    reply = ds.DeepseekClient(API_KEY, FakePost([payload])).chat_with_evidence(
+        [{"role": "user", "content": "x"}]
+    )
+
+    assert reply.citations == ()
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        None,
+        "x",
+        {},
+        {"server_tool_use": []},
+        {"server_tool_use": {"tool_search": True}},
+        {"server_tool_use": {"tool_search": -1}},
+        {"server_tool_use": {"tool_search": "3"}},
+    ],
+)
+def test_missing_usage_yields_zero_searches(usage: object) -> None:
+    payload = _reply("ok")
+    if usage is not None:
+        payload["usage"] = usage
+    reply = ds.DeepseekClient(API_KEY, FakePost([payload])).chat_with_evidence(
+        [{"role": "user", "content": "x"}]
+    )
+
+    assert reply.searches == 0
 
 
 def test_httpx_transport_posts_json_and_returns_object() -> None:

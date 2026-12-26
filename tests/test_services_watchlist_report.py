@@ -7,6 +7,12 @@ from dataclasses import replace
 
 import pytest
 
+from structure_sentinel.models.analysis import (
+    FlowEvidence,
+    FragilityEvidence,
+    InventoryEvidence,
+    LiquidationEvidence,
+)
 from structure_sentinel.services import watchlist_report as wr
 from structure_sentinel.services.daily_report import DISCLAIMER_LINES, ReportMeta
 from structure_sentinel.services.expectancy import SetupModel
@@ -23,6 +29,8 @@ EXPECTED_REWARD_PCT = 10.0
 SIZE = 0.08
 LEVERAGE = 2.0
 CONFIDENCE = 0.72
+ETF_FLOW_USD = 1_000_000.0
+PUT_CALL_RATIO = 0.61
 # 空报告里「（无）」出现次数：TRADE / NEED_CONFIRM / WAIT 三个空档 + 空的「其余」
 EMPTY_MARKERS = 4
 
@@ -311,6 +319,10 @@ def test_render_json_round_trip() -> None:
         "error": None,
         "reasoning": {},
         "model": None,
+        "flow": None,
+        "fragility": None,
+        "liquidations": None,
+        "inventory": None,
     }
     assert payload["instruments"][1]["tier"] == "NO_TRADE"
     assert payload["instruments"][2]["tier"] == "ERROR"
@@ -479,3 +491,117 @@ def test_non_error_rows_keep_gap_based_rating() -> None:
     assert wr.signal_credibility(
         replace(ERROR_ROW, error=None, decision="NO_TRADE")
     ).rating == (wr.RATING_HIGH)
+
+
+# ------------------------------------------- 卡 9-59：flow / fragility 证据进 JSON
+
+
+def test_flow_and_fragility_evidence_serialize_in_json() -> None:
+    """`flow`（币圈四项 + missing）与 `fragility`（三分位 + assessed）按字段进 JSON；缺 → null。"""
+    row = replace(
+        _trade_row(),
+        flow=FlowEvidence(
+            funding_rate=0.0001,
+            open_interest_change_pct=1.5,
+            long_short_ratio=2.0,
+            taker_buy_sell_ratio=1.2,
+            missing=("long_short_ratio",),
+        ),
+        fragility=FragilityEvidence(
+            compression_percentile=10.0,
+            crowding_percentile=92.0,
+            deviation_percentile=97.0,
+            assessed=True,
+        ),
+    )
+
+    payload = json.loads(wr.render_json(_report((row,))))
+
+    first = payload["instruments"][0]
+    assert first["flow"] == {
+        "funding_rate": 0.0001,
+        "open_interest_change_pct": 1.5,
+        "long_short_ratio": 2.0,
+        "taker_buy_sell_ratio": 1.2,
+        "etf_flow": None,
+        "put_call_ratio": None,
+        "gex_flip_level": None,
+        "roll_yield": None,
+        "term_structure": None,
+        "seat_net_long_change": None,
+        "seat_consensus": None,
+        "net_buy_ratio": None,
+        "volume_change_pct": None,
+        "cftc_net_long": None,
+        "etf_gold_flow": None,
+        "missing": ["long_short_ratio"],
+    }
+    assert first["fragility"] == {
+        "compression_percentile": 10.0,
+        "crowding_percentile": 92.0,
+        "deviation_percentile": 97.0,
+        "assessed": True,
+    }
+
+
+def test_capital_flow_evidence_serializes_into_flow() -> None:
+    """卡 9-60：非加密的 `flow` 装 capital 三项（ETF / Put-Call / GEX flip）+ missing。"""
+    row = replace(
+        _trade_row(),
+        flow=FlowEvidence(
+            etf_flow=ETF_FLOW_USD,
+            put_call_ratio=PUT_CALL_RATIO,
+            missing=("gex_flip_level",),
+        ),
+    )
+
+    payload = json.loads(wr.render_json(_report((row,))))
+
+    first = payload["instruments"][0]
+    assert first["flow"]["etf_flow"] == ETF_FLOW_USD
+    assert first["flow"]["put_call_ratio"] == PUT_CALL_RATIO
+    assert first["flow"]["gex_flip_level"] is None
+    assert first["flow"]["missing"] == ["gex_flip_level"]
+
+
+def test_liquidations_evidence_serializes_in_json() -> None:
+    """卡 9-61：`liquidations` 按字段进 JSON（采样统计）；缺 → null。"""
+    row = replace(
+        _trade_row(),
+        liquidations=LiquidationEvidence(
+            events=12,
+            long_usd=300.0,
+            short_usd=900.0,
+            short_share=0.75,
+        ),
+    )
+
+    payload = json.loads(wr.render_json(_report((row,))))
+
+    assert payload["instruments"][0]["liquidations"] == {
+        "events": 12,
+        "long_usd": 300.0,
+        "short_usd": 900.0,
+        "short_share": 0.75,
+        "window_hours": 24.0,
+        "sampled": True,
+    }
+
+
+def test_inventory_evidence_serializes_in_json() -> None:
+    """卡 9-66：`inventory` 按字段进 JSON（日期 / 仓单量 / 增减 / 覆盖天数）；缺 → null。"""
+    row = replace(
+        _trade_row(),
+        inventory=InventoryEvidence(
+            date="2026-12-26", warrant=123456.0, change=-789.0, days=9
+        ),
+    )
+
+    payload = json.loads(wr.render_json(_report((row,))))
+
+    assert payload["instruments"][0]["inventory"] == {
+        "date": "2026-12-26",
+        "warrant": 123456.0,
+        "change": -789.0,
+        "days": 9,
+    }
