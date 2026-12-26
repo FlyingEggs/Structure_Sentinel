@@ -968,8 +968,8 @@ def test_focus_prompt_golden() -> None:
         "bias_basis（数组 ≤3 条：引用上面字段或层标签，如 layer_3_fuel=down_side_heavy）、\n"
         "trigger_structure（≤60 字：结构确认，如「放量跌破 X 后回抽不过 Y」；没有给空字符串）、"
         "suggested_tier（TRADE / NEED_CONFIRM / WAIT / NO_TRADE 或空字符串；建议档位，不是程序判定）、\n"
-        "联网要求：对每个重点品种**先用联网搜索**核对上面没有的三件事——① 当前清算集群/热图（强平密集价位）、"
-        "② 资金费率方向与拥挤度、③ 最近 24h 重大消息；**查不到就把该条 evidence 留空、不要编数字**；\n"
+        "联网要求：对每个重点品种**先用联网搜索**核对上面没有的三件事——① 财报 / 评级 / 指引、"
+        "② 期权隐含波动与 Put-Call、③ 最近 24h 重大消息；**查不到就把该条 evidence 留空、不要编数字**；\n"
         'evidence（数组：[{"url":"https://…","title":"…"}]：只放你实际检索到的 http(s) 来源；没有给空数组）。\n'
         '只输出 JSON：{"items":[{"symbol":"…","verdict":"…","thesis":"…","trigger":"…",'
         '"invalidation":"…","levels":{"entry":"","stop":"","target":""},'
@@ -1482,8 +1482,9 @@ def test_focus_batch_prompt_golden() -> None:
         "bias_basis（数组 ≤3 条：引用上面字段或层标签，如 layer_3_fuel=down_side_heavy）、\n"
         "trigger_structure（≤60 字：结构确认，如「放量跌破 X 后回抽不过 Y」；没有给空字符串）、"
         "suggested_tier（TRADE / NEED_CONFIRM / WAIT / NO_TRADE 或空字符串；建议档位，不是程序判定）、\n"
-        "联网要求：对每个重点品种**先用联网搜索**核对上面没有的三件事——① 当前清算集群/热图（强平密集价位）、"
-        "② 资金费率方向与拥挤度、③ 最近 24h 重大消息；**查不到就把该条 evidence 留空、不要编数字**；\n"
+        "联网要求：对每个重点品种**先用联网搜索**核对上面没有的三件事——① 交易所仓单 / 库存（含增减）、"
+        "② 现货基差 / 月差 / 期限结构（contango / backwardation）、③ 最近 24h 政策 / 供需 / 开工消息；"
+        "**查不到就把该条 evidence 留空、不要编数字**；\n"
         'evidence（数组：[{"url":"https://…","title":"…"}]：只放你实际检索到的 http(s) 来源；没有给空数组）。\n'
         '只输出 JSON：{"items":[{"symbol":"…","verdict":"…","thesis":"…","trigger":"…",'
         '"invalidation":"…","levels":{"entry":"","stop":"","target":""},'
@@ -2222,3 +2223,105 @@ def test_focus_item_extra_lines_adds_direction_conflict_line() -> None:
     assert an.focus_item_extra_lines({"bias": "SHORT", "bias_conflict": False}) == [
         f"- 方向倾斜：SHORT（依据：{an.DASH}）"
     ]
+
+
+# ------------------------------------------- 卡 9-64：AI 按资产类分流（prompt + 对账）
+
+
+@pytest.mark.parametrize(
+    ("asset", "needle"),
+    [
+        ("crypto", "① 当前清算集群/热图"),
+        ("commodity", "① 交易所仓单 / 库存"),
+        ("metal", "① CFTC 持仓与 ETF 流向"),
+        ("us", "① 财报 / 评级 / 指引"),
+        ("weird", "按该品种的 asset 选口径"),
+    ],
+)
+def test_network_requirement_by_asset(asset: str, needle: str) -> None:
+    """卡 9-64：联网核对口径按资产类分流；未知资产类 → 混合口径（不猜）。"""
+    assert needle in an.network_requirement(asset)
+
+
+def test_network_requirement_crypto_text_unchanged() -> None:
+    """crypto 文案逐字保持 9-59 原样。"""
+    assert an.network_requirement("crypto") == an.NETWORK_REQUIREMENT_CRYPTO
+    assert "② 资金费率方向与拥挤度" in an.NETWORK_REQUIREMENT_CRYPTO
+
+
+def test_batch_prompt_single_asset_uses_that_requirement() -> None:
+    messages = an.build_focus_batch_prompt([_bars_only("RB")])
+
+    assert an.NETWORK_REQUIREMENT_COMMODITY in messages[1]["content"]
+
+
+def test_batch_prompt_mixed_assets_uses_mixed_requirement() -> None:
+    messages = an.build_focus_batch_prompt([_full("NVDA"), _bars_only("RB")])
+
+    assert "按该品种的 asset 选口径" in messages[1]["content"]
+
+
+COMMODITY_SEAT = -6900.0
+COMMODITY_WARRANT = 120000.0
+METAL_CFTC = 170000.0
+
+
+def _asset_packet(asset: str, *, cftc: float | None = METAL_CFTC) -> dict[str, object]:
+    """带商品 / 金属 L4 事实的 packet（席位 / CFTC / 仓单）。"""
+    packet = _full("RB", asset)
+    packet["ten_layer"] = {
+        **_ten(),
+        "flow": {
+            "seat_net_long_change": COMMODITY_SEAT,
+            "cftc_net_long": cftc,
+        },
+        "inventory": {
+            "date": "2026-12-26",
+            "warrant": COMMODITY_WARRANT,
+            "change": -500.0,
+            "days": 9,
+        },
+    }
+    return packet
+
+
+@pytest.mark.parametrize(
+    ("title", "asset", "status"),
+    [
+        ("席位净多变化 -6900 手", "commodity", an.CHECK_MATCH),
+        ("席位净多 -2000 手（多头减仓）", "commodity", an.CHECK_CONFLICT),
+        ("CFTC 净多 170000 手", "metal", an.CHECK_MATCH),
+        ("CFTC 净多 90000 手", "metal", an.CHECK_CONFLICT),
+        ("仓单 12 万吨", "commodity", an.CHECK_MATCH),
+        ("仓单 30 万吨", "commodity", an.CHECK_CONFLICT),
+    ],
+)
+def test_asset_specific_cross_check(title: str, asset: str, status: str) -> None:
+    """卡 9-64：商品 / 金属口径的断言（席位净多 / CFTC 净多 / 仓单）能与程序事实对上账。"""
+    checks = an.cross_check_evidence(_evidence_item(title), _asset_packet(asset))
+
+    assert [check["status"] for check in checks] == [status]
+
+
+def test_asset_specific_cross_check_unverified_without_program_value() -> None:
+    """程序没有对应字段（如商品行没有 CFTC）→ unverified，不猜。"""
+    checks = an.cross_check_evidence(
+        _evidence_item("CFTC 净多 170000 手"), _asset_packet("commodity", cftc=None)
+    )
+
+    assert checks == [
+        {
+            "claim": "CFTC 净多 170000",
+            "status": an.CHECK_UNVERIFIED,
+            "detail": "程序无 cftc_net_long",
+        }
+    ]
+
+
+def test_asset_specific_rules_are_skipped_for_crypto() -> None:
+    """`asset=crypto` 不跑商品 / 金属口径的规则（D1 按资产类分流）。"""
+    packet = _asset_packet("crypto")
+
+    checks = an.cross_check_evidence(_evidence_item("席位净多变化 -6900 手"), packet)
+
+    assert checks == []

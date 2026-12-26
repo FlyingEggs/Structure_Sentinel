@@ -65,6 +65,7 @@ STALE_DAYS_OLD = 11
 FUNDING_RATE = 0.0001
 OI_CHANGE_PCT = 1.5
 LIQ_EVENTS = 12
+INVENTORY_WARRANT = 123456.0
 
 
 def _num2(value: object) -> str:
@@ -783,6 +784,28 @@ def test_ten_layer_projects_liquidations() -> None:
     assert cast(dict[str, object], projected["liquidations"])["events"] == LIQ_EVENTS
     assert legacy["liquidations"] is None
     assert "liquidations" in mp.TEN_LAYER_KEYS
+
+
+def test_ten_layer_projects_inventory() -> None:
+    """卡 9-66：`inventory` 进 ten_layer 白名单投影；旧行没有该字段 → None（不猜）。"""
+    row = {
+        **TEN_ROW,
+        "inventory": {
+            "date": "2026-12-26",
+            "warrant": INVENTORY_WARRANT,
+            "change": -789.0,
+            "days": 9,
+        },
+    }
+
+    projected = cast(dict[str, object], mp.packet_ten_layer(row))
+    legacy = cast(dict[str, object], mp.packet_ten_layer(TEN_ROW))
+
+    assert (
+        cast(dict[str, object], projected["inventory"])["warrant"] == INVENTORY_WARRANT
+    )
+    assert legacy["inventory"] is None
+    assert "inventory" in mp.TEN_LAYER_KEYS
 
 
 def test_fragility_evidence_marks_assessed_only_when_all_three_present() -> None:

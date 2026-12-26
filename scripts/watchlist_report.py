@@ -24,8 +24,9 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Protocol
 
 from structure_sentinel.app import DecisionRequest, run_decision
 from structure_sentinel.engine.pipeline import run_pipeline
@@ -33,9 +34,11 @@ from structure_sentinel.execution.risk_gate import evaluate_gate
 from structure_sentinel.models.analysis import (
     FlowEvidence,
     FragilityEvidence,
+    InventoryEvidence,
     LiquidationEvidence,
     flow_evidence,
     fragility_evidence,
+    inventory_evidence,
 )
 from structure_sentinel.models.contracts import (
     Bar,
@@ -64,6 +67,11 @@ from structure_sentinel.services.liquidation_stats import (
 from structure_sentinel.services.liquidation_stats import load_window
 from structure_sentinel.services.sources.binance import HttpxJsonTransport
 from structure_sentinel.services.sources.coinglass import utc_now
+from structure_sentinel.services.sources.eastmoney_inventory import (
+    EastmoneyInventoryClient,
+    InventoryPoint,
+    resolve_product,
+)
 from structure_sentinel.services.sources.http import HttpTransport, HttpxTransport
 from structure_sentinel.services.sources.sina_futures import SinaFuturesClient
 from structure_sentinel.services.sources.sina_us import SinaUsClient
@@ -95,6 +103,8 @@ ASSET_CLASS_COMMODITY = "COMMODITY"
 DEFAULT_SWING_BARS = 400
 DEFAULT_WORKERS = 4
 CRYPTO_PROXY_BARS = 200
+# 卡 9-66：库存/仓单回溯窗口（日频，取最近 N 日用来算 `days` 与取最后一日）
+INVENTORY_LOOKBACK_DAYS = 30
 SWING_BUFFER = 5
 CRYPTO_BUFFER = 5
 TIMEOUT_S = 30.0
@@ -436,13 +446,59 @@ def _swing_series(
     return ()
 
 
-def build_row(
+class _InventoryPort(Protocol):
+    """库存取数端口（9-25 东财客户端满足；单测用假客户端）。"""
+
+    def fetch_inventory(
+        self, product: str, *, since: str
+    ) -> tuple[InventoryPoint, ...]: ...
+
+
+def local_inventory(
+    symbol: str,
+    *,
+    now: datetime,
+    client: _InventoryPort,
+    codes: Mapping[str, str],
+) -> InventoryEvidence | None:
+    """卡 9-66：最近一个交易日的仓单 / 库存（9-25 东财源）；缺 / 失败 → None + warning。"""
+    since = (now - timedelta(days=INVENTORY_LOOKBACK_DAYS)).date().isoformat()
+    try:
+        code = resolve_product(codes, symbol)
+        points = client.fetch_inventory(code, since=since)
+    except (DataSourceError, SnapshotValidationError, OSError, ValueError) as exc:
+        LOGGER.warning("库存/仓单不可用（%s）：%s", symbol, exc)
+        return None
+    if not points:
+        return None
+    last = points[-1]
+    return inventory_evidence(
+        date=last.date,
+        warrant=last.warrant,
+        change=last.change,
+        days=len(points),
+    )
+
+
+def build_inventory_sink(*, now: datetime) -> Callable[[str], InventoryEvidence | None]:
+    """卡 9-66：造库存取数 sink（品种码表一轮取 1 次；每品种再来 1 次库存请求）。"""
+    client = EastmoneyInventoryClient(HttpxTransport(timeout_s=TIMEOUT_S))
+    try:
+        codes = client.fetch_product_codes()
+    except (DataSourceError, SnapshotValidationError, OSError, ValueError) as exc:
+        LOGGER.warning("库存品种码表不可用，本轮库存留空：%s", exc)
+        return lambda symbol: None
+    return lambda symbol: local_inventory(symbol, now=now, client=client, codes=codes)
+
+
+def build_row(  # noqa: PLR0913  # reason: 组装入口逐项注入（判定/波段/回看根数/L4 证据），测试逐项替身
     instrument: str,
     *,
     decide: Decider,
     swing: SwingHits,
     bars: int,
     liquidations: LiquidationEvidence | None = None,
+    inventory: InventoryEvidence | None = None,
 ) -> InstrumentRow:
     """组装一只品种的行：判定 → R:R/幅度；波段单独取，失败只让命中为空（不阻断）。"""
     params = get_params(instrument)
@@ -488,6 +544,7 @@ def build_row(
         flow=outcome.flow,
         fragility=outcome.fragility,
         liquidations=liquidations,
+        inventory=inventory,
     )
 
 
@@ -554,35 +611,34 @@ def _collect(  # noqa: PLR0913  # reason: 并发/单线程两路径共用同一�
     bars: int,
     workers: int,
     liquidations: Callable[[str], LiquidationEvidence | None] | None = None,
+    inventory: Callable[[str], InventoryEvidence | None] | None = None,
 ) -> tuple[InstrumentRow, ...]:
     """按注册表顺序跑一遍（卡 9-36 阶段 D：``workers > 1`` 时并发抓取，输出顺序不变）。"""
     sink: Callable[[str], LiquidationEvidence | None] = (
         (lambda name: None) if liquidations is None else liquidations
     )
+    stock: Callable[[str], InventoryEvidence | None] = (
+        (lambda name: None) if inventory is None else inventory
+    )
+
+    def _row(name: str) -> InstrumentRow:
+        """按品种代码（`params.symbol`）喂 L4 / 库存取数（不是品种名）；库存只给商品行（卡 9-66 D2）。"""
+        params = get_params(name)
+        return build_row(
+            name,
+            decide=decide,
+            swing=swing,
+            bars=bars,
+            liquidations=sink(params.symbol),
+            inventory=stock(params.symbol)
+            if params.asset_class == ASSET_CLASS_COMMODITY
+            else None,
+        )
+
     if workers <= 1 or len(names) <= 1:
-        return tuple(
-            build_row(
-                name,
-                decide=decide,
-                swing=swing,
-                bars=bars,
-                liquidations=sink(name),
-            )
-            for name in names
-        )
+        return tuple(_row(name) for name in names)
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        return tuple(
-            pool.map(
-                lambda name: build_row(
-                    name,
-                    decide=decide,
-                    swing=swing,
-                    bars=bars,
-                    liquidations=sink(name),
-                ),
-                names,
-            )
-        )
+        return tuple(pool.map(_row, names))
 
 
 def _write(path: Path, text: str) -> None:
@@ -598,6 +654,7 @@ def main(  # noqa: PLR0913  # reason: 入口：可注入 decide/swing/clock/env/
     clock: Callable[[], datetime] = utc_now,
     env: Mapping[str, str] = os.environ,
     liquidations: Callable[[str], LiquidationEvidence | None] | None = None,
+    inventory: Callable[[str], InventoryEvidence | None] | None = None,
 ) -> int:
     """遍历品种 → 组装 → 输出；退出码见模块 docstring。"""
     args = _parse(sys.argv[1:] if argv is None else argv)
@@ -629,6 +686,7 @@ def main(  # noqa: PLR0913  # reason: 入口：可注入 decide/swing/clock/env/
         workers=args.workers,
         liquidations=liquidations
         or (lambda symbol: local_liquidations(symbol, now=now)),
+        inventory=inventory or build_inventory_sink(now=now),
     )
     report = WatchlistReport(
         meta=ReportMeta(

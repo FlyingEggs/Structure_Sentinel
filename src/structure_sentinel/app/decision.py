@@ -147,7 +147,9 @@ def run_decision(request: DecisionRequest) -> DecisionView:
         notes=notes,
         reasoning=tuple(executable.reasoning.items()),
         fragility=fragility_evidence(engine_input.fragility),
-        flow=capital_evidence(engine_input.capital),
+        flow=capital_evidence(
+            engine_input.capital, asset_class=adapter.params.asset_class
+        ),
     )
 
 

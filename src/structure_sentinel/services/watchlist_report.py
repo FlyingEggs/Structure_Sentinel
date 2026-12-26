@@ -17,6 +17,7 @@ from dataclasses import asdict, dataclass
 from structure_sentinel.models.analysis import (
     FlowEvidence,
     FragilityEvidence,
+    InventoryEvidence,
     LiquidationEvidence,
 )
 from structure_sentinel.services.daily_report import DISCLAIMER_LINES, ReportMeta
@@ -129,6 +130,8 @@ class InstrumentRow:
     fragility: FragilityEvidence | None = None
     # 卡 9-61：本地清算流窗口统计（9-54 落盘；采样；无数据 → None，不造 0）
     liquidations: LiquidationEvidence | None = None
+    # 卡 9-66：交易所仓单 / 库存（商品供给端；缺 → None，不造 0）
+    inventory: InventoryEvidence | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -379,6 +382,7 @@ def _row_payload(row: InstrumentRow) -> dict[str, object]:
         "liquidations": (
             None if row.liquidations is None else asdict(row.liquidations)
         ),
+        "inventory": None if row.inventory is None else asdict(row.inventory),
         "signal_credibility": _credibility_payload(row),
     }
 

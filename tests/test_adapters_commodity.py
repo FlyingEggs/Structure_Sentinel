@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -304,7 +305,7 @@ def test_zone_flips_when_seats_net_short(
 def test_capital_carries_roll_yield_and_consensus(
     coinglass_payloads: Callable[[str], Mapping[str, Any]],
 ) -> None:
-    """资金面：展期收益为正（BACK）、席位净多差、一致度 BULLISH。"""
+    """资金面：quote 已带期限段时用它（旧契约不变）；席位净多差、一致度 BULLISH。"""
     adapter = _adapter(_Transport(_payloads(coinglass_payloads)))
 
     capital = adapter.fetch_engine_input().capital
@@ -316,6 +317,67 @@ def test_capital_carries_roll_yield_and_consensus(
     assert capital.seat_consensus == "BULLISH"
     assert capital.net_buy_ratio == pytest.approx(0.57)
     assert capital.volume_change_pct == pytest.approx(-12.5)
+
+
+def _payloads_without_term(
+    load: Callable[[str], Mapping[str, Any]],
+) -> dict[str, Mapping[str, Any]]:
+    """把 quote 里的 `term_structure` 段去掉（模拟 9-43 真实源：不给期限结构）。"""
+    payloads = _payloads(load)
+    data = payloads[QUOTE_FRAGMENT]["data"]
+    trimmed = {key: value for key, value in data.items() if key != "term_structure"}
+    return {**payloads, QUOTE_FRAGMENT: {"data": trimmed}}
+
+
+def test_term_signal_fills_when_quote_has_no_term_segment(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """卡 9-65：quote 没给期限段时，用新浪全合约算出的 `roll_yield` / `term_structure`。"""
+    adapter = _adapter(_Transport(_payloads_without_term(coinglass_payloads)))
+
+    capital = adapter.fetch_engine_input().capital
+
+    assert capital is not None
+    assert capital.roll_yield == pytest.approx(math.log(3450.0 / 3400.0) / 5 * 12)
+    assert capital.term_structure == "BACKWARDATION"
+
+
+def test_term_signal_failure_warns_and_leaves_term_none(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """全合约坏数据 → warning + 两个期限字段仍 None（不阻断整行）。"""
+    caplog.set_level(
+        logging.WARNING, logger="structure_sentinel.services.adapters.commodity"
+    )
+    adapter = _adapter(
+        _Transport(_payloads_without_term(coinglass_payloads), contracts="bad")
+    )
+
+    capital = adapter.fetch_engine_input().capital
+
+    assert capital is not None
+    assert capital.roll_yield is None
+    assert capital.term_structure is None
+    assert "全合约不可用" in caplog.text
+
+
+def test_term_signal_skips_unmapped_symbol(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """品种不在 `COMMODITY_TERM_MARKS` → 不发请求，路径 = 无期限结构。"""
+    params = replace(COMMODITY_INSTRUMENTS["rebar"], symbol="ZZ")
+    adapter = CommodityAdapter(
+        params,
+        transport=_Transport(_payloads_without_term(coinglass_payloads)),
+        clock=lambda: FIXED_NOW,
+    )
+
+    capital = adapter.fetch_engine_input().capital
+
+    assert capital is not None
+    assert capital.roll_yield is None
+    assert capital.term_structure is None
 
 
 def test_constraints_carry_exchange_rules(

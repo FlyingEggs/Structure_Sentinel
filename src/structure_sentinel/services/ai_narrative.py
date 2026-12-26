@@ -84,6 +84,12 @@ FUNDING_RE = re.compile(r"资金费率[^0-9+\-]{0,6}([+-]?\d+(?:\.\d+)?)\s*%")
 RATIO_RE = re.compile(r"多空比[^0-9]{0,4}(\d+(?:\.\d+)?)")
 LIQ_SHARE_RE = re.compile(r"(空单|多单)(?:爆仓|清算|强平)占?\s*(\d+(?:\.\d+)?)\s*%")
 PRICE_BAND_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*[–\-~—至]\s*(\d[\d,]*(?:\.\d+)?)")
+# 卡 9-64：商品 / 金属口径的数字断言（席位净多 / CFTC 净多 / 仓单）
+SEAT_RE = re.compile(r"席位净多(?:变化)?[^0-9+\-]{0,4}([+-]?\d+(?:\.\d+)?)")
+CFTC_RE = re.compile(r"CFTC[^0-9]{0,10}净多[^0-9+\-]{0,4}([+-]?\d+(?:\.\d+)?)")
+WARRANT_RE = re.compile(r"仓单[^0-9]{0,6}(\d+(?:\.\d+)?)\s*(万)?")
+ASSET_CAPITAL_ASSETS: tuple[str, ...] = ("commodity", "metal")
+WAN = 10_000.0
 # 卡 9-45：不适做档不进「规则概览表」，只在表尾一行计数（前缀固定，便于机读与金标）
 TIER_ERROR = "ERROR"
 SKIPPED_PREFIX = "已略过"
@@ -374,6 +380,43 @@ def _focus_payload(packet: Mapping[str, object]) -> dict[str, object]:
     }
 
 
+# 卡 9-64：联网核对口径按资产类分流（crypto 文案逐字不变 —— 9-59 金标保绿）
+NETWORK_REQUIREMENT_CRYPTO = (
+    "联网要求：对每个重点品种**先用联网搜索**核对上面没有的三件事——① 当前清算集群/热图（强平密集价位）、"
+    "② 资金费率方向与拥挤度、③ 最近 24h 重大消息；**查不到就把该条 evidence 留空、不要编数字**；"
+)
+NETWORK_REQUIREMENT_COMMODITY = (
+    "联网要求：对每个重点品种**先用联网搜索**核对上面没有的三件事——① 交易所仓单 / 库存（含增减）、"
+    "② 现货基差 / 月差 / 期限结构（contango / backwardation）、③ 最近 24h 政策 / 供需 / 开工消息；"
+    "**查不到就把该条 evidence 留空、不要编数字**；"
+)
+NETWORK_REQUIREMENT_METAL = (
+    "联网要求：对每个重点品种**先用联网搜索**核对上面没有的三件事——① CFTC 持仓与 ETF 流向、"
+    "② 库存 / 基差、③ 最近 24h 重大消息；**查不到就把该条 evidence 留空、不要编数字**；"
+)
+NETWORK_REQUIREMENT_US = (
+    "联网要求：对每个重点品种**先用联网搜索**核对上面没有的三件事——① 财报 / 评级 / 指引、"
+    "② 期权隐含波动与 Put-Call、③ 最近 24h 重大消息；**查不到就把该条 evidence 留空、不要编数字**；"
+)
+NETWORK_REQUIREMENT_MIXED = (
+    "联网要求：对每个重点品种**先用联网搜索**核对上面没有的三件事（按该品种的 asset 选口径："
+    "crypto→清算集群/资金费率/24h 消息；commodity→仓单库存/基差月差/政策；"
+    "metal→CFTC 净多/ETF 流向/库存；us→财报评级/期权波动/24h 消息）；"
+    "**查不到就把该条 evidence 留空、不要编数字**；"
+)
+NETWORK_REQUIREMENTS: dict[str, str] = {
+    "crypto": NETWORK_REQUIREMENT_CRYPTO,
+    "commodity": NETWORK_REQUIREMENT_COMMODITY,
+    "metal": NETWORK_REQUIREMENT_METAL,
+    "us": NETWORK_REQUIREMENT_US,
+}
+
+
+def network_requirement(asset: str) -> str:
+    """卡 9-64：按资产类给联网核对口径（未知资产类 → 混合口径，不猜）。"""
+    return NETWORK_REQUIREMENTS.get(_text(asset).lower(), NETWORK_REQUIREMENT_MIXED)
+
+
 def build_focus_prompt(
     asset: str, packets: Sequence[Mapping[str, object]]
 ) -> list[dict[str, str]]:
@@ -386,14 +429,17 @@ def build_focus_prompt(
             f"（stats、末 {TAIL_ROWS} 根日线、ten_layer 要点、data_gaps）：",
             body,
             "",
-            *_focus_ask_lines(),
+            *_focus_ask_lines(network_requirement(asset)),
         ]
     )
     return _messages(user)
 
 
-def _focus_ask_lines() -> list[str]:
-    """重点层要 AI 输出的字段（卡 9-59 加方向倾斜 / 触发结构 / 建议档位 / 外部证据）。"""
+def _focus_ask_lines(network: str) -> list[str]:
+    """重点层要 AI 输出的字段（卡 9-59 加方向倾斜 / 触发结构 / 建议档位 / 外部证据）。
+
+    卡 9-64：联网核对口径由调用方按资产类传入（`network_requirement(...)`）。
+    """
     return [
         "逐条输出：verdict（" + _verdict_hint() + "）、thesis（≤120 字）、"
         "trigger（≤60 字）、invalidation（≤60 字）、",
@@ -403,8 +449,7 @@ def _focus_ask_lines() -> list[str]:
         "bias_basis（数组 ≤3 条：引用上面字段或层标签，如 layer_3_fuel=down_side_heavy）、",
         "trigger_structure（≤60 字：结构确认，如「放量跌破 X 后回抽不过 Y」；没有给空字符串）、"
         "suggested_tier（TRADE / NEED_CONFIRM / WAIT / NO_TRADE 或空字符串；建议档位，不是程序判定）、",
-        "联网要求：对每个重点品种**先用联网搜索**核对上面没有的三件事——① 当前清算集群/热图（强平密集价位）、"
-        "② 资金费率方向与拥挤度、③ 最近 24h 重大消息；**查不到就把该条 evidence 留空、不要编数字**；",
+        network,
         'evidence（数组：[{"url":"https://…","title":"…"}]：只放你实际检索到的 http(s) 来源；没有给空数组）。',
         '只输出 JSON：{"items":[{"symbol":"…","verdict":"…","thesis":"…","trigger":"…",'
         '"invalidation":"…","levels":{"entry":"","stop":"","target":""},'
@@ -419,13 +464,19 @@ def build_focus_batch_prompt(
     """重点层**合并** prompt（卡 9-34：多个资产类合成 1 次调用；每条自带 asset）。"""
     payload = [_focus_payload(packet) for packet in packets]
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    assets = {_text(packet.get("asset")).lower() for packet in packets}
+    network = (
+        network_requirement(next(iter(assets)))
+        if len(assets) == 1
+        else NETWORK_REQUIREMENT_MIXED
+    )
     user = "\n".join(
         [
             "下面是**重点候选**品种的详细事实（可跨多个资产类；每条自带 asset；"
             f"stats、末 {TAIL_ROWS} 根日线、ten_layer 要点、data_gaps）：",
             body,
             "",
-            *_focus_ask_lines(),
+            *_focus_ask_lines(network),
         ]
     )
     return _messages(user)
@@ -770,18 +821,26 @@ class _CrossFacts:
     long_short_ratio: float | None = None
     short_share: float | None = None
     last_close: float | None = None
+    # 卡 9-64：商品 / 金属口径（席位净多 / CFTC 净多 / 仓单）
+    seat_net_long_change: float | None = None
+    cftc_net_long: float | None = None
+    warrant: float | None = None
 
 
 def _cross_facts(packet: Mapping[str, object]) -> _CrossFacts:
     ten = _mapping(packet.get("ten_layer"))
     flow = _mapping(ten.get("flow"))
     liq = _mapping(ten.get("liquidations"))
+    stock = _mapping(ten.get("inventory"))
     stats = _mapping(_mapping(packet.get("bars")).get("stats"))
     return _CrossFacts(
         funding_rate=_number(flow.get("funding_rate")),
         long_short_ratio=_number(flow.get("long_short_ratio")),
         short_share=_number(liq.get("short_share")),
         last_close=_number(stats.get("last_close")),
+        seat_net_long_change=_number(flow.get("seat_net_long_change")),
+        cftc_net_long=_number(flow.get("cftc_net_long")),
+        warrant=_number(stock.get("warrant")),
     )
 
 
@@ -900,21 +959,86 @@ def _band_checks(text: str, facts: _CrossFacts) -> list[dict[str, str]]:
     return out
 
 
+def _relative_check(
+    claim: str, value: float, program: float | None, *, detail: str
+) -> dict[str, str]:
+    """数值断言 vs 程序值：相对差 ≤10% 算一致；程序没值 → ``unverified``。"""
+    if program is None:
+        return _check(claim, CHECK_UNVERIFIED, detail)
+    scale = abs(program)
+    gap = (
+        abs(value - program) / scale if scale > 0.0 else (0.0 if value == 0.0 else 1.0)
+    )
+    return _check(
+        claim,
+        CHECK_MATCH if gap <= RATIO_TOLERANCE else CHECK_CONFLICT,
+        f"程序 {program:g}（差 {gap:.0%}）",
+    )
+
+
+def _seat_checks(text: str, facts: _CrossFacts) -> list[dict[str, str]]:
+    """商品口径：`席位净多 X 手` vs `flow.seat_net_long_change`。"""
+    return [
+        _relative_check(
+            f"席位净多 {raw}",
+            float(raw),
+            facts.seat_net_long_change,
+            detail="程序无 seat_net_long_change",
+        )
+        for raw in SEAT_RE.findall(text)
+    ]
+
+
+def _cftc_checks(text: str, facts: _CrossFacts) -> list[dict[str, str]]:
+    """金属口径：`CFTC 净多 X 手` vs `flow.cftc_net_long`。"""
+    return [
+        _relative_check(
+            f"CFTC 净多 {raw}",
+            float(raw),
+            facts.cftc_net_long,
+            detail="程序无 cftc_net_long",
+        )
+        for raw in CFTC_RE.findall(text)
+    ]
+
+
+def _warrant_checks(text: str, facts: _CrossFacts) -> list[dict[str, str]]:
+    """商品口径：`仓单 X（万）吨` vs `inventory.warrant`（万 → ×10000）。"""
+    checks: list[dict[str, str]] = []
+    for raw, wan in WARRANT_RE.findall(text):
+        value = float(raw) * (WAN if wan else 1.0)
+        checks.append(
+            _relative_check(
+                f"仓单 {raw}{wan or ''}",
+                value,
+                facts.warrant,
+                detail="程序无 inventory.warrant",
+            )
+        )
+    return checks
+
+
 def cross_check_evidence(
     item: Mapping[str, object], packet: Mapping[str, object]
 ) -> list[dict[str, str]]:
     """卡 9-61：AI 外证里的数字断言 vs packet 事实 → ``match`` / ``conflict`` / ``unverified``。
 
-    启发式（D2）：只比 4 类能解析的断言（资金费率 / 多空比 / 爆仓占比 / 价位带），
+    启发式（D2）：只比能解析的断言（资金费率 / 多空比 / 爆仓占比 / 价位带），
     解析不到就不出条目；最多 ``MAX_EVIDENCE_CHECKS`` 条。**不改 AI 结论、不改判定**。
+    卡 9-64：`asset ∈ {commodity, metal}` 时再加商品 / 金属口径（席位净多 / CFTC 净多 / 仓单）。
     """
     facts = _cross_facts(packet)
+    asset = _text(packet.get("asset")).lower()
     checks: list[dict[str, str]] = []
     for text in _claim_texts(item):
         checks.extend(_funding_checks(text, facts))
         checks.extend(_ratio_checks(text, facts))
         checks.extend(_share_checks(text, facts))
         checks.extend(_band_checks(text, facts))
+        if asset in ASSET_CAPITAL_ASSETS:
+            checks.extend(_seat_checks(text, facts))
+            checks.extend(_cftc_checks(text, facts))
+            checks.extend(_warrant_checks(text, facts))
         if len(checks) >= MAX_EVIDENCE_CHECKS:
             break
     return checks[:MAX_EVIDENCE_CHECKS]
@@ -1445,6 +1569,12 @@ __all__ = [
     "MODE_FOCUS",
     "MODE_FULL",
     "NARRATIVE_NOTES",
+    "NETWORK_REQUIREMENTS",
+    "NETWORK_REQUIREMENT_COMMODITY",
+    "NETWORK_REQUIREMENT_CRYPTO",
+    "NETWORK_REQUIREMENT_METAL",
+    "NETWORK_REQUIREMENT_MIXED",
+    "NETWORK_REQUIREMENT_US",
     "OVERVIEW_BATCH_SIZE",
     "PRICE_KEYS",
     "PROMPT_VERSION",
@@ -1475,6 +1605,7 @@ __all__ = [
     "focus_item_extra_lines",
     "local_day",
     "merge_overview",
+    "network_requirement",
     "parse_call_budget",
     "parse_reply",
     "price_set",

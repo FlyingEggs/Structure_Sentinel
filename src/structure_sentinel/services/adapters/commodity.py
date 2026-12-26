@@ -53,6 +53,7 @@ from structure_sentinel.services.fragility_metrics import (
     compression_percentile,
     deviation_percentile,
 )
+from structure_sentinel.services.roll_yield import TermSignal, term_signal
 from structure_sentinel.services.session_rules import in_trading_hours
 from structure_sentinel.services.sources import DataSourceError
 from structure_sentinel.services.sources.coinglass import utc_now
@@ -62,6 +63,10 @@ from structure_sentinel.services.sources.http import (
     HttpTextTransport,
     HttpTransport,
     HttpxTransport,
+)
+from structure_sentinel.services.sources.sina_contracts import (
+    SinaContractsClient,
+    SinaContractsTransport,
 )
 from structure_sentinel.services.sources.sina_futures import SinaFuturesClient
 from structure_sentinel.services.thresholds import DEFAULT_THRESHOLDS
@@ -146,6 +151,31 @@ CONTRACT_SPECS: dict[str, dict[str, float]] = {
     "iron_ore": {"tick_size": 0.5, "min_order_size": 1.0},  # DCE 铁矿石 I：0.5 元/吨
     "coking_coal": {"tick_size": 0.5, "min_order_size": 1.0},  # DCE 焦煤 JM：0.5 元/吨
     "hog": {"tick_size": 5.0, "min_order_size": 1.0},  # DCE 生猪 LH：5 元/吨
+}
+
+# 卡 9-65：品种 → 新浪全合约 node（mark，`qihuohangqing.js` 的拼音码；2026-12-26 真网逐个核对
+# 「mark → 合约前缀」一致）。期限结构（roll_yield / term_structure）靠它取全合约报价。
+COMMODITY_TERM_MARKS: dict[str, str] = {
+    "RB": "lwg_qh",  # 螺纹钢
+    "M": "dp_qh",  # 豆粕
+    "I": "tks_qh",  # 铁矿石
+    "JM": "jm_qh",  # 焦煤
+    "HC": "rzjb_qh",  # 热轧卷板
+    "CU": "tong_qh",  # 沪铜
+    "AL": "lv_qh",  # 沪铝
+    "TA": "pta_qh",  # PTA
+    "V": "pvc_qh",  # PVC
+    "EG": "yec_qh",  # 乙二醇
+    "SR": "bst_qh",  # 白糖
+    "OI": "czy_qh",  # 菜油
+    "FG": "bl_qh",  # 玻璃
+    "SA": "cj_qh",  # 纯碱
+    "UR": "ns_qh",  # 尿素
+    "CF": "mh_qh",  # 棉花
+    "LH": "lh_qh",  # 生猪
+    "AG": "by_qh",  # 沪银
+    "MA": "zc_qh",  # 甲醇
+    "PP": "jbx_qh",  # 聚丙烯
 }
 
 
@@ -247,7 +277,9 @@ class CommodityAdapter:
                     quote=quote, seats=seats, price=price, params=self._params
                 ),
             ),
-            capital=_capital(quote=quote, seats=seats),
+            capital=_capital(
+                quote=quote, seats=seats, term=self._term_signal(transport)
+            ),
             constraints=self.constraints(),
             quality=_quality(quote=quote, seats=seats),
             bars=bars,
@@ -271,6 +303,22 @@ class CommodityAdapter:
             PriceBar(close=row.close, volume=row.volume, high=row.high, low=row.low)
             for row in rows
         )
+
+    def _term_signal(self, transport: HttpTransport) -> TermSignal | None:
+        """卡 9-65：新浪全合约 → 期限结构（9-24 纯函数）；缺节点 / 取数失败 → None + warning。"""
+        mark = COMMODITY_TERM_MARKS.get(self._params.symbol)
+        if mark is None:
+            return None
+        try:
+            quotes = SinaContractsClient(
+                cast(SinaContractsTransport, transport)
+            ).fetch_contracts(mark)
+        except (DataSourceError, SnapshotValidationError, OSError, ValueError) as exc:
+            _LOGGER.warning(
+                "全合约不可用，期限结构本轮为空（%s）：%s", self._params.symbol, exc
+            )
+            return None
+        return term_signal(quotes)
 
     def session_state(self, now: datetime) -> SessionState:
         """日盘/夜盘可交易；节前夜盘关闭。"""
@@ -458,19 +506,33 @@ def _multiplier(instrument: str) -> float:
         ) from None
 
 
-def _capital(*, quote: Mapping[str, Any], seats: Mapping[str, Any]) -> CapitalFlow:
+def _capital(
+    *,
+    quote: Mapping[str, Any],
+    seats: Mapping[str, Any],
+    term: TermSignal | None = None,
+) -> CapitalFlow:
     """资金面：展期收益/期限结构/席位净多/一致度/主动买盘/放量。
 
-    卡 9-43 方案 A：真实源**不给** `term_structure` ⇒ 整段缺省按 `{}`（`roll_yield=None`、`term_structure=None`）；
-    显式传 `None` 仍按旧口径报错（`_mutated(term=None)` 的用例保持有效）。
+    卡 9-43 方案 A：真实行情源**不给** `term_structure` ⇒ 缺省按 `{}`（`roll_yield=None`、`term_structure=None`）；
+    卡 9-65：quote 的 `term_structure` 段**没给值时**才用 `term`（新浪全合约算出的期限结构）；
+    显式传 `None` 的 quote 段仍按旧口径报错（`_mutated(term=None)` 的用例保持有效）。
     """
     raw_term = quote.get("term_structure", {})
-    term = as_mapping(raw_term, "exchange.term_structure")
+    term_map = as_mapping(raw_term, "exchange.term_structure")
     net_long, net_short, _ = _seat_totals(seats)
     has_seats = bool(seats.get("seats"))
+    quote_roll = optional_number(term_map, "annualized_roll_yield", "exchange")
+    quote_structure = _term_type(term_map)
+    roll_yield: float | None
+    structure: TermStructure | None
+    if term is not None and quote_roll is None and quote_structure is None:
+        roll_yield, structure = term.roll_yield, term.term_structure
+    else:
+        roll_yield, structure = quote_roll, quote_structure
     return CapitalFlow(
-        roll_yield=optional_number(term, "annualized_roll_yield", "exchange"),
-        term_structure=_term_type(term),
+        roll_yield=roll_yield,
+        term_structure=structure,
         seat_net_long_change=(net_long - net_short) if has_seats else None,
         seat_consensus=_consensus(net_long, net_short),
         net_buy_ratio=optional_number(quote, "taker_buy_ratio", "exchange"),

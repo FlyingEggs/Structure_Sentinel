@@ -357,6 +357,54 @@ def test_capital_evidence_lists_missing_and_present_fields() -> None:
     )
 
 
+SEAT_NET_LONG_CHANGE = -6917.0
+CFTC_NET_LONG = 169813.0
+ETF_GOLD_FLOW = -513287988.0
+
+
+def test_capital_evidence_commodity_expected_fields() -> None:
+    """卡 9-63：商品行 `missing` 只列商品六项里真缺的（不再报美股的 `etf_flow`）。"""
+    evidence = capital_evidence(
+        CapitalFlow(
+            seat_net_long_change=SEAT_NET_LONG_CHANGE, seat_consensus="BEARISH"
+        ),
+        asset_class="COMMODITY",
+    )
+
+    assert evidence is not None
+    assert evidence.seat_net_long_change == SEAT_NET_LONG_CHANGE
+    assert evidence.seat_consensus == "BEARISH"
+    assert evidence.missing == (
+        "roll_yield",
+        "term_structure",
+        "net_buy_ratio",
+        "volume_change_pct",
+    )
+    assert evidence.etf_flow is None
+    assert evidence.cftc_net_long is None
+
+
+def test_capital_evidence_metal_expected_fields() -> None:
+    """卡 9-63：金属行按四项（CFTC / ETF 黄金流向 / 主动买盘 / 放量）算 missing。"""
+    evidence = capital_evidence(
+        CapitalFlow(cftc_net_long=CFTC_NET_LONG, etf_gold_flow=ETF_GOLD_FLOW),
+        asset_class="METAL",
+    )
+
+    assert evidence is not None
+    assert evidence.cftc_net_long == CFTC_NET_LONG
+    assert evidence.etf_gold_flow == ETF_GOLD_FLOW
+    assert evidence.missing == ("net_buy_ratio", "volume_change_pct")
+
+
+def test_capital_evidence_unknown_asset_class_falls_back_to_stock_fields() -> None:
+    """资产类未知 / 省略 → 9-60 的三项口径（向后兼容）。"""
+    evidence = capital_evidence(CapitalFlow(put_call_ratio=0.61))
+
+    assert evidence is not None
+    assert evidence.missing == ("etf_flow", "gex_flip_level")
+
+
 def test_run_decision_merges_adapter_source_notes(
     sample_snapshot_path: Path,
     make_trade_plan: Any,

@@ -67,6 +67,7 @@ TEN_LAYER_KEYS: tuple[str, ...] = (
     "flow",
     "fragility",
     "liquidations",
+    "inventory",
 )
 
 PACKET_NOTES: tuple[str, ...] = (

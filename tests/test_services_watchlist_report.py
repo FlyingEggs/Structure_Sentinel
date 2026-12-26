@@ -10,6 +10,7 @@ import pytest
 from structure_sentinel.models.analysis import (
     FlowEvidence,
     FragilityEvidence,
+    InventoryEvidence,
     LiquidationEvidence,
 )
 from structure_sentinel.services import watchlist_report as wr
@@ -321,6 +322,7 @@ def test_render_json_round_trip() -> None:
         "flow": None,
         "fragility": None,
         "liquidations": None,
+        "inventory": None,
     }
     assert payload["instruments"][1]["tier"] == "NO_TRADE"
     assert payload["instruments"][2]["tier"] == "ERROR"
@@ -524,6 +526,14 @@ def test_flow_and_fragility_evidence_serialize_in_json() -> None:
         "etf_flow": None,
         "put_call_ratio": None,
         "gex_flip_level": None,
+        "roll_yield": None,
+        "term_structure": None,
+        "seat_net_long_change": None,
+        "seat_consensus": None,
+        "net_buy_ratio": None,
+        "volume_change_pct": None,
+        "cftc_net_long": None,
+        "etf_gold_flow": None,
         "missing": ["long_short_ratio"],
     }
     assert first["fragility"] == {
@@ -575,4 +585,23 @@ def test_liquidations_evidence_serializes_in_json() -> None:
         "short_share": 0.75,
         "window_hours": 24.0,
         "sampled": True,
+    }
+
+
+def test_inventory_evidence_serializes_in_json() -> None:
+    """卡 9-66：`inventory` 按字段进 JSON（日期 / 仓单量 / 增减 / 覆盖天数）；缺 → null。"""
+    row = replace(
+        _trade_row(),
+        inventory=InventoryEvidence(
+            date="2026-12-26", warrant=123456.0, change=-789.0, days=9
+        ),
+    )
+
+    payload = json.loads(wr.render_json(_report((row,))))
+
+    assert payload["instruments"][0]["inventory"] == {
+        "date": "2026-12-26",
+        "warrant": 123456.0,
+        "change": -789.0,
+        "days": 9,
     }
