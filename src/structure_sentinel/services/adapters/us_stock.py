@@ -64,6 +64,7 @@ from structure_sentinel.services.sources.finra import FinraMirrorClient
 from structure_sentinel.services.sources.fred import FredClient
 from structure_sentinel.services.sources.gex import GexClient
 from structure_sentinel.services.sources.http import (
+    HttpTextTransport,
     HttpTransport,
     HttpValueTransport,
     HttpxTransport,
@@ -130,17 +131,23 @@ US_CONSTRAINTS = TradingConstraints(
 )
 
 
-def us_params(instrument: str, symbol: str) -> InstrumentParams:
+DEFAULT_EXCHANGE = "NASDAQ"
+
+
+def us_params(
+    instrument: str, symbol: str, *, exchange: str = DEFAULT_EXCHANGE
+) -> InstrumentParams:
     """美股参数模板（可被 ``data/instruments/<instrument>.json`` 覆盖）。
 
     卡 8-4：扫描脚本（`scripts/scan_us_market.py`）对「未登记的临时 symbol」复用同一份参数，
     保持与卡 4-5 的 4 个已登记品种完全一致的口径（与 8-2 公开 `spot_params` 同处理）。
+    卡 9-36 阶段 B：``exchange`` 可按池内 ``market`` 码（105→NASDAQ / 106→NYSE / 107→AMEX）指定。
     """
     return InstrumentParams(
         instrument=instrument,
         asset_class="US_STOCK",
         symbol=symbol,
-        exchange="NASDAQ",
+        exchange=exchange,
         timeframe="SWING",
         max_leverage=2.0,
         max_risk_per_trade_pct=0.02,
@@ -153,11 +160,71 @@ def us_params(instrument: str, symbol: str) -> InstrumentParams:
     )
 
 
+def gex_root(symbol: str) -> str:
+    """CBOE 期权链的标的 root（卡 9-36 阶段 B）：``BRK_B`` → ``BRK.B``，其余原样。"""
+    return symbol.replace("_", ".")
+
+
+# 卡 9-36 阶段 B：池内 46 只美股（instrument, symbol, 交易所 = 池 JSON 的 market 码映射）
+US_LISTED: tuple[tuple[str, str, str], ...] = (
+    ("aapl", "AAPL", "NASDAQ"),
+    ("goog", "GOOG", "NASDAQ"),
+    ("amzn", "AMZN", "NASDAQ"),
+    ("spcx", "SPCX", "NASDAQ"),
+    ("ant", "ANT", "NASDAQ"),
+    ("avgo", "AVGO", "NASDAQ"),
+    ("meta", "META", "NASDAQ"),
+    ("tsm", "TSM", "NYSE"),
+    ("lly", "LLY", "NYSE"),
+    ("brk_a", "BRK_A", "NYSE"),
+    ("brk_b", "BRK_B", "NYSE"),
+    ("wmt", "WMT", "NASDAQ"),
+    ("skhy", "SKHY", "NASDAQ"),
+    ("mu", "MU", "NASDAQ"),
+    ("amd", "AMD", "NASDAQ"),
+    ("jpm", "JPM", "NYSE"),
+    ("v", "V", "NYSE"),
+    ("xom", "XOM", "NYSE"),
+    ("jnj", "JNJ", "NYSE"),
+    ("ma", "MA", "NYSE"),
+    ("asml", "ASML", "NASDAQ"),
+    ("csco", "CSCO", "NASDAQ"),
+    ("abbv", "ABBV", "NYSE"),
+    ("pltr", "PLTR", "NASDAQ"),
+    ("cost", "COST", "NASDAQ"),
+    ("panw", "PANW", "NASDAQ"),
+    ("cvx", "CVX", "NYSE"),
+    ("pg", "PG", "NYSE"),
+    ("ko", "KO", "NYSE"),
+    ("orcl", "ORCL", "NYSE"),
+    ("ge", "GE", "NYSE"),
+    ("mrk", "MRK", "NYSE"),
+    ("hd", "HD", "NYSE"),
+    ("bac", "BAC", "NYSE"),
+    ("intc", "INTC", "NASDAQ"),
+    ("unh", "UNH", "NYSE"),
+    ("anet", "ANET", "NYSE"),
+    ("pm", "PM", "NYSE"),
+    ("nvs", "NVS", "NYSE"),
+    ("rtx", "RTX", "NYSE"),
+    ("txn", "TXN", "NASDAQ"),
+    ("shel", "SHEL", "NYSE"),
+    ("azn", "AZN", "NYSE"),
+    ("tmo", "TMO", "NYSE"),
+    ("cat", "CAT", "NYSE"),
+    ("ibm", "IBM", "NYSE"),
+)
+
+
 US_INSTRUMENTS: dict[str, InstrumentParams] = {
     "nvda": us_params("nvda", "NVDA"),
     "msft": us_params("msft", "MSFT"),
     "googl": us_params("googl", "GOOGL"),
     "tsla": us_params("tsla", "TSLA"),
+    **{
+        name: us_params(name, symbol, exchange=exchange)
+        for name, symbol, exchange in US_LISTED
+    },
 }
 
 
@@ -187,7 +254,7 @@ class UsStockAdapter:
     def fetch_engine_input(self) -> EngineInput:
         """拉取 GEX/ETF/日线并装配引擎输入（含 bars 派生 fragility 与 FRED 宏观/事件）。"""
         transport = self._transport or HttpxTransport()
-        gex = GexClient(transport).fetch(self._params.symbol)
+        gex = GexClient(transport).fetch(gex_root(self._params.symbol))
         etf_flow = self._etf_flow(transport)
         bars = self._bars(transport)
         price = _require_number(gex, "price", "gex")
@@ -216,7 +283,9 @@ class UsStockAdapter:
     def _etf_flow(self, transport: HttpTransport) -> float | None:
         """ETF 净流入（卡 8-11 可选降级）：任何 DataSourceError → ``None`` + warning。"""
         try:
-            payload = EtfFlowClient(transport).fetch(self._params.symbol)
+            payload = EtfFlowClient(cast(HttpTextTransport, transport)).fetch(
+                self._params.symbol
+            )
             return _require_number(payload, "net_flow_usd", "etf")
         except DataSourceError as exc:
             _LOGGER.warning("ETF 流向不可用，capital.etf_flow 置 None：%s", exc)

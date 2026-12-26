@@ -372,9 +372,15 @@ def test_crypto_universe_matches_registry() -> None:
     assert len(report.CRYPTO_PAIRS) == CRYPTO_UNIVERSE
 
 
-def test_us_universe_covers_registered_us_instruments() -> None:
-    registered = {params.symbol for params in US_INSTRUMENTS.values()}
-    assert registered <= set(report.US_SYMBOLS)
+def test_us_universe_covers_baseline_us_instruments() -> None:
+    """9-14 日报的美股 universe 是固定小样本（10 只）：仍须覆盖基线 4 只，但**不再**全量覆盖注册表。
+
+    卡 9-36 把注册表扩到 90（美股 50）后，`US_INSTRUMENTS <= US_SYMBOLS` 这条不变式按设计失效
+    （日报 universe 不在 9-36 范围内，见卡 9-36 §8「待补/已知限制」）。
+    """
+    baseline = {"NVDA", "MSFT", "GOOGL", "TSLA"}
+    assert baseline <= set(report.US_SYMBOLS)
+    assert baseline <= {params.symbol for params in US_INSTRUMENTS.values()}
     assert len(report.US_SYMBOLS) == US_UNIVERSE
 
 

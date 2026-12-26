@@ -96,7 +96,7 @@ CBOE 日度 Put/Call 页面 200 但是 JS 页、猜测的 CSV 路径 403；ICI 4
 - [x] 决策 / 面板 / CLI 不回归 <!-- check: uv run pytest tests/test_decision.py tests/test_panel.py tests/test_panel_render.py tests/test_cli.py -q --no-cov -->
 - [x] 适配器 / 回测不回归 <!-- check: uv run pytest tests/test_adapters_us_stock.py tests/test_adapters_metal.py tests/test_adapters_commodity.py tests/test_backtest_inputs.py -q --no-cov -->
 - [x] 阈值 / 依赖零改动（适配器 `us_stock.py` 的改动属前卡 8-11/8-13 且未提交 ⇒ 机读断言收敛为 thresholds + pyproject + uv.lock） <!-- check: git diff --quiet -- src/structure_sentinel/services/thresholds.py pyproject.toml uv.lock -->
-- [x] 注册表仍 18 <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())==18, a()" -->
+- [x] 注册表只增不减（≥18；9-36/9-50 扩池后 91） <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())>=18, a()" -->
 - [x] Lint 0 error <!-- check: uv run ruff check . -->
 - [x] 格式检查通过 <!-- check: uv run ruff format --check . -->
 - [x] 类型检查通过 <!-- check: uv run mypy . -->

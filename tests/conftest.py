@@ -18,6 +18,9 @@ from structure_sentinel.models.market import LiquidationZone, ZoneSide
 from structure_sentinel.services.adapters import btc as btc_adapter
 from structure_sentinel.services.adapters import us_stock as us_stock_adapter
 from structure_sentinel.services.sources import DataSourceError
+from structure_sentinel.services.sources import etf_flow as etf_flow_source
+from structure_sentinel.services.sources import exchange as exchange_source
+from structure_sentinel.services.sources import fred as fred_source
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 FIXED_NOW = datetime(2025, 12, 10, 20, 30, tzinfo=timezone.utc)
@@ -34,6 +37,8 @@ DENY_EXACT: frozenset[str] = frozenset(
         "CIRCLECI",
         "JENKINS_URL",
         "IV_HISTORY_DIR",
+        # 卡 9-46：行情源顺序可由宿主 env 改写 —— 不隔离会让用例看到宿主的主源设置
+        "SENTINEL_EXCHANGE_SOURCE_ORDER",
     }
 )
 DENY_PREFIXES: tuple[str, ...] = ("GITHUB_",)
@@ -52,6 +57,25 @@ def isolated_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in list(os.environ):
         if name in DENY_EXACT or name.startswith(DENY_PREFIXES):
             monkeypatch.delenv(name, raising=False)
+
+
+def _no_sleep(seconds: float) -> None:
+    """退避等待替身：单测不真睡（卡 9-46 D3）。"""
+
+
+@pytest.fixture(autouse=True)
+def isolated_source_health(monkeypatch: pytest.MonkeyPatch) -> None:
+    """卡 9-46：熔断记忆是**进程级**的——每个用例前清空，退避等待打成空操作。
+
+    不清空会让上一个用例攒下的「连续失败」把源熔断掉（后面的用例莫名跳过主源）；
+    不静音等待则 `attempts=3` 的用例每次失败都真睡 0.5+1.5 秒。
+
+    卡 9-49：FRED 的共享 TTL 缓存也是进程级的——同样逐用例清零（否则用例互相命中缓存）。
+    """
+    exchange_source.reset_source_health()
+    fred_source.reset_cache()
+    etf_flow_source.reset_cache()  # 卡 9-48：ETF 流向表也是进程级共享缓存
+    monkeypatch.setattr(exchange_source, "DEFAULT_SLEEPER", _no_sleep)
 
 
 class _OfflineFred:

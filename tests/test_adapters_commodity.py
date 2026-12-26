@@ -24,6 +24,7 @@ from structure_sentinel.services.adapters import adapter_for
 from structure_sentinel.services.adapters import commodity as commodity_module
 from structure_sentinel.services.adapters.commodity import (
     COMMODITY_INSTRUMENTS,
+    COMMODITY_LISTED,
     CommodityAdapter,
     _consensus,
     _term_type,
@@ -34,9 +35,10 @@ from structure_sentinel.services.adapters.commodity import (
 from structure_sentinel.services.sources import DataSourceError
 
 FIXED_NOW = datetime(2026, 1, 6, 2, 0, tzinfo=timezone.utc)
-QUOTE_FRAGMENT = "/futures/quote"
+QUOTE_FRAGMENT = "/api/qt/stock/kline/get"
 SEATS_FRAGMENT = "/futures/seats"
 CONTRACT_MULTIPLIER = 10.0
+COMMODITY_LISTED_COUNT = 18
 PRICE = 3450.0
 NET_LONG = 16000.0
 NET_SHORT = 8000.0
@@ -50,6 +52,113 @@ KLINE_BAND = 10.0
 KLINE_JSONP_PREFIX = "/*<script>location.href='//sina.com';</script>*/\nvar _RB0=("
 FRAGILITY_MAX = 100.0
 SHORT_BARS = 28
+# 卡 9-43：席位走「新浪全合约 → 主力合约 → 持仓页」；这两份替身数据替代旧的 `eastmoney_seats_rb.json`
+POSITIONS_FRAGMENT = "vFutures_Positions_cjcc.php"
+SINA_CONTRACTS: list[dict[str, str]] = [
+    {
+        "symbol": "RB0",
+        "name": "螺纹钢连续",
+        "exchange": "shfe",
+        "trade": "3450.000",
+        "high": "3520.000",
+        "low": "3380.000",
+        "position": "9999999",
+        "volume": "1000000",
+        "tradedate": "2026-01-05",
+    },
+    {
+        "symbol": "RB2610",
+        "name": "螺纹钢2610",
+        "exchange": "shfe",
+        "trade": "3400.000",
+        "high": "3470.000",
+        "low": "3330.000",
+        "position": "500000",
+        "volume": "100000",
+        "tradedate": "2026-01-05",
+    },
+    {
+        "symbol": "RB2605",
+        "name": "螺纹钢2605",
+        "exchange": "shfe",
+        "trade": "3450.000",
+        "high": "3520.000",
+        "low": "3380.000",
+        "position": "1500000",
+        "volume": "300000",
+        "tradedate": "2026-01-05",
+    },
+]
+
+
+def _seat_table(side: str, member: str, change: int) -> str:
+    """拼一张持仓排名表（表头必须含 `名次 / 会员简称 / 侧名 / 比上交易增减`）。"""
+    return (
+        "<table class='listT'><tr>"
+        f"<th>名次</th><th>会员简称</th><th class='number'>{side}</th>"
+        "<th class='number'>比上交易增减</th></tr>"
+        f"<tr><td>1</td><td> {member} </td><td>10000</td><td>{change}</td></tr>"
+        f"<tr><td>合计</td><td>10000</td></tr></table>"
+    )
+
+
+SEATS_HTML = "".join(
+    [
+        "<html><body>",
+        _seat_table("成交量", "东证期货", -8118),
+        _seat_table("多单持仓", "华泰期货", 16000),
+        _seat_table("空单持仓", "东证期货", 8000),
+        "</body></html>",
+    ]
+)
+
+
+def _rows_table(side: str, rows: list[tuple[str, object]]) -> str:
+    """把（会员, 变化量）列表拼成一张表；非数值渲染成 `x` 让解析层报错（用于注入坏数据）。"""
+    body = "".join(
+        f"<tr><td>{index}</td><td> {name} </td><td>10000</td><td>{_cell(change)}</td></tr>"
+        for index, (name, change) in enumerate(rows, start=1)
+    )
+    return (
+        "<table class='listT'><tr>"
+        f"<th>名次</th><th>会员简称</th><th class='number'>{side}</th>"
+        "<th class='number'>比上交易增减</th></tr>"
+        f"{body}<tr><td>合计</td><td>10000</td></tr></table>"
+    )
+
+
+def _cell(change: object) -> str:
+    if isinstance(change, bool) or not isinstance(change, (int, float)):
+        return "x"
+    return str(int(change))
+
+
+def _seats_html_from(payload: Mapping[str, Any]) -> str:
+    """把旧「占位席位载荷」翻译成新浪持仓页 HTML（`_mutated(seats=…)` 的注入继续有效）。"""
+    data = payload.get("data")
+    rows = data.get("seats") if isinstance(data, Mapping) else None
+    items = (
+        [row for row in rows if isinstance(row, Mapping)]
+        if isinstance(rows, list)
+        else []
+    )
+    longs = [
+        (str(row.get("name", f"会员{index}")), row.get("net_long_change"))
+        for index, row in enumerate(items)
+    ]
+    shorts = [
+        (str(row.get("name", f"会员{index}")), row.get("net_short_change"))
+        for index, row in enumerate(items)
+    ]
+    return "".join(
+        [
+            "<html><body>",
+            _seat_table("成交量", "东证期货", -8118),
+            _rows_table("多单持仓", longs),
+            _rows_table("空单持仓", shorts),
+            "</body></html>",
+        ]
+    )
 
 
 def _kline(count: int = KLINE_COUNT, *, symbol: str = "RB0") -> str:
@@ -79,7 +188,11 @@ def _kline(count: int = KLINE_COUNT, *, symbol: str = "RB0") -> str:
 
 
 class _Transport:
-    """按 URL 片段返回 fixture 的传输替身；``get_text`` 返回新浪期货日线 JSONP。"""
+    """按 URL 片段返回 fixture 的传输替身。
+
+    卡 9-43：`get_text` **按 URL 分派** —— 持仓页（`vFutures_Positions_cjcc.php`）返回席位 HTML，
+    其余（新浪期货日线 JSONP）返回 bars；新增 `get_json_value` 供新浪「全合约」数组端口使用。
+    """
 
     def __init__(
         self,
@@ -87,10 +200,19 @@ class _Transport:
         *,
         text: str = "",
         text_error: DataSourceError | None = None,
+        contracts: object = None,
+        seats_html: str | None = None,
     ) -> None:
         self._payloads = payloads
         self._text = text or _kline()
         self._text_error = text_error
+        self._contracts = contracts if contracts is not None else SINA_CONTRACTS
+        if seats_html is not None:
+            self._seats_html = seats_html
+        elif SEATS_FRAGMENT in payloads:
+            self._seats_html = _seats_html_from(payloads[SEATS_FRAGMENT])
+        else:
+            self._seats_html = SEATS_HTML
         self.text_calls: list[tuple[str, dict[str, str]]] = []
 
     def get_json(
@@ -101,12 +223,19 @@ class _Transport:
                 return payload
         raise DataSourceError(f"未预期的地址：{url}")
 
+    def get_json_value(
+        self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
+    ) -> Any:
+        return self._contracts
+
     def get_text(
         self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
     ) -> str:
         self.text_calls.append((url, dict(params)))
         if self._text_error is not None:
             raise self._text_error
+        if POSITIONS_FRAGMENT in url:
+            return self._seats_html
         return self._text
 
 
@@ -336,16 +465,41 @@ def test_translate_order_rejects_incomplete_plan(
 def test_missing_seats_are_rejected(
     coinglass_payloads: Callable[[str], Mapping[str, Any]],
 ) -> None:
-    """席位为空必须报错（不填 0 假装"没有持仓变化"）。"""
-    transport = _Transport(
-        {**_payloads(coinglass_payloads), SEATS_FRAGMENT: {"data": {"seats": []}}}
+    """卡 9-43 D5：席位解析失败/为空 → **降级「无席位」**（不填 0、不阻断），席位项为 None。"""
+    bad_payloads: tuple[Mapping[str, Any], ...] = (
+        {"data": {"seats": []}},
+        {"data": {"seats": [{"net_long_change": 1.0}]}},
     )
+    for bad in bad_payloads:
+        transport = _Transport({**_payloads(coinglass_payloads), SEATS_FRAGMENT: bad})
 
-    with pytest.raises(SnapshotValidationError) as error:
-        _adapter(transport).fetch_engine_input()
+        engine_input = _adapter(transport).fetch_engine_input()
+        capital = engine_input.capital
 
-    assert error.value.field == "commodity.seats"
-    assert error.value.detail == "席位数据为空"
+        assert engine_input.market.zones == ()
+        assert capital is not None
+        assert capital.seat_net_long_change is None
+        assert capital.seat_consensus is None
+
+
+def test_seat_errors_are_exact(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """（卡 9-43）席位坏数据不再冒泡到适配器：`sina_positions` 解析失败 → 降级「无席位」。"""
+    bad_seats: tuple[list[Mapping[str, Any]], ...] = (
+        [{"net_long_change": 1.0}],
+        [{"net_short_change": 1.0}],
+        [{"net_long_change": "x", "net_short_change": "x"}],
+    )
+    for seats in bad_seats:
+        transport = _mutated(coinglass_payloads, seats={"seats": seats})
+
+        engine_input = _adapter(transport).fetch_engine_input()
+        capital = engine_input.capital
+
+        assert engine_input.market.zones == ()
+        assert capital is not None
+        assert capital.seat_net_long_change is None
 
 
 def test_unknown_instrument_has_no_multiplier(
@@ -353,7 +507,7 @@ def test_unknown_instrument_has_no_multiplier(
 ) -> None:
     """没有配置合约乘数的品种要报错。"""
     adapter = CommodityAdapter(
-        replace(COMMODITY_INSTRUMENTS["rebar"], instrument="iron_ore"),
+        replace(COMMODITY_INSTRUMENTS["rebar"], instrument="nickel"),
         transport=_Transport(_payloads(coinglass_payloads)),
         clock=lambda: FIXED_NOW,
     )
@@ -362,7 +516,7 @@ def test_unknown_instrument_has_no_multiplier(
         adapter.fetch_engine_input()
 
     assert error.value.field == "commodity.contract_multiplier"
-    assert error.value.detail == "品种 iron_ore 没有配置合约乘数"
+    assert error.value.detail == "品种 nickel 没有配置合约乘数"
 
 
 def _gate_context(
@@ -464,39 +618,6 @@ def _mutated(  # noqa: PLR0913  # reason: 测试辅助逐维列出「可改哪�
 
 
 @pytest.mark.parametrize(
-    ("seats", "expected"),
-    [
-        (["oops"], "commodity.seats[0] 必须是 JSON 对象"),
-        (
-            [{"net_long_change": 1.0}],
-            "commodity.seats[0].net_short_change 缺失或非数值：None",
-        ),
-        (
-            [{"net_short_change": 1.0}],
-            "commodity.seats[0].net_long_change 缺失或非数值：None",
-        ),
-        (
-            [{"net_long_change": 1.0, "net_short_change": 1.0, "top_share": "x"}],
-            "commodity.seats[0].top_share 缺失或非数值：'x'",
-        ),
-    ],
-    ids=["not-object", "no-net-short", "no-net-long", "bad-top-share"],
-)
-def test_seat_errors_are_exact(
-    coinglass_payloads: Callable[[str], Mapping[str, Any]],
-    seats: list[Any],
-    expected: str,
-) -> None:
-    """席位行的每个字段都要报出 `commodity.seats[i].*` 精确路径。"""
-    transport = _mutated(coinglass_payloads, seats={"seats": seats})
-
-    with pytest.raises(DataSourceError) as error:
-        _adapter(transport).fetch_engine_input()
-
-    assert str(error.value) == expected
-
-
-@pytest.mark.parametrize(
     ("kwargs", "expected"),
     [
         ({"term": None}, "exchange.term_structure 必须是 JSON 对象"),
@@ -532,7 +653,7 @@ def test_capital_errors_are_exact(
 @pytest.mark.parametrize(
     ("kwargs", "expected"),
     [
-        ({"quote_drop": ("last",)}, "exchange.last 缺失或非数值：None"),
+        ({"quote": {"last": None}}, "exchange.last 缺失或非数值：None"),
         ({"quote": {"last": "x"}}, "exchange.last 缺失或非数值：'x'"),
     ],
     ids=["last-missing", "last-not-number"],
@@ -554,13 +675,13 @@ def test_quote_price_errors_are_exact(
 @pytest.mark.parametrize(
     ("kwargs", "expected"),
     [
-        ({"quote_drop": ("high",)}, "exchange.high 缺失或非数值：None"),
+        ({"quote": {"high": None}}, "exchange.high 缺失或非数值：None"),
         (
             {
                 "seats": {
                     "seats": [{"net_long_change": 0.0, "net_short_change": 9000.0}]
                 },
-                "quote_drop": ("low",),
+                "quote": {"low": None},
             },
             "exchange.low 缺失或非数值：None",
         ),
@@ -584,7 +705,6 @@ def test_zone_level_errors_are_exact(
 @pytest.mark.parametrize(
     ("kwargs", "expected"),
     [
-        ({"rules": None}, "exchange.rules 必须是 JSON 对象"),
         (
             {"rules": {"price_limit_pct": "x"}},
             "exchange.rules.price_limit_pct 缺失或非数值：'x'",
@@ -593,16 +713,8 @@ def test_zone_level_errors_are_exact(
             {"rules": {"margin_ratio": "x"}},
             "exchange.rules.margin_ratio 缺失或非数值：'x'",
         ),
-        (
-            {"rules_drop": ("min_order_size",)},
-            "exchange.rules.min_order_size 缺失或非数值：None",
-        ),
-        (
-            {"rules_drop": ("tick_size",)},
-            "exchange.rules.tick_size 缺失或非数值：None",
-        ),
     ],
-    ids=["rules-missing", "limit", "margin", "min-order", "tick"],
+    ids=["limit", "margin"],
 )
 def test_constraint_errors_are_exact(
     coinglass_payloads: Callable[[str], Mapping[str, Any]],
@@ -618,11 +730,37 @@ def test_constraint_errors_are_exact(
     assert str(error.value) == expected
 
 
+def test_rules_fall_back_to_contract_specs(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """卡 9-43：行情源不给 `rules` 时用 `CONTRACT_SPECS` 兜底（tick/min 来自规格表，其余为 None）。"""
+    transport = _mutated(coinglass_payloads, rules=None)
+
+    constraints = _adapter(transport).constraints()
+
+    assert constraints.min_order_size == pytest.approx(1.0)
+    assert constraints.tick_size == pytest.approx(1.0)
+    assert constraints.price_limit_pct is None
+    assert constraints.margin_ratio is None
+    assert constraints.is_holiday_eve is False
+
+
+def test_main_contract_comes_from_sina_contracts(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """卡 9-43：`main_contract` = 新浪全合约里**持仓量最大的月份合约**（跳过 `RB0` 连续）。"""
+    transport = _Transport(_payloads(coinglass_payloads))
+
+    assert _adapter(transport).main_contract() == "RB2605"
+
+
 def test_main_contract_must_be_non_empty_string(
     coinglass_payloads: Callable[[str], Mapping[str, Any]],
 ) -> None:
-    """缺主力合约必须报错（下单时没有合约月份等于无法执行）。"""
-    transport = _mutated(coinglass_payloads, rules_drop=("main_contract",))
+    """合约链拿不到月份合约 → `main_contract()` 仍逐字报错（不猜月份）。"""
+    payloads = _payloads(coinglass_payloads)
+    payloads[QUOTE_FRAGMENT]["data"]["rules"].pop("main_contract")
+    transport = _Transport(payloads, contracts=[SINA_CONTRACTS[0]])
 
     with pytest.raises(DataSourceError) as error:
         _adapter(transport).main_contract()
@@ -665,21 +803,14 @@ def test_tiny_notional_still_produces_zone(
 def test_zone_quality_uses_max_top_share(
     coinglass_payloads: Callable[[str], Mapping[str, Any]],
 ) -> None:
-    """集中度取所有席位里最大的 top_share（0.62 → HIGH；丢参数会变 MEDIUM）。"""
-    seats = {
-        "seats": [
-            {"net_long_change": 16000.0, "net_short_change": 8000.0, "top_share": 0.3},
-            {"net_long_change": 0.0, "net_short_change": 0.0, "top_share": 0.62},
-        ]
-    }
-
+    """卡 9-43：新浪持仓页**不公布份额** ⇒ `concentration` 恒 None（旧占位源的 `top_share` 已无来源）。"""
     zone = (
-        _adapter(_mutated(coinglass_payloads, seats=seats))
+        _adapter(_Transport(_payloads(coinglass_payloads)))
         .fetch_engine_input()
         .market.zones[0]
     )
 
-    assert zone.quality == "HIGH"
+    assert zone.quality == "MEDIUM"
 
 
 def test_engine_input_as_of_comes_from_clock(
@@ -722,9 +853,15 @@ def test_clients_are_wired_with_exact_symbols_and_options(
             calls.append((f"{name}-options", (attempts, cache_ttl_s)))
 
             class _Client:
-                def fetch(self, symbol: str) -> Mapping[str, Any]:
+                def fetch(self, symbol: str, **kwargs: object) -> Mapping[str, Any]:
                     calls.append((f"{name}-symbol", symbol))
+                    if kwargs:
+                        calls.append((f"{name}-kwargs", kwargs))
                     return data
+
+                def main_contract(self, symbol: str) -> str:
+                    calls.append((f"{name}-main", symbol))
+                    return "RB2605"
 
             return _Client()
 
@@ -740,10 +877,15 @@ def test_clients_are_wired_with_exact_symbols_and_options(
     assert calls == [
         ("exchange-options", (3, 30.0)),
         ("exchange-symbol", "RB"),
+        ("exchange-kwargs", {"exchange": "SHFE"}),
         ("eastmoney-options", (3, 30.0)),
         ("eastmoney-symbol", "RB"),
+        ("eastmoney-kwargs", {"trade_date": "2026-01-06"}),
         ("exchange-options", (3, 30.0)),
         ("exchange-symbol", "RB"),
+        ("exchange-kwargs", {"exchange": "SHFE"}),
+        ("eastmoney-options", (3, 30.0)),
+        ("eastmoney-main", "RB"),
     ]
 
 
@@ -771,9 +913,10 @@ def test_bars_come_from_sina_futures(
     assert last.high == expected_close + KLINE_BAND
     assert last.low == expected_close - KLINE_BAND
     assert last.volume == 1000 + last_index
-    assert transport.text_calls[0][1] == {"symbol": "RB0"}
-    assert (
-        "var%20_RB0=/InnerFuturesNewService.getDailyKLine" in transport.text_calls[0][0]
+    assert {"symbol": "RB0"} in [call[1] for call in transport.text_calls]
+    assert any(
+        "var%20_RB0=/InnerFuturesNewService.getDailyKLine" in call[0]
+        for call in transport.text_calls
     )
 
 
@@ -823,3 +966,25 @@ def test_bars_failure_degrades_to_empty(
     assert engine_input.bars == ()
     assert engine_input.fragility is None
     assert engine_input.market.price == pytest.approx(PRICE)
+
+
+def test_source_is_declared_in_row_notes(
+    coinglass_payloads: Callable[[str], Mapping[str, Any]],
+) -> None:
+    """卡 9-46 D4：行备注写清本轮行情真用了哪一级源（`bars_source=push2his`），没取到数就不写。"""
+    adapter = _adapter(_Transport(_payloads(coinglass_payloads)))
+
+    assert adapter.notes() == ()  # 还没取过报价：不假装有来源
+
+    adapter.fetch_engine_input()
+
+    assert adapter.notes() == ("bars_source=push2his",)
+
+
+def test_commodity_listed_are_registered_with_exchange() -> None:
+    """卡 9-36 阶段 C：18 个商品进注册表、交易所按品种填、走 CommodityAdapter。"""
+    assert len(COMMODITY_LISTED) == COMMODITY_LISTED_COUNT
+    for name, symbol, exchange in COMMODITY_LISTED:
+        params = COMMODITY_INSTRUMENTS[name]
+        assert (params.symbol, params.exchange) == (symbol, exchange)
+        assert isinstance(adapter_for(name), CommodityAdapter)

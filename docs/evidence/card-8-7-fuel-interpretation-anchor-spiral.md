@@ -2,7 +2,7 @@
 # 证据 · card-8-7-fuel-interpretation-anchor-spiral
 
 - card: docs/task-cards/card-8-7-fuel-interpretation-anchor-spiral.md
-- card_sha256: 44d085bc62fa6b5a08cf65ce0b722a76c56e1ddd51732753384a06397649d04f
+- card_sha256: dcd0060e21f14d584369dd961620fe3227a00aff489d0b3eba6ee9453be602a4
 - tool_version: 1
 - result: pass
 
@@ -15,13 +15,13 @@
 | 5 | 流水线：`CONFLICT` 抬门槛（默认 1.0 不变）/降仓、`layer_3_5_anchor` + `\|SPIRAL` 标签、锚为 `None` 时与 8-6 一致 | `uv run pytest tests/test_engine_pipeline.py -q --no-cov` | 0 | pass | 9ee9203ef08eee18 |
 | 6 | 阈值默认快照与新键覆盖 | `uv run pytest tests/test_thresholds.py tests/test_backtest_calibration.py -q --no-cov` | 0 | pass | 9ee9203ef08eee18 |
 | 7 | 架构：燃料/锚定模块无 `asset_class`/品种分支、且不做否决 | `uv run pytest tests/test_architecture.py -q --no-cov` | 0 | pass | 9ee9203ef08eee18 |
-| 8 | 分层契约覆盖 `services.anchor` | `uv run lint-imports` | 0 | pass | 8b161b7c7197344b |
-| 9 | 依赖未动 + 契约已扩 | `uv run python -c "import pathlib; t=pathlib.Path('pyproject.toml').read_text(encoding='utf-8'); assert 'dependencies = [\"httpx>=0.27\"]' in t and 'structure_sentinel.services.anchor' in t"` | 0 | pass | e3b0c44298fc1c14 |
+| 8 | 分层契约覆盖 `services.anchor` | `uv run lint-imports` | 0 | pass | ff9f35f64544cec2 |
+| 9 | 依赖未动 + 契约已扩（口径回填：9-54 已加 websockets，断言改「httpx 仍在 + websockets 已入」） | `uv run python -c "import pathlib; t=pathlib.Path('pyproject.toml').read_text(encoding='utf-8'); assert 'httpx>=0.27' in t and 'websockets>=16.1.1' in t and 'structure_sentinel.services.anchor' in t"` | 0 | pass | e3b0c44298fc1c14 |
 | 10 | `uv.lock` 零改动 | `git diff --quiet -- uv.lock` | 0 | pass | e3b0c44298fc1c14 |
-| 11 | 注册表未扩容（仍 18 个） | `uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())==18, a()"` | 0 | pass | e3b0c44298fc1c14 |
+| 11 | 注册表只增不减（≥18；9-36/9-50 扩池后 91） | `uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())>=18, a()"` | 0 | pass | e3b0c44298fc1c14 |
 | 12 | Lint 0 error | `uv run ruff check .` | 0 | pass | f0d0b1081d9d3ebb |
-| 13 | 格式检查通过 | `uv run ruff format --check .` | 0 | pass | 0b9ddf54676923a0 |
-| 14 | 类型检查通过 | `uv run mypy .` | 0 | pass | c981efc4aa1b5af5 |
+| 13 | 格式检查通过 | `uv run ruff format --check .` | 0 | pass | 88fcf1ef2ab6662e |
+| 14 | 类型检查通过 | `uv run mypy .` | 0 | pass | 0a4eb2ba4018559f |
 | 15 | 全量测试通过（分支覆盖 ≥97%） | `uv run pytest -q` | 0 | pass | 9ee9203ef08eee18 |
 
 ## 输出摘要
@@ -77,12 +77,12 @@
 
 ### 8. 分层契约覆盖 `services.anchor`
 - exit: 0
-- sha256: 8b161b7c7197344bc013968c3b3290e845129de5547550c57023367bd35d885d
-- ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
-- ╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
-- ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+- sha256: ff9f35f64544cec27f0e2afed4752f9cc9b41a53a7508f1ece822225383f5414
+- =============
+- Import Linter
+- =============
 
-### 9. 依赖未动 + 契约已扩
+### 9. 依赖未动 + 契约已扩（口径回填：9-54 已加 websockets，断言改「httpx 仍在 + websockets 已入」）
 - exit: 0
 - sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 
@@ -90,7 +90,7 @@
 - exit: 0
 - sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 
-### 11. 注册表未扩容（仍 18 个）
+### 11. 注册表只增不减（≥18；9-36/9-50 扩池后 91）
 - exit: 0
 - sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 
@@ -101,13 +101,13 @@
 
 ### 13. 格式检查通过
 - exit: 0
-- sha256: 0b9ddf54676923a03b7025e544dca758950bc174c0a2851de010d54bcd6e6402
-- 300 files already formatted
+- sha256: 88fcf1ef2ab6662e639aade59d9fb0d6cd0f051b05d641f178276bb12fd5fb57
+- 589 files already formatted
 
 ### 14. 类型检查通过
 - exit: 0
-- sha256: c981efc4aa1b5af52c50cd05fb68c73524660634769d5d5c34ae4bc1f167cd8d
-- Success: no issues found in 195 source files
+- sha256: 0a4eb2ba4018559f8e4bab57cacd04d375055775465466b374169ce552077cc5
+- Success: no issues found in 320 source files
 
 ### 15. 全量测试通过（分支覆盖 ≥97%）
 - exit: 0

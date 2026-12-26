@@ -76,7 +76,7 @@ DataSourceError: HTTP 307：https://cdn.cboe.com/api/global/delayed_quotes/optio
 - [x] 传输层确实开启重定向（源码断言） <!-- check: uv run python -c "import pathlib,sys; t=pathlib.Path('src/structure_sentinel/services/sources/http.py').read_text(encoding='utf-8'); sys.exit(0 if 'follow_redirects=True' in t else 1)" -->
 - [x] GEX 仍指向 CBOE 真源且无占位域名 <!-- check: uv run python -c "import pathlib,sys; t=pathlib.Path('src/structure_sentinel/services/sources/gex.py').read_text(encoding='utf-8'); sys.exit(0 if 'cdn.cboe.com' in t and 'example.test' not in t else 1)" -->
 - [x] 未改 ETF 占位/依赖 <!-- check: git diff --quiet -- src/structure_sentinel/services/sources/etf_flow.py uv.lock -->
-- [x] 注册表仍 18 <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())==18, a()" -->
+- [x] 注册表只增不减（≥18；9-36/9-50 扩池后 91） <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())>=18, a()" -->
 - [x] Lint 0 error <!-- check: uv run ruff check . -->
 - [x] 格式检查通过 <!-- check: uv run ruff format --check . -->
 - [x] 类型检查通过 <!-- check: uv run mypy . -->

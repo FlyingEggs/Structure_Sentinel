@@ -77,13 +77,34 @@ BATCHES: dict[str, Batch] = {
         sources=(f"{SRC}/api/cli.py",),
         tests=("tests/test_cli.py", "tests/test_decision.py"),
     ),
+    # 卡 9-36 阶段 A：批 6 原选择集（卡 4-1 时代的 2 个文件）没覆盖 btc.py 后来的方法
+    # （funding/fragility/bars/macro/zones/event_windows… 的测试在别的文件里）→ 大片「假幸存」。
+    # 这里把覆盖 CryptoAdapter 的测试并进来（并集 = batch13/15/17/21 + 现货/主流币/内部用例）。
     "batch6": Batch(
         sources=(
             f"{SRC}/services/adapters/btc.py",
             f"{SRC}/services/adapters/eth.py",
             f"{SRC}/services/adapters/__init__.py",
         ),
-        tests=("tests/test_adapters.py", "tests/test_adapters_eth.py"),
+        tests=(
+            "tests/test_adapters.py",
+            "tests/test_adapters_eth.py",
+            "tests/test_adapters_binance_spot.py",
+            "tests/test_adapters_crypto_majors.py",
+            "tests/test_adapters_internals.py",
+            "tests/test_adapters_market_data.py",
+            "tests/test_sources_binance.py",
+            "tests/test_sources_binance_futures.py",
+            "tests/test_sources_calendar.py",
+            "tests/test_sources_fred.py",
+            "tests/test_fragility_metrics.py",
+            "tests/test_funding_flow.py",
+            "tests/test_decision.py",
+            # 同 batch14 的强测试：get_params / registration 的变异要靠它们才杀得掉
+            "tests/test_quality_gates.py",
+            "tests/test_instrument_params_snapshot.py",
+            "tests/test_instrument_params_io.py",
+        ),
     ),
     "batch7": Batch(
         sources=(
@@ -671,6 +692,24 @@ BATCHES: dict[str, Batch] = {
     "batch60": Batch(
         sources=(f"{SRC}/services/pool_registry.py",),
         tests=("tests/test_services_pool_registry.py",),
+    ),
+    # 卡 9-30：标准化输入包（bars 块 / 十层投影 / 组包 / manifest / 摘要；脚本层按惯例不进变异）
+    "batch61": Batch(
+        sources=(f"{SRC}/services/market_packet.py",),
+        tests=("tests/test_services_market_packet.py",),
+    ),
+    # 卡 9-31：DeepSeek 叙事层（prompt 组装 / 解析 / 硬校验 / 渲染 + 聊天客户端；脚本层按惯例不进变异）
+    # 卡 9-37：新增 chunk_packets / merge_overview（概览分批），选择集补 test_ai_report.py
+    "batch62": Batch(
+        sources=(
+            f"{SRC}/services/ai_narrative.py",
+            f"{SRC}/services/sources/deepseek.py",
+        ),
+        tests=(
+            "tests/test_services_ai_narrative.py",
+            "tests/test_sources_deepseek.py",
+            "tests/test_ai_report.py",
+        ),
     ),
 }
 

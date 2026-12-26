@@ -88,9 +88,9 @@
 - [x] 阈值默认快照与新键覆盖 <!-- check: uv run pytest tests/test_thresholds.py tests/test_backtest_calibration.py -q --no-cov -->
 - [x] 架构：燃料/锚定模块无 `asset_class`/品种分支、且不做否决 <!-- check: uv run pytest tests/test_architecture.py -q --no-cov -->
 - [x] 分层契约覆盖 `services.anchor` <!-- check: uv run lint-imports -->
-- [x] 依赖未动 + 契约已扩 <!-- check: uv run python -c "import pathlib; t=pathlib.Path('pyproject.toml').read_text(encoding='utf-8'); assert 'dependencies = [\"httpx>=0.27\"]' in t and 'structure_sentinel.services.anchor' in t" -->
+- [x] 依赖未动 + 契约已扩（口径回填：9-54 已加 websockets，断言改「httpx 仍在 + websockets 已入」） <!-- check: uv run python -c "import pathlib; t=pathlib.Path('pyproject.toml').read_text(encoding='utf-8'); assert 'httpx>=0.27' in t and 'websockets>=16.1.1' in t and 'structure_sentinel.services.anchor' in t" -->
 - [x] `uv.lock` 零改动 <!-- check: git diff --quiet -- uv.lock -->
-- [x] 注册表未扩容（仍 18 个） <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())==18, a()" -->
+- [x] 注册表只增不减（≥18；9-36/9-50 扩池后 91） <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())>=18, a()" -->
 - [x] Lint 0 error <!-- check: uv run ruff check . -->
 - [x] 格式检查通过 <!-- check: uv run ruff format --check . -->
 - [x] 类型检查通过 <!-- check: uv run mypy . -->

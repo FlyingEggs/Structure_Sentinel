@@ -69,7 +69,7 @@
 
 ## 5. 验收标准 (Acceptance Criteria)
 
-- [x] 8 个新品种已注册（共 18 个）：`paxg` `xaut` `nvda_b` `tsla_b` `aapl_b` `msft_b` `mstr_b` `coin_b` <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; names=set(a()); need={'paxg','xaut','nvda_b','tsla_b','aapl_b','msft_b','mstr_b','coin_b'}; assert need <= names and len(a())==18, a()" -->
+- [x] 8 个新品种已注册（注册表只增不减 ≥18；9-36/9-50 扩池后 91）：`paxg` `xaut` `nvda_b` `tsla_b` `aapl_b` `msft_b` `mstr_b` `coin_b` <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; names=set(a()); need={'paxg','xaut','nvda_b','tsla_b','aapl_b','msft_b','mstr_b','coin_b'}; assert need <= names and len(a())>=18, a()" -->
 - [x] 新 JSON 与代码默认逐字段一致；既有 10 品种不变 <!-- check: uv run pytest tests/test_adapters.py tests/test_adapters_binance_spot.py -q --no-cov -->
 - [x] `adapter_for('paxg')` 是 `CryptoAdapter` 且 `symbol=PAXGUSDT` / `fuel_source=volume_profile` <!-- check: uv run pytest tests/test_adapters_binance_spot.py -q --no-cov -->
 - [x] 新脚本在 fake transport 下能输出 TradePlan 且不要求任何 API key <!-- check: uv run pytest tests/test_run_pipeline_from_bars.py -q --no-cov -->

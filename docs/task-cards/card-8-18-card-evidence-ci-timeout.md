@@ -57,7 +57,7 @@
 - [x] 同命令跨卡只执行一次 + 复用不串卡 + 单卡不受影响 <!-- check: uv run pytest tests/test_card_check.py -q --no-cov -->
 - [x] job 超时 30 分钟 <!-- check: uv run python -c "import pathlib; t=pathlib.Path('.github/workflows/card-evidence.yml').read_text(encoding='utf-8'); assert 'timeout-minutes: 30' in t and 'timeout-minutes: 10' not in t" -->
 - [x] `src/**` 与依赖零改动 <!-- check: git diff --quiet -- src/ pyproject.toml uv.lock -->
-- [x] 注册表仍 18 <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())==18, a()" -->
+- [x] 注册表只增不减（≥18；9-36/9-50 扩池后 91） <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())>=18, a()" -->
 - [x] Lint 0 error <!-- check: uv run ruff check . -->
 - [x] 格式检查通过 <!-- check: uv run ruff format --check . -->
 - [x] 类型检查通过 <!-- check: uv run mypy . -->

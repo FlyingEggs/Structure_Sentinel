@@ -137,7 +137,7 @@
 - [x] 降级契约：auto 失败降级腾讯、`--bars-source tencent` 不打东财 kline、eastmoney 不降级、双源失败写清两因 <!-- check: uv run pytest tests/test_scan_us_market.py -q --no-cov -k "fallback or bars_source or dual_source" -->
 - [x] `.gitignore` 已忽略建议的美股状态文件 <!-- check: uv run python -c "import pathlib,sys; t=pathlib.Path('.gitignore').read_text(encoding='utf-8'); sys.exit(0 if 'data/scan_watch_us.json' in t else 1)" -->
 - [x] 引擎/模型/执行层/依赖零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/models/ src/structure_sentinel/execution/ pyproject.toml uv.lock -->
-- [x] 注册表未扩容（仍 18 个） <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())==18, a()" -->
+- [x] 注册表只增不减（≥18；9-36/9-50 扩池后 91） <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())>=18, a()" -->
 - [x] Lint 0 error <!-- check: uv run ruff check . -->
 - [x] 格式检查通过 <!-- check: uv run ruff format --check . -->
 - [x] 类型检查通过 <!-- check: uv run mypy . -->

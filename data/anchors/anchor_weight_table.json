@@ -1,0 +1,137 @@
+{
+  "version": 1,
+  "note": "卡 9-44：四类资产定价锚点『品类内秩』表（秩 = 数组顺序：index 0 即 #1）。禁止浮点权重、禁止品种名。",
+  "allowed_layers": ["L0", "L3_5", "L4", "L5"],
+  "evidence_notes": {
+    "cme_information_share": 0.539,
+    "offshore_information_share": 0.46,
+    "crypto_basis_annualized_low": 0.01,
+    "crypto_basis_annualized_high": 0.05,
+    "us_short_rate_around": 0.05,
+    "cme_net_short_drawdown_from_peak": 0.96,
+    "passive_aum_usd_tn": 19.3,
+    "active_aum_usd_tn": 17.4,
+    "gold_real_rate_r2_1990_2021": 0.85,
+    "gold_real_rate_r2_2022_plus": 0.16
+  },
+  "asset_classes": {
+    "CRYPTO": {
+      "anchors": {
+        "L0": ["cme_share", "basis_carry_retention", "usd_rates_event_transmission"],
+        "L3_5": ["etf_allocation", "basis_flow", "basis_below_risk_free"],
+        "L4": ["etf_flow", "funding_rate_open_interest"],
+        "L5": ["tactical_odds", "structural_odds"]
+      },
+      "flags": {
+        "basis_carry_retention": "decayed",
+        "basis_below_risk_free": "triggered"
+      },
+      "calibration": {
+        "falsification": {
+          "observable": "basis_annualized_minus_risk_free",
+          "op": "lt",
+          "threshold": 0.0,
+          "status": "triggered"
+        },
+        "momentum_extreme": {
+          "observable": "funding_rate_percentile",
+          "op": "gt",
+          "threshold": 90.0,
+          "status": "not_triggered"
+        }
+      }
+    },
+    "US_STOCK": {
+      "anchors": {
+        "L0": [
+          "structural_liquidity",
+          "gex_market_maker_hedging"
+        ],
+        "L3_5": [
+          "passive_and_buyback",
+          "gex_rebalance_direction",
+          "passive_inflow_reversal"
+        ],
+        "L4": ["passive_flow", "gex_and_leveraged_etf"],
+        "L5": ["tactical_odds", "structural_odds"]
+      },
+      "flags": {
+        "passive_inflow_reversal": "not_triggered",
+        "buyback_cut": "not_triggered"
+      },
+      "calibration": {
+        "falsification": {
+          "observable": "passive_net_flow_trailing_12m",
+          "op": "lt",
+          "threshold": 0.0,
+          "status": "not_triggered"
+        },
+        "momentum_extreme": {
+          "observable": "gex_percentile",
+          "op": "gt",
+          "threshold": 90.0,
+          "status": "not_triggered"
+        }
+      }
+    },
+    "COMMODITY": {
+      "anchors": {
+        "L0": ["term_structure_slope", "front_month_carry"],
+        "L3_5": [
+          "far_curve_rate_risk_premium",
+          "near_inventory_spread",
+          "backwardation_flips_to_contango"
+        ],
+        "L4": ["hedging_and_warehouse_receipts", "cta_trend_following"],
+        "L5": ["tactical_odds", "structural_odds"]
+      },
+      "flags": {
+        "backwardation_flips_to_contango": "not_triggered"
+      },
+      "calibration": {
+        "falsification": {
+          "observable": "curve_shape",
+          "op": "eq",
+          "threshold": "CONTANGO",
+          "status": "not_triggered"
+        },
+        "momentum_extreme": {
+          "observable": "cta_positioning_percentile",
+          "op": "gt",
+          "threshold": 90.0,
+          "status": "not_triggered"
+        }
+      }
+    },
+    "METAL": {
+      "anchors": {
+        "L0": ["term_premium_fiscal_credit", "momentum_gram"],
+        "L3_5": [
+          "cb_gold_buying",
+          "momentum_gram",
+          "real_rate_swing"
+        ],
+        "L4": ["etf_allocation_flow", "gram_momentum"],
+        "L5": ["tactical_odds", "structural_odds"]
+      },
+      "flags": {
+        "real_rate_swing": "not_triggered",
+        "cb_buying_step_down": "not_triggered"
+      },
+      "calibration": {
+        "falsification": {
+          "observable": "cb_buying_annual_vs_trailing_mean",
+          "op": "lt",
+          "threshold": 0.0,
+          "status": "not_triggered"
+        },
+        "momentum_extreme": {
+          "observable": "gram_momentum_percentile",
+          "op": "gt",
+          "threshold": 90.0,
+          "status": "not_triggered"
+        }
+      }
+    }
+  }
+}

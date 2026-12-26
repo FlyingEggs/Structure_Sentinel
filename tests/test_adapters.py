@@ -26,10 +26,12 @@ from structure_sentinel.services.adapters import (
     get_params,
     quality_gate,
 )
+from structure_sentinel.services.adapters.binance_spot import MAJOR_INSTRUMENTS
 from structure_sentinel.services.adapters.btc import (
     BTC_CONSTRAINTS,
     BTC_PARAMS,
     BtcAdapter,
+    CryptoAdapter,
 )
 from structure_sentinel.services.adapters.wiring import build_source, compute_staleness
 from structure_sentinel.services.sources import DataSourceError
@@ -37,6 +39,7 @@ from structure_sentinel.services.sources.coinglass import CoinGlassConfig, utc_n
 from structure_sentinel.services.sources.http import HttpxTransport
 
 BTC_TIME_STOP_DAYS = 5
+MAJOR_INSTRUMENT_COUNT = 8
 # `make_trade_plan` 的默认值：断言整对象相等时用同一批常量，避免浮点字面量歧义
 PLAN_SIZE_PCT = 0.01
 PLAN_ENTRY_PRICE = 100.0
@@ -96,27 +99,108 @@ def _payloads(coinglass_payloads: Any) -> dict[str, Mapping[str, Any]]:
 
 
 def test_registry_exposes_supported_instruments() -> None:
-    """品种清单必须显式暴露（BTC + ETH + 美股 + 金属 + 商品 + Binance 现货代币，共 18 个）。"""
+    """品种清单必须显式暴露（BTC + ETH + 美股 + 金属 + 商品 + 现货代币 + 卡 9-36 主流币 + 阶段 B 的 46 只美股 + 阶段 C 的 18 个商品 + 卡 9-48 的原油，共 91 个）。"""
     assert available_instruments() == (
+        "aapl",
         "aapl_b",
+        "abbv",
+        "ada",
+        "aluminum",
+        "amd",
+        "amzn",
+        "anet",
+        "ant",
+        "asml",
+        "avgo",
+        "azn",
+        "bac",
+        "bnb",
+        "brk_a",
+        "brk_b",
         "btc",
+        "cat",
         "coin_b",
+        "coking_coal",
+        "copper",
+        "cost",
+        "cotton",
+        "crude_oil",
+        "csco",
+        "cvx",
         "eth",
+        "ethylene_glycol",
+        "ge",
+        "glass",
         "gold",
+        "goog",
         "googl",
+        "hd",
+        "hog",
+        "hot_rolled_coil",
+        "hype",
+        "ibm",
+        "intc",
+        "iron_ore",
+        "jnj",
+        "jpm",
+        "ko",
+        "link",
+        "lly",
+        "ma",
+        "meta",
+        "methanol",
+        "mrk",
         "msft",
         "msft_b",
         "mstr_b",
+        "mu",
         "nvda",
         "nvda_b",
+        "nvs",
+        "orcl",
+        "panw",
         "paxg",
+        "pg",
+        "pltr",
+        "pm",
+        "polypropylene",
+        "pta",
+        "pvc",
+        "rapeseed_oil",
         "rebar",
+        "rtx",
+        "shel",
+        "silver",
+        "skhy",
+        "soda_ash",
+        "sol",
         "soybean_meal",
+        "spcx",
+        "sugar",
+        "tmo",
+        "trx",
         "tsla",
         "tsla_b",
+        "tsm",
+        "txn",
+        "unh",
+        "urea",
+        "v",
+        "wmt",
         "xag",
         "xaut",
+        "xom",
+        "xrp",
+        "zec",
     )
+
+
+def test_crypto_majors_are_wired_to_crypto_adapter() -> None:
+    """卡 9-36 阶段 A：8 个现货主流币必须进注册表、参数与 MAJOR_INSTRUMENTS 一致、走 CryptoAdapter。"""
+    assert len(MAJOR_INSTRUMENTS) == MAJOR_INSTRUMENT_COUNT
+    for name, params in MAJOR_INSTRUMENTS.items():
+        assert get_params(name) == params
+        assert isinstance(adapter_for(name), CryptoAdapter)
 
 
 def test_unknown_instrument_is_rejected() -> None:

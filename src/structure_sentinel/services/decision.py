@@ -22,7 +22,7 @@ from structure_sentinel.models.contracts import (
 )
 from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.services import state_store
-from structure_sentinel.services.adapters import adapter_for
+from structure_sentinel.services.adapters import InstrumentAdapter, adapter_for
 from structure_sentinel.services.adapters.btc import CRYPTO_CONSTRAINTS
 from structure_sentinel.services.pipeline import collect_snapshot
 from structure_sentinel.services.sources import SourceMode, merge_live
@@ -61,7 +61,7 @@ def gap_layers(gaps: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(f"{gap}({_GAP_LAYERS[gap]} 未生效)" for gap in gaps)
 
 
-def build_engine_input(  # noqa: PLR0913  # reason: 公开入口，3 个注入依赖 + 4 个业务参数，与 collect_snapshot 同形
+def build_engine_input(  # noqa: PLR0913  # reason: 公开入口，3 个注入依赖 + 4 个业务参数 + 卡 9-57 的可选适配器复用
     *,
     snapshot_path: Path,
     source: SourceMode = "file",
@@ -70,6 +70,7 @@ def build_engine_input(  # noqa: PLR0913  # reason: 公开入口，3 个注入�
     transport: HttpTransport | None = None,
     clock: Callable[[], datetime] | None = None,
     state_dir: Path | None = None,
+    adapter: InstrumentAdapter | None = None,
 ) -> EngineInput:
     """装配引擎输入：live 用适配器的完整输入，file 只填 market + 静态约束。
 
@@ -79,6 +80,10 @@ def build_engine_input(  # noqa: PLR0913  # reason: 公开入口，3 个注入�
     卡 8-19：三条返回路径都会注入 ``PortfolioContext``（L11 组合层输入）——
     参数读仓库 ``data/portfolio.json``，状态读 ``state_dir/portfolio.json``
     （``state_dir`` 缺省 = 空态，不读文件）。适配器自带 ``portfolio`` 时保留（D3）。
+
+    卡 9-57：``adapter`` 非空则**复用它**取数（不再新建一个同品种适配器）——
+    组合根要拿同一个实例的 ``notes()`` 才能报出本轮真正用了哪个源
+    （此前是两次 ``adapter_for``：取数用的那个实例与读 ``notes`` 的不是同一个 ⇒ 备注恒空）。
     """
     if source == "file":
         if instrument not in FILE_MODE_INSTRUMENTS:
@@ -95,7 +100,7 @@ def build_engine_input(  # noqa: PLR0913  # reason: 公开入口，3 个注入�
             ),
             state_dir,
         )
-    adapter = adapter_for(
+    adapter = adapter or adapter_for(
         instrument, api_key=api_key, transport=transport, clock=clock or utc_now
     )
     live = adapter.fetch_engine_input()

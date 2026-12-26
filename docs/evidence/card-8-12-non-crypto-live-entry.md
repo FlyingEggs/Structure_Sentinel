@@ -2,7 +2,7 @@
 # 证据 · card-8-12-non-crypto-live-entry
 
 - card: docs/task-cards/card-8-12-non-crypto-live-entry.md
-- card_sha256: ace05a849f8844310e687509076364edbaff609e47ebdbda6ca6c36007e0a44f
+- card_sha256: 9c59f866c788391476e2ff1eea86661bbe4cefb1dd4f4b5b2cdf6270eb22bc11
 - tool_version: 1
 - result: pass
 
@@ -12,11 +12,11 @@
 | 2 | 决策翻译：非加密 live 不碰快照；加密 live 不变 | `uv run pytest tests/test_decision.py -q --no-cov` | 0 | pass | 9ee9203ef08eee18 |
 | 3 | 面板采集：非加密 live 返回 live.market；加密 live 仍 merge | `uv run pytest tests/test_pipeline.py -q --no-cov` | 0 | pass | 9ee9203ef08eee18 |
 | 4 | 引擎/模型/来源/阈值/依赖零改动（`services/adapters/**` 的未提交改动属于卡 8-11，故机读断言只覆盖本卡未触碰路径） | `git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/models/ src/structure_sentinel/services/sources/ src/structure_sentinel/services/thresholds.py pyproject.toml uv.lock` | 0 | pass | e3b0c44298fc1c14 |
-| 5 | 注册表仍 18 | `uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())==18, a()"` | 0 | pass | e3b0c44298fc1c14 |
+| 5 | 注册表只增不减（≥18；9-36/9-50 扩池后 91） | `uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())>=18, a()"` | 0 | pass | e3b0c44298fc1c14 |
 | 6 | Lint 0 error | `uv run ruff check .` | 0 | pass | f0d0b1081d9d3ebb |
-| 7 | 格式检查通过 | `uv run ruff format --check .` | 0 | pass | a82f3d234d707493 |
-| 8 | 类型检查通过 | `uv run mypy .` | 0 | pass | 3c4d3c63f036fbc7 |
-| 9 | 分层契约 0 broken | `uv run lint-imports` | 0 | pass | 8b161b7c7197344b |
+| 7 | 格式检查通过 | `uv run ruff format --check .` | 0 | pass | 88fcf1ef2ab6662e |
+| 8 | 类型检查通过 | `uv run mypy .` | 0 | pass | 0a4eb2ba4018559f |
+| 9 | 分层契约 0 broken | `uv run lint-imports` | 0 | pass | ff9f35f64544cec2 |
 | 10 | 全量测试通过（分支覆盖 ≥97%） | `uv run pytest -q` | 0 | pass | 9ee9203ef08eee18 |
 
 ## 输出摘要
@@ -46,7 +46,7 @@
 - exit: 0
 - sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 
-### 5. 注册表仍 18
+### 5. 注册表只增不减（≥18；9-36/9-50 扩池后 91）
 - exit: 0
 - sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 
@@ -57,20 +57,20 @@
 
 ### 7. 格式检查通过
 - exit: 0
-- sha256: a82f3d234d7074932715f3a3405e4132b2839e1ae3537d9147e8928f99f7f8a4
-- 315 files already formatted
+- sha256: 88fcf1ef2ab6662e639aade59d9fb0d6cd0f051b05d641f178276bb12fd5fb57
+- 589 files already formatted
 
 ### 8. 类型检查通过
 - exit: 0
-- sha256: 3c4d3c63f036fbc730d016edc33bb851e1ea95e18d97d421f1414cf0819bb74c
-- Success: no issues found in 196 source files
+- sha256: 0a4eb2ba4018559f8e4bab57cacd04d375055775465466b374169ce552077cc5
+- Success: no issues found in 320 source files
 
 ### 9. 分层契约 0 broken
 - exit: 0
-- sha256: 8b161b7c7197344bc013968c3b3290e845129de5547550c57023367bd35d885d
-- ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
-- ╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
-- ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+- sha256: ff9f35f64544cec27f0e2afed4752f9cc9b41a53a7508f1ece822225383f5414
+- =============
+- Import Linter
+- =============
 
 ### 10. 全量测试通过（分支覆盖 ≥97%）
 - exit: 0

@@ -70,7 +70,7 @@
 - [x] panel：新行精确列表 + 禁词为空 + JSON 可解析 <!-- check: uv run pytest tests/test_panel.py tests/test_panel_render.py tests/test_panel_edges.py tests/test_panel_wiring.py -q --no-cov -->
 - [x] 扫描 / 回测 / 决策链不受影响 <!-- check: uv run pytest tests/test_scan_us_market.py tests/test_adapters_market_data.py tests/test_decision.py -q --no-cov -->
 - [x] 本卡未改 engine/models/thresholds/pyproject（前卡 8-6/8-7 的未提交改动仍在工作区 ⇒ 机读断言收敛为不可变产物 `uv.lock` 零改动，其余见 §7.1 改动清单） <!-- check: git diff --quiet -- uv.lock -->
-- [x] 注册表仍 18 <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())==18, a()" -->
+- [x] 注册表只增不减（≥18；9-36/9-50 扩池后 91） <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())>=18, a()" -->
 - [x] Lint 0 error <!-- check: uv run ruff check . -->
 - [x] 格式检查通过 <!-- check: uv run ruff format --check . -->
 - [x] 类型检查通过 <!-- check: uv run mypy . -->

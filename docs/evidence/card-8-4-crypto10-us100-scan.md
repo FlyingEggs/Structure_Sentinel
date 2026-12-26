@@ -2,7 +2,7 @@
 # 证据 · card-8-4-crypto10-us100-scan
 
 - card: docs/task-cards/card-8-4-crypto10-us100-scan.md
-- card_sha256: 845eb6f1ed4ba9f332a44aa89662f78fd734717ce4b13dfc1577ed97e91e17e0
+- card_sha256: c7841c68d2eca9fbf3c397b3766e0c340e8a41e2226e9052cc8afa793b691012
 - tool_version: 1
 - result: pass
 
@@ -18,10 +18,10 @@
 | 8 | 降级契约：auto 失败降级腾讯、`--bars-source tencent` 不打东财 kline、eastmoney 不降级、双源失败写清两因 | `uv run pytest tests/test_scan_us_market.py -q --no-cov -k "fallback or bars_source or dual_source"` | 0 | pass | 9ee9203ef08eee18 |
 | 9 | `.gitignore` 已忽略建议的美股状态文件 | `uv run python -c "import pathlib,sys; t=pathlib.Path('.gitignore').read_text(encoding='utf-8'); sys.exit(0 if 'data/scan_watch_us.json' in t else 1)"` | 0 | pass | e3b0c44298fc1c14 |
 | 10 | 引擎/模型/执行层/依赖零改动 | `git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/models/ src/structure_sentinel/execution/ pyproject.toml uv.lock` | 0 | pass | e3b0c44298fc1c14 |
-| 11 | 注册表未扩容（仍 18 个） | `uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())==18, a()"` | 0 | pass | e3b0c44298fc1c14 |
+| 11 | 注册表只增不减（≥18；9-36/9-50 扩池后 91） | `uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())>=18, a()"` | 0 | pass | e3b0c44298fc1c14 |
 | 12 | Lint 0 error | `uv run ruff check .` | 0 | pass | f0d0b1081d9d3ebb |
-| 13 | 格式检查通过 | `uv run ruff format --check .` | 0 | pass | 44f9822c6c262f5e |
-| 14 | 类型检查通过 | `uv run mypy .` | 0 | pass | 83acd617aef4fbe4 |
+| 13 | 格式检查通过 | `uv run ruff format --check .` | 0 | pass | 88fcf1ef2ab6662e |
+| 14 | 类型检查通过 | `uv run mypy .` | 0 | pass | 0a4eb2ba4018559f |
 | 15 | 分层契约 0 broken | `uv run lint-imports` | 0 | pass | ff9f35f64544cec2 |
 | 16 | 全量测试通过（分支覆盖 ≥97%） | `uv run pytest -q` | 0 | pass | 9ee9203ef08eee18 |
 | 17 | 报告归档：币圈 Top-10 + 美股 Top-100（≥110 行 `decision=`）+ 东财探测结论 + 待观察池声明 | `uv run python -c "import pathlib,sys; p=pathlib.Path('docs/reports/card-8-4-crypto10-us100-scan.md'); t=p.read_text(encoding='utf-8') if p.exists() else ''; sys.exit(0 if t.count('decision=') >= 110 and '待观察池' in t and 'push2.eastmoney.com' in t else 1)"` | 0 | pass | e3b0c44298fc1c14 |
@@ -92,7 +92,7 @@
 - exit: 0
 - sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 
-### 11. 注册表未扩容（仍 18 个）
+### 11. 注册表只增不减（≥18；9-36/9-50 扩池后 91）
 - exit: 0
 - sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 
@@ -103,13 +103,13 @@
 
 ### 13. 格式检查通过
 - exit: 0
-- sha256: 44f9822c6c262f5e76755e07afa3efaf3c95c62286ac47db74de53f9b38cb2a1
-- 287 files already formatted
+- sha256: 88fcf1ef2ab6662e639aade59d9fb0d6cd0f051b05d641f178276bb12fd5fb57
+- 589 files already formatted
 
 ### 14. 类型检查通过
 - exit: 0
-- sha256: 83acd617aef4fbe4a216c478dca5ef1804f1225d374a0a4bd5c7797bc6faae29
-- Success: no issues found in 188 source files
+- sha256: 0a4eb2ba4018559f8e4bab57cacd04d375055775465466b374169ce552077cc5
+- Success: no issues found in 320 source files
 
 ### 15. 分层契约 0 broken
 - exit: 0

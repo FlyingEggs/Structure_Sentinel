@@ -16,6 +16,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
+from typing import Protocol, runtime_checkable
 
 from structure_sentinel.engine.pipeline import run_pipeline
 from structure_sentinel.execution import paper_trader, trade_log
@@ -46,6 +47,27 @@ _LOGGER = logging.getLogger(__name__)
 
 WHERE = "decision"
 LIVE_REFUSED = "实盘需卡 4-10 二次批准；本卡只做纸交易"
+
+
+@runtime_checkable
+class _SourceNotes(Protocol):
+    """可选能力（卡 9-46 D4）：适配器如实报出「本轮行情用了哪一级源」。
+
+    为什么不加进 ``InstrumentAdapter`` 端口：端口只管引擎/执行层要的六个能力，
+    「数据源审计备注」只有呈现需要的适配器（目前是商品）才有，硬塞进端口会逼
+    其余适配器写一堆空实现。
+    """
+
+    def notes(self) -> tuple[str, ...]:
+        """数据源备注（如 ``bars_source=push2his``）。"""
+        ...
+
+
+def _adapter_notes(adapter: object) -> tuple[str, ...]:
+    """取适配器的数据源备注；没实现该能力的适配器 → 空（不改动它们）。"""
+    if isinstance(adapter, _SourceNotes):
+        return adapter.notes()
+    return ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +104,7 @@ def run_decision(request: DecisionRequest) -> DecisionView:
         transport=request.transport,
         clock=request.clock,
         state_dir=request.state_dir,
+        adapter=adapter,  # 卡 9-57：取数与 notes 必须是同一个适配器实例
     )
     gaps = data_gaps(engine_input, asset_class=adapter.params.asset_class)
     state = _load_state(request.state_dir, request.instrument)
@@ -97,7 +120,10 @@ def run_decision(request: DecisionRequest) -> DecisionView:
             blackout=_blackout(engine_input.events, now),
         ),
     )
-    notes = _record_if_needed(request, adapter, plan, gate, now)
+    notes = (
+        *_adapter_notes(adapter),
+        *_record_if_needed(request, adapter, plan, gate, now),
+    )
     executable = _effective_plan(plan, gate)
     return DecisionView(
         as_of=executable.timestamp,

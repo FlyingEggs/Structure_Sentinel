@@ -83,17 +83,81 @@ BARS_BUFFER = 2
 FRAGILITY_SOURCE_BARS = "bars:bbw"
 FRAGILITY_SOURCE_DEVIATION = "bars:deviation"
 
-# 合约乘数（每手对应的标的数量/吨数）：改这里即可，不许在适配器里散落
-CONTRACT_MULTIPLIERS: dict[str, float] = {"rebar": 10.0, "soybean_meal": 10.0}
+DEFAULT_EXCHANGE = "SHFE"
+# 卡 9-46：行情来源诚实标注（行 notes 里的键名，与 `--bars-source` 同一命名先例）
+BARS_SOURCE_NOTE = "bars_source"
+
+# 合约乘数（每手对应的标的数量/吨数）：改这里即可，不许在适配器里散落。
+# 卡 9-36 阶段 C：18 个新商品按交易所公开合约表填（逐条注明来源；核对手续见卡 §5C D-C1）。
+CONTRACT_MULTIPLIERS: dict[str, float] = {
+    "rebar": 10.0,  # SHFE 螺纹钢合约表：10 吨/手
+    "soybean_meal": 10.0,  # DCE 豆粕合约表：10 吨/手
+    "hot_rolled_coil": 10.0,  # SHFE 热轧卷板（HC）合约表：10 吨/手
+    "silver": 15.0,  # SHFE 白银（AG）合约表：15 千克/手（报价单位 元/千克）
+    "aluminum": 5.0,  # SHFE 铝（AL）合约表：5 吨/手
+    "copper": 5.0,  # SHFE 铜（CU）合约表：5 吨/手
+    "methanol": 10.0,  # CZCE 甲醇（MA）合约表：10 吨/手
+    "pta": 5.0,  # CZCE PTA（TA）合约表：5 吨/手
+    "soda_ash": 20.0,  # CZCE 纯碱（SA）合约表：20 吨/手
+    "glass": 20.0,  # CZCE 玻璃（FG）合约表：20 吨/手
+    "cotton": 5.0,  # CZCE 棉花（CF）合约表：5 吨/手
+    "sugar": 10.0,  # CZCE 白糖（SR）合约表：10 吨/手
+    "rapeseed_oil": 10.0,  # CZCE 菜油（OI）合约表：10 吨/手
+    "urea": 20.0,  # CZCE 尿素（UR）合约表：20 吨/手
+    "pvc": 5.0,  # DCE PVC（V）合约表：5 吨/手
+    "polypropylene": 5.0,  # DCE 聚丙烯（PP）合约表：5 吨/手
+    "ethylene_glycol": 10.0,  # DCE 乙二醇（EG）合约表：10 吨/手
+    "iron_ore": 100.0,  # DCE 铁矿石（I）合约表：100 吨/手
+    "coking_coal": 60.0,  # DCE 焦煤（JM）合约表：60 吨/手
+    "hog": 16.0,  # DCE 生猪（LH）合约表：16 吨/手
+}
+
+# 卡 9-43 D1（用户 2026-12-23 选 A）：合约规格静态表——`tick_size`（最小变动价位，元/吨或元/千克）
+# 与 `min_order_size`（最小下单量，恒 1 手）。**数值取自交易所合约表**；`price_limit_pct` / `margin_ratio`
+# / `next_rollover_date` / `main_contract` 不在表内（交易所无稳定公开端点，缺则 None / 由 `main_contract()`
+# 显式报错，绝不猜）。
+CONTRACT_SPECS: dict[str, dict[str, float]] = {
+    "rebar": {"tick_size": 1.0, "min_order_size": 1.0},  # SHFE 螺纹钢 RB：1 元/吨
+    "soybean_meal": {"tick_size": 1.0, "min_order_size": 1.0},  # DCE 豆粕 M：1 元/吨
+    "hot_rolled_coil": {
+        "tick_size": 1.0,
+        "min_order_size": 1.0,
+    },  # SHFE 热卷 HC：1 元/吨
+    "silver": {"tick_size": 1.0, "min_order_size": 1.0},  # SHFE 白银 AG：1 元/千克
+    "aluminum": {"tick_size": 5.0, "min_order_size": 1.0},  # SHFE 铝 AL：5 元/吨
+    "copper": {"tick_size": 10.0, "min_order_size": 1.0},  # SHFE 铜 CU：10 元/吨
+    "methanol": {"tick_size": 1.0, "min_order_size": 1.0},  # CZCE 甲醇 MA：1 元/吨
+    "pta": {"tick_size": 2.0, "min_order_size": 1.0},  # CZCE PTA TA：2 元/吨
+    "soda_ash": {"tick_size": 1.0, "min_order_size": 1.0},  # CZCE 纯碱 SA：1 元/吨
+    "glass": {"tick_size": 1.0, "min_order_size": 1.0},  # CZCE 玻璃 FG：1 元/吨
+    "cotton": {"tick_size": 5.0, "min_order_size": 1.0},  # CZCE 棉花 CF：5 元/吨
+    "sugar": {"tick_size": 1.0, "min_order_size": 1.0},  # CZCE 白糖 SR：1 元/吨
+    "rapeseed_oil": {"tick_size": 1.0, "min_order_size": 1.0},  # CZCE 菜油 OI：1 元/吨
+    "urea": {"tick_size": 1.0, "min_order_size": 1.0},  # CZCE 尿素 UR：1 元/吨
+    "pvc": {"tick_size": 1.0, "min_order_size": 1.0},  # DCE PVC V：1 元/吨
+    "polypropylene": {
+        "tick_size": 1.0,
+        "min_order_size": 1.0,
+    },  # DCE 聚丙烯 PP：1 元/吨
+    "ethylene_glycol": {
+        "tick_size": 1.0,
+        "min_order_size": 1.0,
+    },  # DCE 乙二醇 EG：1 元/吨
+    "iron_ore": {"tick_size": 0.5, "min_order_size": 1.0},  # DCE 铁矿石 I：0.5 元/吨
+    "coking_coal": {"tick_size": 0.5, "min_order_size": 1.0},  # DCE 焦煤 JM：0.5 元/吨
+    "hog": {"tick_size": 5.0, "min_order_size": 1.0},  # DCE 生猪 LH：5 元/吨
+}
 
 
-def _commodity_params(instrument: str, symbol: str) -> InstrumentParams:
+def _commodity_params(
+    instrument: str, symbol: str, *, exchange: str = DEFAULT_EXCHANGE
+) -> InstrumentParams:
     """商品期货参数模板（可被 ``data/instruments/<instrument>.json`` 覆盖）。"""
     return InstrumentParams(
         instrument=instrument,
         asset_class="COMMODITY",
         symbol=symbol,
-        exchange="SHFE",
+        exchange=exchange,
         timeframe="SWING",
         max_leverage=LEVERAGE_CAP,
         max_risk_per_trade_pct=0.02,
@@ -109,9 +173,37 @@ def _commodity_params(instrument: str, symbol: str) -> InstrumentParams:
     )
 
 
+# 卡 9-36 阶段 C：池内另外 18 个商品（instrument, symbol, 交易所）。
+# instrument 用英文品种名（与 rebar / soybean_meal 一致）：短代码 `V`/`MA` 会与美股 V/MA 撞名（实现期发现）。
+COMMODITY_LISTED: tuple[tuple[str, str, str], ...] = (
+    ("hot_rolled_coil", "HC", "SHFE"),
+    ("silver", "AG", "SHFE"),
+    ("aluminum", "AL", "SHFE"),
+    ("copper", "CU", "SHFE"),
+    ("methanol", "MA", "CZCE"),
+    ("pta", "TA", "CZCE"),
+    ("soda_ash", "SA", "CZCE"),
+    ("glass", "FG", "CZCE"),
+    ("cotton", "CF", "CZCE"),
+    ("sugar", "SR", "CZCE"),
+    ("rapeseed_oil", "OI", "CZCE"),
+    ("urea", "UR", "CZCE"),
+    ("pvc", "V", "DCE"),
+    ("polypropylene", "PP", "DCE"),
+    ("ethylene_glycol", "EG", "DCE"),
+    ("iron_ore", "I", "DCE"),
+    ("coking_coal", "JM", "DCE"),
+    ("hog", "LH", "DCE"),
+)
+
+
 COMMODITY_INSTRUMENTS: dict[str, InstrumentParams] = {
     "rebar": _commodity_params("rebar", "RB"),
     "soybean_meal": _commodity_params("soybean_meal", "M"),
+    **{
+        name: _commodity_params(name, symbol, exchange=exchange)
+        for name, symbol, exchange in COMMODITY_LISTED
+    },
 }
 
 
@@ -133,6 +225,7 @@ class CommodityAdapter:
         self._clock = clock
         self._events = events
         self._rules: Mapping[str, Any] | None = None
+        self._source: str | None = None
 
     @property
     def params(self) -> InstrumentParams:
@@ -143,11 +236,7 @@ class CommodityAdapter:
         """取行情/席位/规则/日线并翻译成引擎输入（卡 9-13 增补日线 bars 与 L3.6 fragility）。"""
         transport = self._transport or HttpxTransport()
         quote = self._quote()
-        seats = EastmoneyClient(
-            transport,
-            attempts=ATTEMPTS,
-            cache_ttl_s=CACHE_TTL_S,
-        ).fetch(self._params.symbol)
+        seats = self._seats(transport, quote)
         bars = self._bars(transport)
         price = require_number(quote, "last", "exchange")
         return EngineInput(
@@ -214,10 +303,35 @@ class CommodityAdapter:
         )
 
     def rules(self) -> Mapping[str, Any]:
-        """交易所规则段（首次调用取一次并缓存，避免反复打网络）。"""
+        """交易所规则段（卡 9-43 D1/A）：**本地规格表**为准；行情源若附带 ``rules`` 则覆盖（兼容探测源）。
+
+        `main_contract`（主力合约）由新浪全合约按持仓量最大派生（卡 9-43）；取不到就留空
+        （`main_contract()` 会显式报错，不猜月份）。
+        """
         if self._rules is None:
-            self._rules = as_mapping(self._quote().get("rules"), "exchange.rules")
+            provided = self._quote().get("rules")
+            merged: dict[str, Any] = dict(
+                CONTRACT_SPECS.get(self._params.instrument, {})
+            )
+            if isinstance(provided, Mapping):
+                merged.update(provided)
+            merged.setdefault("is_holiday_eve", False)
+            merged.update(self._main_contract_rule())
+            self._rules = merged
         return self._rules
+
+    def _main_contract_rule(self) -> Mapping[str, Any]:
+        """主力合约一段（``{"main_contract": "RB2705"}``）；取不到 → ``{}``（不阻断其余规则）。"""
+        try:
+            contract = EastmoneyClient(
+                self._transport or HttpxTransport(),
+                attempts=ATTEMPTS,
+                cache_ttl_s=CACHE_TTL_S,
+            ).main_contract(self._params.symbol)
+        except DataSourceError as exc:
+            _LOGGER.warning("主力合约不可用（%s）：%s", self._params.symbol, exc)
+            return {}
+        return {"main_contract": contract}
 
     def holiday_eve(self) -> bool:
         """是否节前夜盘关闭日。"""
@@ -244,12 +358,44 @@ class CommodityAdapter:
             contract_month=main_contract or self.main_contract(),
         )
 
+    def notes(self) -> tuple[str, ...]:
+        """数据源诚实标注（卡 9-46 D4）：本轮行情用了哪一级源 → ``bars_source=<source>``。
+
+        只有真取到过报价才报（取不到时返回空，不假装有来源）。
+        """
+        if self._source is None:
+            return ()
+        return (f"{BARS_SOURCE_NOTE}={self._source}",)
+
     def _quote(self) -> Mapping[str, Any]:
-        return ExchangeClient(
+        quote = ExchangeClient(
             self._transport or HttpxTransport(),
             attempts=ATTEMPTS,
             cache_ttl_s=CACHE_TTL_S,
-        ).fetch(self._params.symbol)
+        ).fetch(self._params.symbol, exchange=self._params.exchange)
+        source = quote.get("source")
+        self._source = source if isinstance(source, str) and source else None
+        return quote
+
+    def _seats(
+        self, transport: HttpTransport, quote: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        """席位（龙虎榜）：取不到就**降级为无席位**（卡 9-43 D5）——记 ``{}``，不填 0 冒充。
+
+        真实源（新浪）要「主力合约 + 交易日」：交易日取行情的 `trade_date`（快照源无日期 → 自动降级）。
+        """
+        try:
+            return EastmoneyClient(
+                transport,
+                attempts=ATTEMPTS,
+                cache_ttl_s=CACHE_TTL_S,
+            ).fetch(
+                self._params.symbol,
+                trade_date=quote.get("trade_date") or self._clock().date().isoformat(),
+            )
+        except DataSourceError as exc:
+            _LOGGER.warning("期货席位不可用，L4 席位项本轮降级为缺：%s", exc)
+            return {}
 
 
 def _zones(
@@ -284,8 +430,10 @@ def _zones(
 
 
 def _seat_totals(seats: Mapping[str, Any]) -> tuple[float, float, float | None]:
-    """汇总席位净多/净空与最大集中度；缺字段直接报错（不填 0）。"""
+    """汇总席位净多/净空与最大集中度；**无席位（降级）→ (0, 0, None)**，缺字段仍报错（不填 0 冒充）。"""
     rows = seats.get("seats")
+    if rows is None:
+        return 0.0, 0.0, None
     if not isinstance(rows, list) or not rows:
         raise SnapshotValidationError(f"{WHERE}.seats", "席位数据为空")
     net_long = 0.0
@@ -311,13 +459,19 @@ def _multiplier(instrument: str) -> float:
 
 
 def _capital(*, quote: Mapping[str, Any], seats: Mapping[str, Any]) -> CapitalFlow:
-    """资金面：展期收益/期限结构/席位净多/一致度/主动买盘/放量。"""
-    term = as_mapping(quote.get("term_structure"), "exchange.term_structure")
+    """资金面：展期收益/期限结构/席位净多/一致度/主动买盘/放量。
+
+    卡 9-43 方案 A：真实源**不给** `term_structure` ⇒ 整段缺省按 `{}`（`roll_yield=None`、`term_structure=None`）；
+    显式传 `None` 仍按旧口径报错（`_mutated(term=None)` 的用例保持有效）。
+    """
+    raw_term = quote.get("term_structure", {})
+    term = as_mapping(raw_term, "exchange.term_structure")
     net_long, net_short, _ = _seat_totals(seats)
+    has_seats = bool(seats.get("seats"))
     return CapitalFlow(
         roll_yield=optional_number(term, "annualized_roll_yield", "exchange"),
         term_structure=_term_type(term),
-        seat_net_long_change=net_long - net_short,
+        seat_net_long_change=(net_long - net_short) if has_seats else None,
         seat_consensus=_consensus(net_long, net_short),
         net_buy_ratio=optional_number(quote, "taker_buy_ratio", "exchange"),
         volume_change_pct=optional_number(quote, "volume_change_pct", "exchange"),

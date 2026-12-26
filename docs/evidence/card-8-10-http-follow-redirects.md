@@ -2,7 +2,7 @@
 # 证据 · card-8-10-http-follow-redirects
 
 - card: docs/task-cards/card-8-10-http-follow-redirects.md
-- card_sha256: b7eaca540de606718bddf0bb3d3c9aca2360bebd52d322978472cf9f024c247f
+- card_sha256: d0e53cc438414baf00f506873aea3efac3b3605692c7846417c223274c4c97cf
 - tool_version: 1
 - result: pass
 
@@ -14,11 +14,11 @@
 | 4 | 传输层确实开启重定向（源码断言） | `uv run python -c "import pathlib,sys; t=pathlib.Path('src/structure_sentinel/services/sources/http.py').read_text(encoding='utf-8'); sys.exit(0 if 'follow_redirects=True' in t else 1)"` | 0 | pass | e3b0c44298fc1c14 |
 | 5 | GEX 仍指向 CBOE 真源且无占位域名 | `uv run python -c "import pathlib,sys; t=pathlib.Path('src/structure_sentinel/services/sources/gex.py').read_text(encoding='utf-8'); sys.exit(0 if 'cdn.cboe.com' in t and 'example.test' not in t else 1)"` | 0 | pass | e3b0c44298fc1c14 |
 | 6 | 未改 ETF 占位/依赖 | `git diff --quiet -- src/structure_sentinel/services/sources/etf_flow.py uv.lock` | 0 | pass | e3b0c44298fc1c14 |
-| 7 | 注册表仍 18 | `uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())==18, a()"` | 0 | pass | e3b0c44298fc1c14 |
+| 7 | 注册表只增不减（≥18；9-36/9-50 扩池后 91） | `uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())>=18, a()"` | 0 | pass | e3b0c44298fc1c14 |
 | 8 | Lint 0 error | `uv run ruff check .` | 0 | pass | f0d0b1081d9d3ebb |
-| 9 | 格式检查通过 | `uv run ruff format --check .` | 0 | pass | b6d7bdb57fe7801c |
-| 10 | 类型检查通过 | `uv run mypy .` | 0 | pass | 3c4d3c63f036fbc7 |
-| 11 | 分层契约 0 broken | `uv run lint-imports` | 0 | pass | 8b161b7c7197344b |
+| 9 | 格式检查通过 | `uv run ruff format --check .` | 0 | pass | 88fcf1ef2ab6662e |
+| 10 | 类型检查通过 | `uv run mypy .` | 0 | pass | 0a4eb2ba4018559f |
+| 11 | 分层契约 0 broken | `uv run lint-imports` | 0 | pass | ff9f35f64544cec2 |
 | 12 | 全量测试通过（分支覆盖 ≥97%） | `uv run pytest -q` | 0 | pass | 9ee9203ef08eee18 |
 
 ## 输出摘要
@@ -56,7 +56,7 @@
 - exit: 0
 - sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 
-### 7. 注册表仍 18
+### 7. 注册表只增不减（≥18；9-36/9-50 扩池后 91）
 - exit: 0
 - sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 
@@ -67,20 +67,20 @@
 
 ### 9. 格式检查通过
 - exit: 0
-- sha256: b6d7bdb57fe7801cf6c7372a550190abd7cb3879658f484b87dfb9496aa8e37a
-- 309 files already formatted
+- sha256: 88fcf1ef2ab6662e639aade59d9fb0d6cd0f051b05d641f178276bb12fd5fb57
+- 589 files already formatted
 
 ### 10. 类型检查通过
 - exit: 0
-- sha256: 3c4d3c63f036fbc730d016edc33bb851e1ea95e18d97d421f1414cf0819bb74c
-- Success: no issues found in 196 source files
+- sha256: 0a4eb2ba4018559f8e4bab57cacd04d375055775465466b374169ce552077cc5
+- Success: no issues found in 320 source files
 
 ### 11. 分层契约 0 broken
 - exit: 0
-- sha256: 8b161b7c7197344bc013968c3b3290e845129de5547550c57023367bd35d885d
-- ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
-- ╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
-- ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+- sha256: ff9f35f64544cec27f0e2afed4752f9cc9b41a53a7508f1ece822225383f5414
+- =============
+- Import Linter
+- =============
 
 ### 12. 全量测试通过（分支覆盖 ≥97%）
 - exit: 0

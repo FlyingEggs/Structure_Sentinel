@@ -190,7 +190,7 @@ def tier_alerts(
         previous = prev_tiers.get(row.instrument)
         if previous == row.tier:
             continue
-        if cooldown_minutes > 0 and _in_cooldown(
+        if cooldown_minutes > 0 and in_cooldown(
             stamps.get(row.instrument), now, cooldown
         ):
             continue
@@ -198,8 +198,11 @@ def tier_alerts(
     return tuple(events)
 
 
-def _in_cooldown(stamp: str | None, now: datetime, cooldown: timedelta) -> bool:
-    """上一次提醒时间不可解析 → 视为不在冷却期（宁可多提醒，不静默吞）。"""
+def in_cooldown(stamp: str | None, now: datetime, cooldown: timedelta) -> bool:
+    """上一次提醒时间不可解析 → 视为不在冷却期（宁可多提醒，不静默吞）。
+
+    卡 9-55 起公开：观察卡的逐卡冷却复用同一份判定（口径零改动）。
+    """
     if stamp is None:
         return False
     try:
@@ -294,6 +297,7 @@ __all__ = [
     "AlertEvent",
     "MonitorRow",
     "dump_state",
+    "in_cooldown",
     "parse_rows",
     "parse_state",
     "render_email",

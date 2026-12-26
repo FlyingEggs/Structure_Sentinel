@@ -86,7 +86,7 @@
 - [x] 单 symbol 失败不中断扫描（行里 `ERROR`，其它行照常） <!-- check: uv run pytest tests/test_scan_spot_market.py -q --no-cov -k "error" -->
 - [x] `--json` 输出字段齐全（symbol/decision/direction/no_trade_reason/odds/reward_risk/fuel/funding/macro） <!-- check: uv run pytest tests/test_scan_spot_market.py -q --no-cov -k "json" -->
 - [x] `spot_params` 仍与 8-1 的行为一致（`SPOT_INSTRUMENTS`/JSON 不变） <!-- check: uv run pytest tests/test_adapters_binance_spot.py tests/test_instrument_params_snapshot.py -q --no-cov -->
-- [x] 注册表未扩容（仍 18 个） <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())==18, a()" -->
+- [x] 注册表只增不减（≥18；9-36/9-50 扩池后 91） <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())>=18, a()" -->
 - [x] 引擎/契约/依赖零改动 <!-- check: git diff --quiet -- src/structure_sentinel/engine/ src/structure_sentinel/models/ pyproject.toml uv.lock -->
 - [x] 全量测试 + 类型/lint/契约 <!-- check: uv run pytest -q -->
 - [x] 真实扫描归档（含市值榜单 + 至少 20 行 `decision=` / `mcap=` 字段） <!-- check: uv run python -c "import pathlib,sys; p=pathlib.Path('docs/reports/card-8-2-scan-top20.md'); t=p.read_text(encoding='utf-8') if p.exists() else ''; sys.exit(0 if t.count('decision=') >= 20 and t.count('mcap=') >= 20 else 1)" -->

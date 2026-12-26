@@ -87,6 +87,28 @@ def test_get_json_value_maps_errors_to_data_source_error() -> None:
         )
 
 
+def test_non_json_body_becomes_data_source_error() -> None:
+    """卡 9-49：200 + 非 JSON（HTML / 限流页）也必须收敛成 `DataSourceError`。
+
+    否则 `response.json()` 抛的 `JSONDecodeError` 会穿透调用方的 `except DataSourceError` 兜底
+    （实测：东财席位页让商品每轮随机挂一只 ERROR）。
+    """
+    html = _transport(
+        lambda request: httpx.Response(200, text="<html>系统繁忙，请稍后再试</html>")
+    )
+
+    with pytest.raises(DataSourceError) as error:
+        html.get_json("https://example.test/seat", params={}, headers={})
+
+    assert str(error.value).startswith("响应不是合法 JSON：https://example.test/seat")
+    assert "Expecting value" in str(
+        error.value
+    )  # 原始解析异常的原因保留在文案里便于排障
+    with pytest.raises(DataSourceError) as value_error:
+        html.get_json_value("https://example.test/seat", params={}, headers={})
+    assert "响应不是合法 JSON" in str(value_error.value)
+
+
 def test_redirects_are_followed() -> None:
     """卡 8-10：307→200 链能走完并返回最终 JSON（CBOE 会 307 到 cdn-api）。"""
     seen: list[str] = []

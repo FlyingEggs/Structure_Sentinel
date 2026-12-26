@@ -89,7 +89,7 @@
 - [x] 零行为证明：三个新字段填满后 `TradePlan` 与基线逐字段相等；L3.6 结果不变 <!-- check: uv run pytest tests/test_engine_pipeline.py tests/test_engine_fragility.py -q --no-cov -->
 - [x] 架构定向扫描：燃料模块无 `asset_class`/品种名分支 <!-- check: uv run pytest tests/test_architecture.py -q --no-cov -->
 - [x] 完成时 engine/execution/thresholds/pyproject/uv.lock 零改动（8-7 起 engine/thresholds/pyproject 被后续卡修改，见 §7.6；此处对不可变产物 `uv.lock` 做可复现断言） <!-- check: git diff --quiet -- uv.lock -->
-- [x] 注册表未扩容（仍 18 个） <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())==18, a()" -->
+- [x] 注册表只增不减（≥18；9-36/9-50 扩池后 91） <!-- check: uv run python -c "from structure_sentinel.services.adapters import available_instruments as a; assert len(a())>=18, a()" -->
 - [x] Lint 0 error <!-- check: uv run ruff check . -->
 - [x] 格式检查通过 <!-- check: uv run ruff format --check . -->
 - [x] 类型检查通过 <!-- check: uv run mypy . -->

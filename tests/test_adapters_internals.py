@@ -7,9 +7,11 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -23,6 +25,8 @@ from structure_sentinel.models.errors import SnapshotValidationError
 from structure_sentinel.models.market import LiquidationZone
 from structure_sentinel.services.adapters.commodity import (
     COMMODITY_INSTRUMENTS,
+    COMMODITY_LISTED,
+    CONTRACT_MULTIPLIERS,
     CommodityAdapter,
     _commodity_params,
     _flag,
@@ -45,24 +49,86 @@ from structure_sentinel.services.adapters.metal import (
     _text_or_none as metal_text_or_none,
 )
 from structure_sentinel.services.sources import DataSourceError
-from structure_sentinel.services.sources.cftc import DEFAULT_BASE_URL as CFTC_URL
-from structure_sentinel.services.sources.cftc import CftcClient
-from structure_sentinel.services.sources.eastmoney import DEFAULT_BASE_URL as EM_URL
-from structure_sentinel.services.sources.eastmoney import EastmoneyClient
 from structure_sentinel.services.sources.exchange import DEFAULT_BASE_URL as EX_URL
 from structure_sentinel.services.sources.exchange import ExchangeClient
 
 FIXED_NOW = datetime(2026, 1, 6, 2, 0, tzinfo=timezone.utc)
-QUOTE_FRAGMENT = "/futures/quote"
+QUOTE_FRAGMENT = "/api/qt/stock/kline/get"
 SEATS_FRAGMENT = "/futures/seats"
-CFTC_FRAGMENT = "/cftc/positions"
-ETF_FRAGMENT = "/etf/flows"
+# 卡 9-43：席位真源 = 新浪全合约（主力合约派生）+ 持仓页 HTML
+POSITIONS_FRAGMENT = "vFutures_Positions_cjcc.php"
+SINA_CONTRACTS: list[dict[str, str]] = [
+    {
+        "symbol": "RB2605",
+        "name": "螺纹钢2605",
+        "exchange": "shfe",
+        "trade": "3450.000",
+        "high": "3520.000",
+        "low": "3380.000",
+        "position": "1500000",
+        "volume": "300000",
+        "tradedate": "2026-01-05",
+    },
+]
+
+
+def _seats_html(payload: Mapping[str, Any] | None) -> str:
+    """旧席位载荷 → 新浪持仓页 HTML（保持既有断言数值不变）。"""
+    data = payload.get("data") if isinstance(payload, Mapping) else None
+    rows = data.get("seats") if isinstance(data, Mapping) else None
+    items = (
+        [row for row in rows if isinstance(row, Mapping)]
+        if isinstance(rows, list)
+        else []
+    )
+    longs = "".join(
+        f"<tr><td>{index}</td><td> {row.get('name', '会员')} </td><td>10000</td>"
+        f"<td>{row.get('net_long_change', 0)}</td></tr>"
+        for index, row in enumerate(items, start=1)
+    )
+    shorts = "".join(
+        f"<tr><td>{index}</td><td> {row.get('name', '会员')} </td><td>10000</td>"
+        f"<td>{row.get('net_short_change', 0)}</td></tr>"
+        for index, row in enumerate(items, start=1)
+    )
+    head = (
+        "<tr><th>名次</th><th>会员简称</th><th class='number'>{side}</th>"
+        "<th class='number'>比上交易增减</th></tr>"
+    )
+    return (
+        "<html><body>"
+        f"<table>{head.format(side='成交量')}<tr><td>1</td><td> 东证期货 </td>"
+        "<td>10000</td><td>-8118</td></tr></table>"
+        f"<table>{head.format(side='多单持仓')}{longs}</table>"
+        f"<table>{head.format(side='空单持仓')}{shorts}</table>"
+        "</body></html>"
+    )
+
+
+CFTC_FRAGMENT = "/resource/6dca-aqww.json"
+ETF_FRAGMENT = "etf_flows.csv"
+FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 PRICE_GOLD = 2680.0
+# 卡 9-43：东财 kline 载荷（`lmt=1` 只回一行；行序 = 日期, 开, 收, 高, 低, 量）
+KLINE_LAST = 3450.0
+KLINE_HIGH = 3520.0
+KLINE_LOW = 3380.0
+KLINE_ROW = f"2026-01-05,{KLINE_LAST},{KLINE_LAST},{KLINE_HIGH},{KLINE_LOW},1000"
+KLINE_PAYLOAD: dict[str, object] = {
+    "data": {"name": "螺纹钢主连", "klines": [KLINE_ROW]}
+}
 
 
 class _Transport:
-    def __init__(self, payloads: Mapping[str, Mapping[str, Any]]) -> None:
+    def __init__(
+        self,
+        payloads: Mapping[str, Mapping[str, Any]],
+        value_payloads: Mapping[str, Any] | None = None,
+        text_payloads: Mapping[str, str] | None = None,
+    ) -> None:
         self._payloads = payloads
+        self._value_payloads = value_payloads or {}
+        self._text_payloads = text_payloads or {}
 
     def get_json(
         self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
@@ -72,23 +138,48 @@ class _Transport:
                 return payload
         raise DataSourceError(f"未预期的地址：{url}")
 
+    def get_json_value(
+        self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
+    ) -> Any:
+        """卡 9-43：新浪「全合约」数组端口；卡 9-48：CFTC Socrata 数组（按片段优先）。"""
+        for fragment, payload in self._value_payloads.items():
+            if fragment in url:
+                return payload
+        return SINA_CONTRACTS
+
     def get_text(
         self, url: str, *, params: Mapping[str, str], headers: Mapping[str, str]
     ) -> str:
-        """卡 9-13：商品适配器会取新浪期货日线；这里回一根就够（本文件不校验 bars）。"""
+        """卡 9-13/9-43：新浪日线 + 席位 HTML；卡 9-48：ETF 流向 CSV（按片段优先）。"""
+        for fragment, payload in self._text_payloads.items():
+            if fragment in url:
+                return payload
+        if POSITIONS_FRAGMENT in url:
+            return _seats_html(self._payloads.get(SEATS_FRAGMENT))
         return (
             'var _RB0=([{"d": "2026-01-05", "o": "1", "h": "2", '
             '"l": "0.5", "c": "1.5", "v": "10", "p": "20"}]);'
         )
 
 
+def _etf_csv() -> str:
+    """ETF 流向 fixture（卡 9-48 D6：9-10 的 CSV 形状）。"""
+    return (FIXTURES_DIR / "etf_flows_sample.csv").read_text(encoding="utf-8")
+
+
+def _cftc_rows() -> list[dict[str, Any]]:
+    """CFTC Socrata fixture（顶层数组，直接读 JSON）。"""
+    rows: list[dict[str, Any]] = json.loads(
+        (FIXTURES_DIR / "cftc_socrata_gold.json").read_text(encoding="utf-8")
+    )
+    return rows
+
+
 def _metal_adapter(load: Callable[[str], Mapping[str, Any]]) -> MetalAdapter:
     transport = _Transport(
-        {
-            QUOTE_FRAGMENT: load("exchange_quote_gold_distinct.json"),
-            CFTC_FRAGMENT: load("cftc_gold.json"),
-            ETF_FRAGMENT: load("etf_flow_nvda.json"),
-        }
+        {QUOTE_FRAGMENT: load("exchange_quote_gold_distinct.json")},
+        {CFTC_FRAGMENT: _cftc_rows()},
+        {ETF_FRAGMENT: _etf_csv()},
     )
     return MetalAdapter(
         METAL_INSTRUMENTS["gold"], transport=transport, clock=lambda: FIXED_NOW
@@ -153,10 +244,22 @@ def test_metal_quality_is_complete(
 
 def test_metal_quality_degrades_when_a_source_is_empty() -> None:
     """有一路返回空对象 → completeness 必须是 2/3（不是默认的 1.0）。"""
-    quality = metal_quality(quote={"last": 1.0}, cftc={}, etf={"net_flow_usd": 1.0})
+    quality = metal_quality(
+        quote={"last": 1.0}, cftc={}, etf={"net_flow_usd": 1.0}, instrument="gold"
+    )
 
     assert quality.completeness == pytest.approx(2 / 3)
     assert quality.staleness_seconds == pytest.approx(0.0)
+
+
+def test_metal_quality_ignores_unconfigured_etf_leg() -> None:
+    """卡 9-48 D7 修订：没配 ETF 代码的品种（原油）→ 只按已配的两条腿算，完整度 1.0。"""
+    quality = metal_quality(
+        quote={"last": 1.0}, cftc={"net_long": 1.0}, etf={}, instrument="crude_oil"
+    )
+
+    assert quality.sources == ("exchange", "cftc")
+    assert quality.completeness == pytest.approx(1.0)
 
 
 def test_metal_zone_is_exact(
@@ -170,7 +273,7 @@ def test_metal_zone_is_exact(
             price=2715.0,
             notional_usd=12000.0 * CONTRACT_SIZE_OZ * PRICE_GOLD,
             side="long",
-            quality="HIGH",
+            quality="MEDIUM",  # 卡 9-48 D8：CFTC 不给 top_share → 中性 MEDIUM
             source="cftc_net_long",
             fuel_type="SEAT_SQUEEZE",
         ),
@@ -287,63 +390,30 @@ class _Recorder:
         return self._payload
 
 
-@pytest.mark.parametrize(
-    ("factory", "default_url", "path", "section"),
-    [
-        (CftcClient, CFTC_URL, "/cftc/positions", "cftc"),
-        (EastmoneyClient, EM_URL, "/futures/seats", "eastmoney"),
-        (ExchangeClient, EX_URL, "/futures/quote", "exchange"),
-    ],
-)
-def test_client_wiring(
-    factory: Callable[..., Any], default_url: str, path: str, section: str
-) -> None:
-    """三个客户端必须用默认 base_url + 正确路径 + symbol 参数 + accept 头。"""
-    transport = _Recorder()
-
-    client = factory(transport)
-    data = client.fetch("RB")
-
-    url, params, headers = transport.requests[0]
-    assert url == f"{default_url}{path}"
-    assert params == {"symbol": "RB"}
-    assert headers == {"accept": "application/json"}
-    assert data == {"ok": 1}
-
-
-def test_client_returns_data_section() -> None:
-    """只返回 ``data`` 段；缺 ``data`` 或不是对象要报错，不能返回原始 payload。"""
-    assert CftcClient(_Recorder({"data": {"net_long": 1.0}})).fetch("GC") == {
-        "net_long": 1.0
-    }
-    with pytest.raises(DataSourceError, match=r"cftc\.data"):
-        CftcClient(_Recorder({"no_data": 1})).fetch("GC")
+def test_exchange_client_returns_data_section() -> None:
+    """只返回 ``data`` 段；不是对象要报错，不能返回原始 payload。"""
     with pytest.raises(DataSourceError, match=r"exchange\.data"):
         ExchangeClient(_Recorder({"data": [1]})).fetch("RB")
 
 
-@pytest.mark.parametrize(
-    ("factory", "section"),
-    [
-        (CftcClient, "cftc"),
-        (EastmoneyClient, "eastmoney"),
-        (ExchangeClient, "exchange"),
-    ],
-)
-def test_client_rejects_non_mapping_data(
-    factory: Callable[..., Any], section: str
-) -> None:
-    with pytest.raises(DataSourceError, match=f"{section}.data 必须是 JSON 对象"):
-        factory(_Recorder({"data": "text"})).fetch("X")
+def test_exchange_client_wiring() -> None:
+    """卡 9-43：`ExchangeClient` 走东财 `push2his` kline（`secid` 由交易所 + 品种派生）。"""
+    transport = _Recorder(KLINE_PAYLOAD)
 
+    data = ExchangeClient(transport).fetch("RB", exchange="SHFE")
 
-def test_client_custom_base_url_is_honoured() -> None:
-    """base_url 可注入（录制替身走本地地址）。"""
-    transport = _Recorder()
-
-    CftcClient(transport, base_url="https://local.test").fetch("GC")
-
-    assert transport.requests[0][0].startswith("https://local.test")
+    url, params, headers = transport.requests[0]
+    assert url == f"{EX_URL}/api/qt/stock/kline/get"
+    assert params["secid"] == "113.rbm"
+    assert params["klt"] == "101"
+    assert headers == {
+        "accept": "application/json",
+        "referer": "https://quote.eastmoney.com/",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+    }
+    assert data["last"] == KLINE_LAST
+    assert data["high"] == KLINE_HIGH
+    assert data["low"] == KLINE_LOW
 
 
 # —— 模块常量契约：把 `_metal_params` / `_commodity_params` 的构造纳入覆盖 ——
@@ -400,10 +470,21 @@ def test_commodity_param_templates_are_exact() -> None:
     assert {
         "rebar": expected_rebar,
         "soybean_meal": expected_meal,
+        **{
+            name: replace(
+                expected_rebar, instrument=name, symbol=symbol, exchange=exchange
+            )
+            for name, symbol, exchange in COMMODITY_LISTED
+        },
     } == COMMODITY_INSTRUMENTS
     # 直接调用构造器：导入期执行过，但**必须由测试再调一次**（否则 mutmut 记为 no tests）
     assert _commodity_params("rebar", "RB") == expected_rebar
     assert _commodity_params("soybean_meal", "M") == expected_meal
+    for name, symbol, exchange in COMMODITY_LISTED:
+        assert (
+            _commodity_params(name, symbol, exchange=exchange)
+            == (COMMODITY_INSTRUMENTS[name])
+        )
 
 
 def test_multiplier_and_flag_are_exact() -> None:
@@ -412,6 +493,37 @@ def test_multiplier_and_flag_are_exact() -> None:
     assert _multiplier("soybean_meal") == pytest.approx(10.0)
     assert _flag({"is_holiday_eve": True}, "is_holiday_eve") is True
     assert _flag({"is_holiday_eve": False}, "is_holiday_eve") is False
+
+
+# 卡 9-36 阶段 C：18 个商品的乘数逐条钉住（来源见 commodity.CONTRACT_MULTIPLIERS 的注释）
+TWO_EXISTING = 2
+MULTIPLIER_CASES: tuple[tuple[str, float], ...] = (
+    ("hot_rolled_coil", 10.0),
+    ("silver", 15.0),
+    ("aluminum", 5.0),
+    ("copper", 5.0),
+    ("methanol", 10.0),
+    ("pta", 5.0),
+    ("soda_ash", 20.0),
+    ("glass", 20.0),
+    ("cotton", 5.0),
+    ("sugar", 10.0),
+    ("rapeseed_oil", 10.0),
+    ("urea", 20.0),
+    ("pvc", 5.0),
+    ("polypropylene", 5.0),
+    ("ethylene_glycol", 10.0),
+    ("iron_ore", 100.0),
+    ("coking_coal", 60.0),
+    ("hog", 16.0),
+)
+
+
+@pytest.mark.parametrize(("instrument", "expected"), MULTIPLIER_CASES)
+def test_commodity_multipliers_are_exact(instrument: str, expected: float) -> None:
+    """每个新商品的合约乘数都必须与交易所合约表一致（错一位 → 名义额量级错）。"""
+    assert _multiplier(instrument) == pytest.approx(expected)
+    assert len(CONTRACT_MULTIPLIERS) == len(MULTIPLIER_CASES) + TWO_EXISTING
 
 
 @pytest.mark.parametrize("value", ["yes", 1, None])
@@ -438,41 +550,26 @@ class _FlakyTransport:
 
 DEFAULT_RETRIES = 3
 REPEAT_CALLS = 2
+# 卡 9-43：主源（kline）失败 1 次 + 降级源（push2 快照）1 次
+KLINE_PLUS_SNAPSHOT_CALLS = 2
 
 
-@pytest.mark.parametrize("factory", [CftcClient, EastmoneyClient, ExchangeClient])
-def test_client_forwards_attempts_to_base(factory: Callable[..., Any]) -> None:
-    """``attempts`` 必须转发给基类：不转发就退化成基类默认的 3 次重试。"""
+def test_exchange_client_forwards_attempts_to_base() -> None:
+    """卡 9-43：`attempts=1` 时主源只试 1 次；失败后**降级**到快照再试 1 次（合计 2 次往返）。"""
     transport = _FlakyTransport()
 
     with pytest.raises(DataSourceError):
-        factory(transport, attempts=1).fetch("X")
+        ExchangeClient(transport, attempts=1).fetch("RB")
 
-    assert transport.calls == 1
+    assert transport.calls == KLINE_PLUS_SNAPSHOT_CALLS
 
 
-@pytest.mark.parametrize("factory", [CftcClient, EastmoneyClient, ExchangeClient])
-def test_client_forwards_cache_ttl_to_base(factory: Callable[..., Any]) -> None:
-    """``cache_ttl_s`` 必须转发给基类：不转发就没有缓存（同参请求打两次网络）。"""
-    transport = _Recorder()
-    client = factory(transport, cache_ttl_s=10.0)
+def test_exchange_client_forwards_cache_ttl_to_base() -> None:
+    """卡 9-43：`ExchangeClient` 同样把 ``cache_ttl_s`` 转发给基类（同参第二次命中缓存）。"""
+    transport = _Recorder(KLINE_PAYLOAD)
+    client = ExchangeClient(transport, cache_ttl_s=10.0)
 
-    client.fetch("X")
-    client.fetch("X")
+    client.fetch("RB")
+    client.fetch("RB")
 
     assert len(transport.requests) == 1
-
-
-def test_client_default_attempts_and_cache_ttl_are_declared() -> None:
-    """默认值本身也是契约：3 次重试、0 秒缓存（默认不缓存，避免脏数据）。"""
-    transport = _FlakyTransport()
-
-    with pytest.raises(DataSourceError):
-        CftcClient(transport).fetch("X")
-
-    assert transport.calls == DEFAULT_RETRIES
-    recorder = _Recorder()
-    client = CftcClient(recorder)
-    client.fetch("X")
-    client.fetch("X")
-    assert len(recorder.requests) == REPEAT_CALLS

@@ -15,6 +15,16 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 
 from structure_sentinel.services.daily_report import DISCLAIMER_LINES, ReportMeta
+from structure_sentinel.services.evidence import (
+    CRITICAL_LAYER_TOTAL,
+    EVIDENCE_FACTORS,
+    EVIDENCE_HIGH,
+    EVIDENCE_LOW,
+    EVIDENCE_MEDIUM,
+    EVIDENCE_RATINGS,
+    EVIDENCE_SPECULATIVE,
+    grade,
+)
 from structure_sentinel.services.expectancy import SetupModel
 
 WHERE = "watchlist_report"
@@ -43,6 +53,30 @@ CONF_DIGITS = 2
 REST_HEADER = "| 品种 | 资产类 | 决策 | 方向 | 原因 | 闸门 | 缺失层 | 错误 |"
 REST_RULE = "|---|---|---|---|---|---|---|---|"
 EMPTY = "（无）"
+# 卡 9-39：信号可信度（数据完整性折扣）——只影响呈现，不改引擎 `confidence` / `tier`
+# 卡 9-40：折扣表下沉到 `services/evidence.py`（唯一事实源；引擎/闸门/呈现层共用），此处只做别名
+RATING_HIGH = EVIDENCE_HIGH
+RATING_MEDIUM = EVIDENCE_MEDIUM
+RATING_LOW = EVIDENCE_LOW
+RATING_SPECULATIVE = EVIDENCE_SPECULATIVE
+SIGNAL_RATINGS = EVIDENCE_RATINGS
+CREDIBILITY_FACTORS = EVIDENCE_FACTORS
+# 卡 9-42：`ERROR` 行（没跑出信号）**没有**可信度可评——不许因为「缺口为空」被判成 HIGH
+RATING_NOT_APPLICABLE = "N/A"
+ACTION_HINT_ERROR = "无信号（ERROR）"
+ACTION_HINTS: dict[str, str] = {
+    RATING_HIGH: "可按计划",
+    RATING_MEDIUM: "可按计划（注意缺口）",
+    RATING_LOW: "降半仓候选",
+    RATING_SPECULATIVE: "仅候选（不下单）",
+    RATING_NOT_APPLICABLE: ACTION_HINT_ERROR,
+}
+GAP_L4 = "capital"
+GAP_L36 = "fragility"
+PROXY_L3_MARKER = "volume_profile(proxy)"
+L36_REASONING_KEY = "layer_3_6_fragility"
+SKIPPED_MARKER = "SKIPPED"
+CREDIBILITY_DIGITS = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +163,78 @@ def tier_of(row: InstrumentRow) -> str:
     return TIER_ERROR
 
 
+@dataclass(frozen=True, slots=True)
+class SignalCredibility:
+    """卡 9-39：信号可信度（由**数据完整性**推导；与引擎 `confidence`（赔率口径）是两件事）。"""
+
+    rating: str
+    factor: float
+    missing: tuple[str, ...]
+    proxy_l3: bool
+    coverage: int
+    coverage_total: int
+    discounted_confidence: float | None
+    action_hint: str
+
+
+def _l36_skipped(row: InstrumentRow) -> bool:
+    """逐层留痕里 L3.6 是否 SKIPPED（没有输入）。"""
+    return any(
+        key == L36_REASONING_KEY and SKIPPED_MARKER in value
+        for key, value in row.reasoning
+    )
+
+
+def _error_credibility() -> SignalCredibility:
+    """卡 9-42：`ERROR` 行没有信号 → 评级 `N/A`（`coverage 0/3`、`factor 0.0`、无参考置信度）。"""
+    return SignalCredibility(
+        rating=RATING_NOT_APPLICABLE,
+        factor=0.0,
+        missing=(),
+        proxy_l3=False,
+        coverage=0,
+        coverage_total=CRITICAL_LAYER_TOTAL,
+        discounted_confidence=None,
+        action_hint=ACTION_HINT_ERROR,
+    )
+
+
+def signal_credibility(row: InstrumentRow) -> SignalCredibility:
+    """按数据完整性折算信号可信度（卡 9-39 D1 / 9-40 D1）：缺证据 → 降级，**不改 row.confidence**。
+
+    卡 9-42：`ERROR`（取数/判定失败、没跑出信号）先短路成 `N/A`——它的 `data_gaps` / `reasoning`
+    都是空的，按缺口口径会被误判成「三层齐全 → HIGH」。
+    """
+    if tier_of(row) == TIER_ERROR:
+        return _error_credibility()
+    gaps = set(row.data_gaps)
+    graded = grade(
+        l4_present=GAP_L4 not in gaps,
+        l36_present=GAP_L36 not in gaps and not _l36_skipped(row),
+        l3_proxy=any(PROXY_L3_MARKER in note for note in row.notes),
+    )
+    discounted = (
+        None
+        if row.confidence is None
+        else round(row.confidence * graded.factor, CREDIBILITY_DIGITS)
+    )
+    return SignalCredibility(
+        rating=graded.rating,
+        factor=graded.factor,
+        missing=graded.missing,
+        proxy_l3=graded.proxy_l3,
+        coverage=graded.coverage,
+        coverage_total=graded.coverage_total,
+        discounted_confidence=discounted,
+        action_hint=ACTION_HINTS[graded.rating],
+    )
+
+
+def credibility_tag(row: InstrumentRow) -> str:
+    """``[SPECULATIVE]`` 形式的后缀（邮件点名用）。"""
+    return f"[{signal_credibility(row).rating}]"
+
+
 def render_markdown(report: WatchlistReport) -> str:
     """渲染 Markdown：重点候选逐条卡片（三档）+ 其余摘要表 + 口径与免责。"""
     lines: list[str] = [
@@ -184,12 +290,38 @@ def _card(row: InstrumentRow) -> list[str]:
         f"- 入场 {_price(row.entry)} / 止损 {_price(row.stop_loss)} / 目标 {_price(row.take_profit)}",
         f"- R:R {_num(row.reward_risk, RR_DIGITS)}（风险 {_pct(row.risk_pct)} · 目标 {_pct(row.reward_pct)}）",
         f"- 仓位 {_fraction_pct(row.position_size_pct)} / 杠杆 {_leverage(row.leverage)}"
-        f" / 置信度 {_num(row.confidence, CONF_DIGITS)}",
+        f" / 置信度 {_num(row.confidence, CONF_DIGITS)}（赔率口径 min(1, 赔率/3)）",
+        *_credibility_lines(row),
         f"- 闸门 {row.gate_status}：{row.gate_reason}",
         f"- 缺失层：{_join(row.data_gaps)}",
         f"- 波段命中：{_join(row.swing_hits)}",
         f"- 备注：{_join(row.notes)}",
     ]
+
+
+def _credibility_lines(row: InstrumentRow) -> list[str]:
+    """卡 9-39：信号可信度 + 证据完整度（紧跟仓位行，一眼可见）。"""
+    cred = signal_credibility(row)
+    return [
+        f"- 信号可信度 {cred.rating}（折扣 ×{cred.factor:.2f} · 建议 {cred.action_hint}）"
+        f" · 参考置信度 {_num(cred.discounted_confidence, CREDIBILITY_DIGITS)}",
+        f"- 证据完整度 {cred.coverage}/{cred.coverage_total}（缺：{_join(cred.missing)}）",
+    ]
+
+
+def _credibility_payload(row: InstrumentRow) -> dict[str, object]:
+    """卡 9-39：机读版信号可信度（追加键，旧消费者忽略）。"""
+    cred = signal_credibility(row)
+    return {
+        "rating": cred.rating,
+        "factor": cred.factor,
+        "missing": list(cred.missing),
+        "proxy_l3": cred.proxy_l3,
+        "coverage": cred.coverage,
+        "coverage_total": cred.coverage_total,
+        "discounted_confidence": cred.discounted_confidence,
+        "action_hint": cred.action_hint,
+    }
 
 
 def _rest_table(grouped: dict[str, tuple[InstrumentRow, ...]]) -> list[str]:
@@ -232,6 +364,7 @@ def _row_payload(row: InstrumentRow) -> dict[str, object]:
         "error": row.error,
         "reasoning": dict(row.reasoning),
         "model": None if row.model is None else asdict(row.model),
+        "signal_credibility": _credibility_payload(row),
     }
 
 
@@ -271,14 +404,24 @@ def _join(values: Sequence[str]) -> str:
 
 
 __all__ = [
+    "ACTION_HINTS",
+    "CREDIBILITY_FACTORS",
     "FOCUS_TIERS",
     "NO_RISK_REWARD",
+    "RATING_HIGH",
+    "RATING_LOW",
+    "RATING_MEDIUM",
+    "RATING_SPECULATIVE",
+    "SIGNAL_RATINGS",
     "WATCHLIST_NOTES",
     "InstrumentRow",
     "RiskReward",
+    "SignalCredibility",
     "WatchlistReport",
+    "credibility_tag",
     "render_json",
     "render_markdown",
     "risk_reward",
+    "signal_credibility",
     "tier_of",
 ]

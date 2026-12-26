@@ -10,6 +10,7 @@ import pytest
 
 from structure_sentinel.engine.layers.market_state import ADX_PERIOD
 from structure_sentinel.engine.pipeline import (
+    _anchor_primaries,
     _exit_gate,
     _flip_level,
     _resolve_direction,
@@ -114,7 +115,8 @@ def test_active_path_produces_trade_plan() -> None:
     assert plan.symbol == BTC_PARAMS.symbol
     assert plan.timestamp == AS_OF
     assert plan.order_type == "LIMIT"
-    assert plan.confidence == pytest.approx(1.0)
+    # 卡 9-40：`_input()` 缺 L4（capital/funding）与 L3.6（fragility）→ LOW → 置信度 ×0.45（1.0 → 0.45）
+    assert plan.confidence == pytest.approx(0.45)
     assert plan.entry_price == pytest.approx(PRICE)
     assert plan.stop_loss == pytest.approx(102.0)
     assert plan.take_profit == pytest.approx(90.0)
@@ -504,6 +506,75 @@ def test_early_exit_reasoning_keeps_only_evaluated_layers() -> None:
     }
 
 
+def test_precheck_early_exit_keeps_state_and_event_labels() -> None:
+    """卡 9-40 变异复跑：预检早退也要带出**真实** L0.5 状态与 L2 事件标签（不许退化成 SKIPPED/NO_EVENT）。"""
+    inp = _input(
+        quality=DataQuality(staleness_seconds=999.0),
+        bars=_rising_bars(2 * ADX_PERIOD),
+        event=PRICED,
+    )
+
+    plan = run_pipeline(inp, BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.no_trade_reason == "DATA_QUALITY_BELOW_GATE"
+    assert plan.reasoning == {
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_0_5_state": f"UP|ADX={RISING_ADX:.1f}|TREND",
+        "layer_2_event": "priced",
+    }
+
+
+def test_direction_early_exit_keeps_state_event_and_capital_labels() -> None:
+    """L3 无方向偏置早退时，L0.5 状态 / L2 事件 / L4 资金标签同样必须是真实值。"""
+    funding = FundingFlowSnapshot(
+        funding_rate=0.0001,
+        short_liquidation_share=0.20,
+        cvd=5_000_000.0,
+        etf_net_flow_usd=200_000_000.0,
+        etf_net_flow_positive_days=2,
+    )
+    base = _input(
+        zones=(LiquidationZone(price=110.0, notional_usd=1e8, side="short"),),
+        bars=_rising_bars(2 * ADX_PERIOD),
+        event=PRICED,
+    )
+    inp = replace(base, market=replace(base.market, funding=funding))
+
+    plan = run_pipeline(inp, BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.no_trade_reason == "L3_NO_DIRECTIONAL_BIAS"
+    assert plan.reasoning["layer_0_5_state"] == f"UP|ADX={RISING_ADX:.1f}|TREND"
+    assert plan.reasoning["layer_2_event"] == "priced"
+    assert plan.reasoning["layer_4_capital"] == "accumulation"
+
+
+def test_confirmation_wait_keeps_rich_mid_labels() -> None:
+    """L6 未确认（等确认）时，同一条 reasoning 里的 L0.5 / L2 / L4 标签也必须真实。"""
+    funding = FundingFlowSnapshot(
+        funding_rate=0.0001,
+        short_liquidation_share=0.20,
+        cvd=5_000_000.0,
+        etf_net_flow_usd=200_000_000.0,
+        etf_net_flow_positive_days=2,
+    )
+    flat_volume = tuple(
+        PriceBar(
+            close=100.0 + index, high=100.5 + index, low=99.5 + index, volume=100.0
+        )
+        for index in range(2 * ADX_PERIOD)
+    )
+    base = _input(bars=flat_volume, event=PRICED)
+    inp = replace(base, market=replace(base.market, funding=funding))
+
+    plan = run_pipeline(inp, BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.decision == "WAIT_CONFIRMATION"
+    assert plan.no_trade_reason == "L6_NOT_CONFIRMED"
+    assert plan.reasoning["layer_0_5_state"] == f"UP|ADX={RISING_ADX:.1f}|TREND"
+    assert plan.reasoning["layer_2_event"] == "priced"
+    assert plan.reasoning["layer_4_capital"] == "accumulation"
+
+
 def test_long_side_path_mirrors_short() -> None:
     """上方燃料更厚时反向成立：多单、止损在下、目标上方清算区。"""
     plan = run_pipeline(_input(zones=LONG_BIAS_ZONES), BTC_PARAMS, DEFAULT_THRESHOLDS)
@@ -618,7 +689,7 @@ def test_l6_uses_passed_thresholds() -> None:
 
 
 def test_confidence_scales_with_odds() -> None:
-    """置信度 = 赔率 ÷ 3 并封顶 1；赔率 1.6 时必须落在 0.533。"""
+    """置信度 = 赔率 ÷ 3 封顶 1，再乘证据折扣（卡 9-40）；赔率 1.6 → 0.533 × 0.45（LOW）= 0.24。"""
     zones = (
         LiquidationZone(price=110.0, notional_usd=250_000_000.0, side="short"),
         LiquidationZone(price=90.0, notional_usd=400_000_000.0, side="long"),
@@ -627,7 +698,7 @@ def test_confidence_scales_with_odds() -> None:
     plan = run_pipeline(_input(zones=zones), BTC_PARAMS, DEFAULT_THRESHOLDS)
 
     assert plan.decision == "TRADE"
-    assert plan.confidence == pytest.approx(0.5333, abs=1e-4)
+    assert plan.confidence == pytest.approx(0.24, abs=1e-4)
 
 
 def test_odds_threshold_boundary_passes() -> None:
@@ -1124,3 +1195,97 @@ def test_precheck_trend_uses_passed_thresholds() -> None:
 
     assert blocked.no_trade_reason == "L0_TREND_BLOCKS"
     assert passed.no_trade_reason == "L0_DIRECTION_NOT_ALLOWED"
+
+
+# ---------------------------------------------------- 卡 9-40：证据折扣 / 弃权
+
+COMPLETE_FRAGILITY = FragilityInput(
+    compression_percentile=50.0,
+    crowding_percentile=50.0,
+    deviation_percentile=50.0,
+)
+PROXY_PARAMS = replace(BTC_PARAMS, fuel_source="volume_profile")
+
+
+def _complete_input() -> EngineInput:
+    """证据齐全：L4（capital）+ L3.6（fragility）。"""
+    return replace(
+        _input(),
+        capital=CapitalFlow(put_call_ratio=0.63),
+        fragility=COMPLETE_FRAGILITY,
+    )
+
+
+def test_complete_evidence_keeps_confidence_undiscounted() -> None:
+    """三类关键层齐全（非代理）→ HIGH：置信度与卡 9-39 之前逐字相同。"""
+    plan = run_pipeline(_complete_input(), BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.decision == "TRADE"
+    assert plan.confidence == pytest.approx(1.0)
+    assert plan.reasoning["layer_evidence"] == "factor=1.00|HIGH"
+    assert plan.no_trade_reason is None
+
+
+def test_missing_evidence_discounts_confidence_without_abstaining() -> None:
+    """缺 L4 + L3.6 但非代理 → LOW：只打折（×0.45），**不**弃权（卡 9-40 D4）。"""
+    plan = run_pipeline(_input(), BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.decision == "TRADE"
+    assert plan.confidence == pytest.approx(0.45)
+    assert plan.reasoning["layer_evidence"] == "factor=0.45|LOW"
+    assert plan.no_trade_reason is None
+
+
+def test_proxy_with_complete_l4_is_low_not_abstain() -> None:
+    """L4 有数据、但 L3 走代理 → LOW（×0.45），仍可 TRADE。"""
+    plan = run_pipeline(_complete_input(), PROXY_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.decision == "TRADE"
+    assert plan.confidence == pytest.approx(0.45)
+    assert plan.reasoning["layer_evidence"] == "factor=0.45|LOW"
+
+
+def test_speculative_evidence_abstains_to_wait_confirmation() -> None:
+    """L4 缺 + L3 代理 → SPECULATIVE：TRADE 弃权为 WAIT_CONFIRMATION（价位与折扣后置信度保留）。"""
+    plan = run_pipeline(_input(), PROXY_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.decision == "WAIT_CONFIRMATION"
+    assert plan.no_trade_reason == "EVIDENCE_INCOMPLETE"
+    assert plan.confidence == pytest.approx(0.30)
+    assert plan.reasoning["layer_evidence"] == "factor=0.30|SPECULATIVE"
+    assert plan.entry_price == pytest.approx(PRICE)
+
+
+# ------------------------------------------ 卡 9-44：引擎读「品类内秩 #1 的主锚」（查表，零品种分支）
+
+
+def test_anchor_primaries_come_from_table() -> None:
+    """TRADE 的 reasoning 带本品类四层**秩 #1 主锚**（BTC_PARAMS = CRYPTO）。"""
+    plan = run_pipeline(_input(), BTC_PARAMS, DEFAULT_THRESHOLDS)
+
+    assert plan.reasoning["layer_0_anchor_primary"] == "cme_share"
+    assert plan.reasoning["layer_3_5_anchor_primary"] == "etf_allocation"
+    assert plan.reasoning["layer_4_anchor_primary"] == "etf_flow"
+    assert plan.reasoning["layer_5_anchor_primary"] == "tactical_odds"
+
+
+def test_anchor_primaries_unknown_class_is_unknown() -> None:
+    """未登记品类 → 四层都写 `UNKNOWN`（不阻断流水线，也不编一个锚出来）。"""
+    assert _anchor_primaries("BOND") == {
+        "layer_0_anchor_primary": "UNKNOWN",
+        "layer_3_5_anchor_primary": "UNKNOWN",
+        "layer_4_anchor_primary": "UNKNOWN",
+        "layer_5_anchor_primary": "UNKNOWN",
+    }
+
+
+def test_early_exit_reasoning_has_no_anchor_primaries() -> None:
+    """早退 reasoning 不带锚主键（那是 TRADE 路径的追加键；早退仍是「只写已评估层」）。"""
+    plan = run_pipeline(
+        _input(bars=(PriceBar(close=100.0, volume=100.0),)),
+        BTC_PARAMS,
+        DEFAULT_THRESHOLDS,
+    )
+
+    assert plan.no_trade_reason == "L6_NOT_CONFIRMED"
+    assert "layer_0_anchor_primary" not in plan.reasoning

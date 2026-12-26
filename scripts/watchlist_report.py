@@ -22,6 +22,7 @@ import logging
 import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -29,15 +30,22 @@ from pathlib import Path
 from structure_sentinel.app import DecisionRequest, run_decision
 from structure_sentinel.engine.pipeline import run_pipeline
 from structure_sentinel.execution.risk_gate import evaluate_gate
-from structure_sentinel.models.contracts import Bar, GateContext, PriceBar
+from structure_sentinel.models.contracts import (
+    Bar,
+    EventWindow,
+    GateContext,
+    MacroState,
+    PriceBar,
+)
 from structure_sentinel.models.errors import SnapshotValidationError
+from structure_sentinel.models.market import FragilityInput, FundingFlowSnapshot
 from structure_sentinel.services import DataSourceError
 from structure_sentinel.services.adapters import (
     adapter_for,
     available_instruments,
     get_params,
 )
-from structure_sentinel.services.adapters.btc import CRYPTO_CONSTRAINTS
+from structure_sentinel.services.adapters.btc import CRYPTO_CONSTRAINTS, CryptoAdapter
 from structure_sentinel.services.backtest_inputs import build_engine_inputs
 from structure_sentinel.services.daily_report import ReportMeta
 from structure_sentinel.services.decision import CRYPTO_ASSET_CLASS
@@ -49,6 +57,7 @@ from structure_sentinel.services.sources.http import HttpTransport, HttpxTranspo
 from structure_sentinel.services.sources.sina_futures import SinaFuturesClient
 from structure_sentinel.services.sources.sina_us import SinaUsClient
 from structure_sentinel.services.swing_setups import evaluate_swing_setups
+from structure_sentinel.services.universe import DEFAULT_UNIVERSE
 from structure_sentinel.services.watchlist_report import (
     DASH,
     WATCHLIST_NOTES,
@@ -73,19 +82,22 @@ COINGLASS_KEY_ENV = "COINGLASS_API_KEY"
 ASSET_CLASS_US = "US_STOCK"
 ASSET_CLASS_COMMODITY = "COMMODITY"
 DEFAULT_SWING_BARS = 400
+DEFAULT_WORKERS = 4
 CRYPTO_PROXY_BARS = 200
 SWING_BUFFER = 5
 CRYPTO_BUFFER = 5
 TIMEOUT_S = 30.0
 MS_PER_DAY = 86_400_000
 MS_PER_HOUR = 3_600_000
-# 代理口径下确实缺的输入（顺序与 services/decision.py 的 _GAP_FIELDS 一致）
-PROXY_GAPS: tuple[str, ...] = ("macro", "events", "capital", "fragility")
-PROXY_NOTES: tuple[str, ...] = (
-    "l3=volume_profile(proxy)",
-    "capital(L4 未生效)",
-    "无 COINGLASS_API_KEY → Binance 代理口径",
-)
+# 代理口径下的缺口**全部**按取数结果动态记（卡 9-41 先改 capital/fragility；卡 9-49 把 macro/events 也接上 FRED）
+PROXY_NOTE_L3: str = "l3=volume_profile(proxy)"
+PROXY_NOTE_L0: str = "l0=fred"
+PROXY_NOTE_L0_MISSING: str = "macro(L0 未生效)"
+PROXY_NOTE_L10: str = "l10=fred+opex"
+PROXY_NOTE_L10_MISSING: str = "events(L10 未生效)"
+PROXY_NOTE_CAPITAL: str = "capital=binance_futures"
+PROXY_NOTE_CAPITAL_MISSING: str = "capital(L4 未生效)"
+PROXY_NOTE_KEY: str = "无 COINGLASS_API_KEY → Binance 代理口径"
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,16 +169,97 @@ def decide_live(
     )
 
 
-def decide_crypto_proxy(
-    instrument: str, *, clock: Callable[[], datetime]
+def _crypto_adapter(instrument: str) -> CryptoAdapter | None:
+    """取加密适配器（非加密品种 → ``None``；代理口径只走加密）。"""
+    adapter = adapter_for(instrument)
+    return adapter if isinstance(adapter, CryptoAdapter) else None
+
+
+def proxy_funding(instrument: str) -> FundingFlowSnapshot | None:
+    """代理口径的免费资金面（卡 9-41）：`CryptoAdapter.free_funding()`（7-2 的 Binance 合约端点）；失败 → None。"""
+    adapter = _crypto_adapter(instrument)
+    return None if adapter is None else adapter.free_funding()
+
+
+def proxy_fragility(
+    instrument: str, bars: tuple[PriceBar, ...]
+) -> FragilityInput | None:
+    """代理口径的 L3.6 输入（卡 9-41）：由 bars 派生（7-4 / 9-8）；全缺 → None。"""
+    adapter = _crypto_adapter(instrument)
+    return None if adapter is None else adapter.fragility_from(bars)
+
+
+def proxy_macro(instrument: str) -> MacroState | None:
+    """代理口径的 L0 宏观（卡 9-49）：``CryptoAdapter.macro_state()``（FRED 三序列）；取不到 → None。"""
+    adapter = _crypto_adapter(instrument)
+    return None if adapter is None else adapter.macro_state()
+
+
+def proxy_events(instrument: str) -> tuple[EventWindow, ...]:
+    """代理口径的 L10 事件日历（卡 9-49）：FRED 发布日程 + OPEX；取不到 → 空元组。"""
+    adapter = _crypto_adapter(instrument)
+    return () if adapter is None else adapter.event_windows()
+
+
+def _proxy_gaps(
+    funding: FundingFlowSnapshot | None,
+    fragility: FragilityInput | None,
+    macro: MacroState | None,
+    events: tuple[EventWindow, ...],
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """代理口径的动态 ``data_gaps`` / ``notes``（9-41 D1/D4 + 9-49）：取到就不记缺、文案如实。"""
+    gaps: list[str] = []
+    notes = [PROXY_NOTE_L3]
+    if macro is None:
+        gaps.append("macro")
+        notes.append(PROXY_NOTE_L0_MISSING)
+    else:
+        notes.append(PROXY_NOTE_L0)
+    if not events:
+        gaps.append("events")
+        notes.append(PROXY_NOTE_L10_MISSING)
+    else:
+        notes.append(PROXY_NOTE_L10)
+    if funding is None:
+        gaps.append("capital")
+        notes.append(PROXY_NOTE_CAPITAL_MISSING)
+    else:
+        notes.append(PROXY_NOTE_CAPITAL)
+    if fragility is None:
+        gaps.append("fragility")
+    notes.append(PROXY_NOTE_KEY)
+    return tuple(gaps), tuple(notes)
+
+
+def decide_crypto_proxy(  # noqa: PLR0913  # reason: 公开入口，5 个可选注入点（测试打桩）+ 时钟
+    instrument: str,
+    *,
+    clock: Callable[[], datetime],
+    funding_fn: Callable[[str], FundingFlowSnapshot | None] = proxy_funding,
+    fragility_fn: Callable[
+        [str, tuple[PriceBar, ...]], FragilityInput | None
+    ] = proxy_fragility,
+    macro_fn: Callable[[str], MacroState | None] = proxy_macro,
+    events_fn: Callable[[str], tuple[EventWindow, ...]] = proxy_events,
 ) -> DecisionOutcome:
-    """加密无 key 回退（D4）：Binance 1h 已收盘 K → volume_profile 代理 → 闸门。"""
+    """加密无 key 回退（D4 + 卡 9-41 + 9-49）：Binance 1h 已收盘 K → volume_profile 代理
+    + 免费资金面/L3.6 + FRED 宏观/事件日历 → 闸门。"""
     try:
         adapter = adapter_for(instrument)
         now = clock()
         series = _crypto_hourly(adapter.params.symbol, now)
         inputs = build_engine_inputs(series, zones_from_bars=True)
-        engine_input = replace(inputs[-1], constraints=CRYPTO_CONSTRAINTS)
+        base = replace(inputs[-1], constraints=CRYPTO_CONSTRAINTS)
+        funding = funding_fn(instrument)
+        fragility = fragility_fn(instrument, base.bars)
+        macro = macro_fn(instrument)
+        events = events_fn(instrument)
+        market = (
+            base.market if funding is None else replace(base.market, funding=funding)
+        )
+        engine_input = replace(
+            base, market=market, fragility=fragility, macro=macro, events=events
+        )
         plan = run_pipeline(engine_input, adapter.params, now=now)
         gate = evaluate_gate(
             plan,
@@ -182,6 +275,7 @@ def decide_crypto_proxy(
         LOGGER.warning("代理口径失败（%s）：%s", instrument, exc)
         return _failure(exc)
     executable = gate.adjusted_plan or plan
+    gaps, notes = _proxy_gaps(funding, fragility, macro, events)
     return DecisionOutcome(
         decision=executable.decision,
         direction=executable.direction,
@@ -194,8 +288,8 @@ def decide_crypto_proxy(
         confidence=executable.confidence,
         gate_status=gate.status,
         gate_reason=gate.reason,
-        data_gaps=PROXY_GAPS,
-        notes=PROXY_NOTES,
+        data_gaps=gaps,
+        notes=notes,
         reasoning=tuple(executable.reasoning.items()),
     )
 
@@ -364,18 +458,38 @@ def _parse(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="全品种十层日报 v2（注册表逐品种：十层 + 闸门 + 波段）"
     )
-    parser.add_argument("--instruments", help="逗号分隔的品种子集（缺省 = 注册表全部）")
+    parser.add_argument(
+        "--instruments",
+        help=f"逗号分隔的品种子集（缺省 = 默认范围 {len(DEFAULT_UNIVERSE)} 个：卡 9-50）",
+    )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        dest="all_instruments",
+        help=f"跑注册表全部 {len(available_instruments())} 个（默认只跑 {len(DEFAULT_UNIVERSE)} 个）",
+    )
     parser.add_argument("--swing-bars", type=int, default=DEFAULT_SWING_BARS)
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=DEFAULT_WORKERS,
+        help=f"并发抓取品种数（默认 {DEFAULT_WORKERS}；卡 9-36 阶段 D）",
+    )
     parser.add_argument("--out", type=Path, help="Markdown 落盘路径")
     parser.add_argument("--out-json", type=Path, help="机读 JSON 落盘路径")
     return parser.parse_args(argv)
 
 
-def _resolve_instruments(raw: str | None) -> tuple[str, ...]:
-    """子集过滤；未知品种 → ``SnapshotValidationError``（不静默忽略）。"""
+def _resolve_instruments(
+    raw: str | None, *, all_instruments: bool = False
+) -> tuple[str, ...]:
+    """子集过滤；未知品种 → ``SnapshotValidationError``（不静默忽略）。
+
+    缺省 = ``DEFAULT_UNIVERSE``（卡 9-50：池 + 金属 52 个）；``--all`` 才跑注册表全集 90。
+    """
     known = available_instruments()
     if raw is None:
-        return known
+        return known if all_instruments else DEFAULT_UNIVERSE
     chosen = tuple(part.strip() for part in raw.split(",") if part.strip())
     if not chosen:
         raise SnapshotValidationError("watchlist.instruments", "--instruments 不能为空")
@@ -390,7 +504,31 @@ def _resolve_instruments(raw: str | None) -> tuple[str, ...]:
 def _validate(args: argparse.Namespace) -> str | None:
     if args.swing_bars < 1:
         return "--swing-bars 必须 ≥ 1"
+    if args.workers < 1:
+        return "--workers 必须 ≥ 1"
     return None
+
+
+def _collect(
+    names: Sequence[str],
+    *,
+    decide: Decider,
+    swing: SwingHits,
+    bars: int,
+    workers: int,
+) -> tuple[InstrumentRow, ...]:
+    """按注册表顺序跑一遍（卡 9-36 阶段 D：``workers > 1`` 时并发抓取，输出顺序不变）。"""
+    if workers <= 1 or len(names) <= 1:
+        return tuple(
+            build_row(name, decide=decide, swing=swing, bars=bars) for name in names
+        )
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return tuple(
+            pool.map(
+                lambda name: build_row(name, decide=decide, swing=swing, bars=bars),
+                names,
+            )
+        )
 
 
 def _write(path: Path, text: str) -> None:
@@ -413,7 +551,9 @@ def main(
         sys.stderr.write(refusal + "\n")
         return EXIT_INPUT_ERROR
     try:
-        names = _resolve_instruments(args.instruments)
+        names = _resolve_instruments(
+            args.instruments, all_instruments=args.all_instruments
+        )
     except SnapshotValidationError as exc:
         sys.stderr.write(f"{exc}\n")
         return EXIT_INPUT_ERROR
@@ -426,9 +566,8 @@ def main(
             asset_class, symbol, bars, clock=clock
         )
     )
-    rows = tuple(
-        build_row(name, decide=decider, swing=hits_fn, bars=args.swing_bars)
-        for name in names
+    rows = _collect(
+        names, decide=decider, swing=hits_fn, bars=args.swing_bars, workers=args.workers
     )
     report = WatchlistReport(
         meta=ReportMeta(

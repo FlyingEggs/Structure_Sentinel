@@ -61,3 +61,20 @@ data/scan_watch_us.json
 # ---- 批量日线缓存（卡 9-28）----
 # 运行时落盘：scripts/batch_bars.py 写 <asset>/<SYMBOL>.json（不入库；靠 manifest 指纹复算）
 data/bars/
+
+# ---- 标准化输入包（卡 9-30）----
+# 运行时落盘：scripts/build_packets.py 写 <asset>/<SYMBOL>.json + manifest.json（不入库；样例行 docs/reports/）
+data/packets/
+
+# ---- DeepSeek 叙事产物（卡 9-31）----
+# 运行时落盘：scripts/ai_report.py 写 <as_of>.json + <as_of>.md（不入库；样例走 docs/reports/）
+data/ai/
+
+# ---- 运行态状态（卡 9-38）----
+# 运行时落盘：latest.json（9-17 日报）/ daily_refresh.json（9-35）/ monitor_state.json / digest_state.json（9-22、9-26）
+# 只忽略 json；data/state/README.md 仍在库（所以不写整目录）
+data/state/*.json
+
+# ---- Binance 清算流采集（卡 9-54）----
+# 运行时落盘：scripts/collect_liquidations.py 写 <YYYY-MM-DD>.jsonl（只采集不接信号；3 个月后再评估）
+data/liquidations/
