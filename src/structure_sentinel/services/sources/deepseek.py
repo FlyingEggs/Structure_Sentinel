@@ -36,7 +36,8 @@ HTTP_OK = 200
 ERROR_SNIPPET = 120
 DEFAULT_TEMPERATURE = 0.2
 # 卡 9-59：thinking 的推理 token 也算 max_tokens（实测 2048 → finish_reason=length 且 content 为空）⇒ 默认放大
-DEFAULT_MAX_TOKENS = 8192
+# 卡 9-67：真跑 11 条 focus（联网搜索）把 8192 顶到上限（content 半截 JSON）⇒ 再放大到 16384
+DEFAULT_MAX_TOKENS = 16384
 CONTENT_TYPE_JSON = "application/json"
 BEARER_PREFIX = "Bearer "
 # 卡 9-59：服务端工具（官方文档；web tools 只支持 deepseek-flash）
@@ -230,6 +231,7 @@ def _tools(config: DeepseekConfig) -> list[dict[str, str]]:
 
 def _reply(payload: Mapping[str, Any]) -> ChatReply:
     """解析一次补全：正文 + 引用 + 搜索次数（引用 / 计数缺或坏 → 空 / 0，不崩）。"""
+    _reject_truncated(payload)
     message = _message(payload)
     return ChatReply(
         content=_content_of(message),
@@ -238,7 +240,21 @@ def _reply(payload: Mapping[str, Any]) -> ChatReply:
     )
 
 
-def _message(payload: Mapping[str, Any]) -> Mapping[str, Any]:
+def _reject_truncated(payload: Mapping[str, Any]) -> None:
+    """卡 9-67：``finish_reason == "length"`` = 输出被 ``max_tokens`` 截断（content 可能是半截 JSON）。
+
+    单独报错，避免下游把它误报成「回复不是合法 JSON」（真跑：focus 11 条时踩到）。
+    """
+    reason = _choice(payload).get("finish_reason")
+    if reason == "length":
+        raise DataSourceError(
+            f"{WHERE}.choices[0].finish_reason=length"
+            "（输出被 max_tokens 截断：提高 max_tokens 或减少单次条数）"
+        )
+
+
+def _choice(payload: Mapping[str, Any]) -> Mapping[str, Any]:
+    """``choices[0]`` 对象（缺 / 非数组 / 非对象 → ``DataSourceError``）。"""
     choices = payload.get("choices")
     if (
         not isinstance(choices, Sequence)
@@ -249,6 +265,11 @@ def _message(payload: Mapping[str, Any]) -> Mapping[str, Any]:
     first = choices[0]
     if not isinstance(first, Mapping):
         raise DataSourceError(f"{WHERE}.choices[0] 必须是对象")
+    return first
+
+
+def _message(payload: Mapping[str, Any]) -> Mapping[str, Any]:
+    first = _choice(payload)
     message = first.get("message")
     if not isinstance(message, Mapping):
         raise DataSourceError(f"{WHERE}.choices[0].message 必须是对象")

@@ -2088,6 +2088,15 @@ def test_cross_check_price_band_deviation(title: str, status: str) -> None:
     assert [check["status"] for check in checks] == [status]
 
 
+@pytest.mark.parametrize(
+    "title",
+    ["2026-12-25 库存数据", "12-14 现货报价", "2026-12 月度报告"],
+)
+def test_price_band_skips_date_fragments(title: str) -> None:
+    """卡 9-67：日期片段（年-月 / 月-日）不算价位带（真跑：LLY 被误报 conflict）。"""
+    assert an.cross_check_evidence(_evidence_item(title), _cross_packet()) == []
+
+
 def test_cross_check_returns_empty_for_unparsable_claims() -> None:
     """解析不到任何数字断言 → 空列表（不猜、不加噪音）。"""
     assert (
@@ -2294,10 +2303,16 @@ def _asset_packet(asset: str, *, cftc: float | None = METAL_CFTC) -> dict[str, o
         ("CFTC 净多 90000 手", "metal", an.CHECK_CONFLICT),
         ("仓单 12 万吨", "commodity", an.CHECK_MATCH),
         ("仓单 30 万吨", "commodity", an.CHECK_CONFLICT),
+        # 卡 9-67：无显式符号时按数字前的 增 / 减 方向词定号
+        ("席位净多减6900 手", "commodity", an.CHECK_MATCH),
+        ("席位净多增6900 手", "commodity", an.CHECK_CONFLICT),
+        ("CFTC 净多增170000 手", "metal", an.CHECK_MATCH),
+        ("CFTC 净多降 170000 手", "metal", an.CHECK_CONFLICT),
+        ("仓单降 12 万吨", "commodity", an.CHECK_CONFLICT),
     ],
 )
 def test_asset_specific_cross_check(title: str, asset: str, status: str) -> None:
-    """卡 9-64：商品 / 金属口径的断言（席位净多 / CFTC 净多 / 仓单）能与程序事实对上账。"""
+    """卡 9-64/9-67：商品 / 金属口径断言（席位 / CFTC / 仓单）与程序事实对账，方向词定号。"""
     checks = an.cross_check_evidence(_evidence_item(title), _asset_packet(asset))
 
     assert [check["status"] for check in checks] == [status]

@@ -90,6 +90,14 @@ CFTC_RE = re.compile(r"CFTC[^0-9]{0,10}净多[^0-9+\-]{0,4}([+-]?\d+(?:\.\d+)?)"
 WARRANT_RE = re.compile(r"仓单[^0-9]{0,6}(\d+(?:\.\d+)?)\s*(万)?")
 ASSET_CAPITAL_ASSETS: tuple[str, ...] = ("commodity", "metal")
 WAN = 10_000.0
+# 卡 9-67：无显式 +/- 时按数字前的方向词定号（**正向是默认**，只列负向词表）
+CLAIM_NEGATIVE_WORDS: tuple[str, ...] = ("减", "降", "下降", "减少")
+CLAIM_SIGN_WINDOW = 4
+# 卡 9-67：日期片段不是价位带（`2026-12` / `12-14`）
+YEAR_MIN = 1900
+YEAR_MAX = 2100
+MONTH_MAX = 12
+DAY_MAX = 31
 # 卡 9-45：不适做档不进「规则概览表」，只在表尾一行计数（前缀固定，便于机读与金标）
 TIER_ERROR = "ERROR"
 SKIPPED_PREFIX = "已略过"
@@ -936,13 +944,22 @@ def _share_checks(text: str, facts: _CrossFacts) -> list[dict[str, str]]:
     return out
 
 
+def _date_like(low: float, high: float, low_raw: str, high_raw: str) -> bool:
+    """卡 9-67：`2026-12` / `12-14` 这类**日期片段**不是价位带（真跑：LLY 被误报 conflict）。"""
+    if not (low_raw.isdigit() and high_raw.isdigit()):
+        return False
+    year_month = YEAR_MIN <= low <= YEAR_MAX and 1 <= high <= MONTH_MAX
+    month_day = 1 <= low <= MONTH_MAX and 1 <= high <= DAY_MAX
+    return year_month or month_day
+
+
 def _band_checks(text: str, facts: _CrossFacts) -> list[dict[str, str]]:
-    """价位带：离 ``last_close`` >40% → ``conflict``（可疑），否则 ``unverified``。"""
+    """价位带：离 ``last_close`` >40% → ``conflict``（可疑），否则 ``unverified``；日期片段跳过。"""
     out: list[dict[str, str]] = []
     for low_raw, high_raw in PRICE_BAND_RE.findall(text):
         low = _plain_number(low_raw)
         high = _plain_number(high_raw)
-        if low is None or high is None:
+        if low is None or high is None or _date_like(low, high, low_raw, high_raw):
             continue
         claim = f"价位带 {low_raw}–{high_raw}"
         last = facts.last_close
@@ -976,37 +993,56 @@ def _relative_check(
     )
 
 
+def _claim_value(raw: str, *, before: str) -> float:
+    """卡 9-67：无显式 `+/-` 时按数字前的方向词定号（真跑：AI 写「席位净多**减**2625」）。"""
+    text = raw.strip()
+    if text.startswith(("-", "+")):
+        return float(text)
+    window = before[-CLAIM_SIGN_WINDOW:]
+    if any(word in window for word in CLAIM_NEGATIVE_WORDS):
+        return -abs(float(text))
+    return abs(float(text))
+
+
 def _seat_checks(text: str, facts: _CrossFacts) -> list[dict[str, str]]:
-    """商品口径：`席位净多 X 手` vs `flow.seat_net_long_change`。"""
-    return [
-        _relative_check(
-            f"席位净多 {raw}",
-            float(raw),
-            facts.seat_net_long_change,
-            detail="程序无 seat_net_long_change",
+    """商品口径：`席位净多 X 手`（含 增 / 减 方向词）vs `flow.seat_net_long_change`。"""
+    checks: list[dict[str, str]] = []
+    for match in SEAT_RE.finditer(text):
+        raw = match.group(1)
+        checks.append(
+            _relative_check(
+                f"席位净多 {raw}",
+                _claim_value(raw, before=text[: match.start(1)]),
+                facts.seat_net_long_change,
+                detail="程序无 seat_net_long_change",
+            )
         )
-        for raw in SEAT_RE.findall(text)
-    ]
+    return checks
 
 
 def _cftc_checks(text: str, facts: _CrossFacts) -> list[dict[str, str]]:
-    """金属口径：`CFTC 净多 X 手` vs `flow.cftc_net_long`。"""
-    return [
-        _relative_check(
-            f"CFTC 净多 {raw}",
-            float(raw),
-            facts.cftc_net_long,
-            detail="程序无 cftc_net_long",
+    """金属口径：`CFTC 净多 X 手`（含 增 / 减 方向词）vs `flow.cftc_net_long`。"""
+    checks: list[dict[str, str]] = []
+    for match in CFTC_RE.finditer(text):
+        raw = match.group(1)
+        checks.append(
+            _relative_check(
+                f"CFTC 净多 {raw}",
+                _claim_value(raw, before=text[: match.start(1)]),
+                facts.cftc_net_long,
+                detail="程序无 cftc_net_long",
+            )
         )
-        for raw in CFTC_RE.findall(text)
-    ]
+    return checks
 
 
 def _warrant_checks(text: str, facts: _CrossFacts) -> list[dict[str, str]]:
-    """商品口径：`仓单 X（万）吨` vs `inventory.warrant`（万 → ×10000）。"""
+    """商品口径：`仓单 X（万）吨` vs `inventory.warrant`（万 → ×10000；方向词同样定号）。"""
     checks: list[dict[str, str]] = []
-    for raw, wan in WARRANT_RE.findall(text):
-        value = float(raw) * (WAN if wan else 1.0)
+    for match in WARRANT_RE.finditer(text):
+        raw = match.group(1)
+        wan = match.group(2)
+        value = _claim_value(raw, before=text[: match.start(1)]) * (WAN if wan else 1.0)
         checks.append(
             _relative_check(
                 f"仓单 {raw}{wan or ''}",

@@ -20,7 +20,7 @@ CUSTOM_MAX_TOKENS = 10
 DEFAULT_ATTEMPTS = 2
 DEFAULT_TIMEOUT_S = 60.0
 DEFAULT_TEMPERATURE = 0.2
-DEFAULT_MAX_TOKENS = 8192
+DEFAULT_MAX_TOKENS = 16384
 
 
 class FakePost:
@@ -74,7 +74,7 @@ def test_chat_posts_expected_url_payload_and_headers() -> None:
     assert payload == {
         "model": "deepseek-flash",
         "messages": [{"role": "user", "content": "hi"}],
-        "max_tokens": 8192,
+        "max_tokens": 16384,
         "thinking": {"type": "enabled"},
         "tools": [{"type": ds.WEB_SEARCH_TOOL}],
     }
@@ -201,6 +201,48 @@ def test_content_shape_errors(payload: dict[str, object], detail: str) -> None:
 
 def _mock_client(handler: Any) -> httpx.Client:
     return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+# ---------------------------------------------------- 卡 9-67：截断（finish_reason=length）
+
+
+def test_truncated_reply_reports_finish_reason_length() -> None:
+    """卡 9-67：`finish_reason=length`（content 非空但被截断）→ 明确报「截断」，不是「不是合法 JSON」。"""
+    payload: dict[str, object] = {
+        "choices": [
+            {
+                "finish_reason": "length",
+                "message": {"content": '{"items":[{"symbol":"BTC'},
+            }
+        ]
+    }
+
+    with pytest.raises(DataSourceError) as excinfo:
+        ds.DeepseekClient(API_KEY, FakePost([payload])).chat(
+            [{"role": "user", "content": "x"}]
+        )
+
+    assert "finish_reason=length" in str(excinfo.value)
+    assert "max_tokens 截断" in str(excinfo.value)
+
+
+def test_stop_reply_is_not_treated_as_truncation() -> None:
+    """`finish_reason=stop` / 缺字段 → 正常返回（不误报截断）。"""
+    payload: dict[str, object] = {
+        "choices": [{"finish_reason": "stop", "message": {"content": "ok"}}]
+    }
+
+    out = ds.DeepseekClient(API_KEY, FakePost([payload])).chat(
+        [{"role": "user", "content": "x"}]
+    )
+
+    assert out == "ok"
+    assert (
+        ds.DeepseekClient(API_KEY, FakePost([_reply("bare")])).chat(
+            [{"role": "user", "content": "x"}]
+        )
+        == "bare"
+    )
 
 
 # ---------------------------------------------------- 卡 9-59：web tools / citations
