@@ -1,0 +1,3044 @@
+{
+  "instruments": [
+    {
+      "asset_class": "CRYPTO",
+      "confidence": 0.0,
+      "data_gaps": [
+        "capital"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "APPROVED",
+      "gate_status": "APPROVE",
+      "instrument": "btc",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L0_DIRECTION_NOT_ALLOWED",
+      "notes": [
+        "l3=volume_profile(proxy)",
+        "l0=fred",
+        "l10=fred+opex",
+        "capital(L4 未生效)",
+        "无 COINGLASS_API_KEY → Binance 代理口径"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "UP|ADX=34.2|TREND",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "up_side_heavy",
+        "layer_4_capital": "NO_FLOW",
+        "layer_5_alerts": "3"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "仅候选（不下单）",
+        "coverage": 1,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 0.3,
+        "missing": [
+          "L4 资金面",
+          "L3 代理"
+        ],
+        "proxy_l3": true,
+        "rating": "SPECULATIVE"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "TREND_PULLBACK/SHORT",
+        "RSI2_REVERSION/SHORT"
+      ],
+      "symbol": "BTCUSDT",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "CRYPTO",
+      "confidence": 0.0,
+      "data_gaps": [
+        "capital"
+      ],
+      "decision": "WAIT_CONFIRMATION",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "APPROVED",
+      "gate_status": "APPROVE",
+      "instrument": "eth",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L6_NOT_CONFIRMED",
+      "notes": [
+        "l3=volume_profile(proxy)",
+        "l0=fred",
+        "l10=fred+opex",
+        "capital(L4 未生效)",
+        "无 COINGLASS_API_KEY → Binance 代理口径"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "UP|ADX=30.0|TREND",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_5_anchor": "UNKNOWN",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "down_side_heavy",
+        "layer_4_capital": "NO_FLOW",
+        "layer_5_alerts": "4",
+        "layer_5_odds": "6.934",
+        "layer_6_confirmation": "VOLUME_BELOW_THRESHOLD"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "仅候选（不下单）",
+        "coverage": 1,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 0.3,
+        "missing": [
+          "L4 资金面",
+          "L3 代理"
+        ],
+        "proxy_l3": true,
+        "rating": "SPECULATIVE"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "TREND_PULLBACK/SHORT",
+        "RSI2_REVERSION/SHORT"
+      ],
+      "symbol": "ETHUSDT",
+      "take_profit": null,
+      "tier": "WAIT"
+    },
+    {
+      "asset_class": "CRYPTO",
+      "confidence": 0.0,
+      "data_gaps": [
+        "capital"
+      ],
+      "decision": "WAIT_CONFIRMATION",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "APPROVED",
+      "gate_status": "APPROVE",
+      "instrument": "bnb",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L6_NOT_CONFIRMED",
+      "notes": [
+        "l3=volume_profile(proxy)",
+        "l0=fred",
+        "l10=fred+opex",
+        "capital(L4 未生效)",
+        "无 COINGLASS_API_KEY → Binance 代理口径"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "UP|ADX=32.2|TREND",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_5_anchor": "UNKNOWN",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "down_side_heavy",
+        "layer_4_capital": "NO_FLOW",
+        "layer_5_alerts": "6",
+        "layer_5_odds": "2.946",
+        "layer_6_confirmation": "VOLUME_BELOW_THRESHOLD"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "仅候选（不下单）",
+        "coverage": 1,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 0.3,
+        "missing": [
+          "L4 资金面",
+          "L3 代理"
+        ],
+        "proxy_l3": true,
+        "rating": "SPECULATIVE"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "TREND_PULLBACK/SHORT",
+        "RSI2_REVERSION/SHORT"
+      ],
+      "symbol": "BNBUSDT",
+      "take_profit": null,
+      "tier": "WAIT"
+    },
+    {
+      "asset_class": "CRYPTO",
+      "confidence": 0.0,
+      "data_gaps": [
+        "capital"
+      ],
+      "decision": "WAIT_CONFIRMATION",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "APPROVED",
+      "gate_status": "APPROVE",
+      "instrument": "xrp",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L6_NOT_CONFIRMED",
+      "notes": [
+        "l3=volume_profile(proxy)",
+        "l0=fred",
+        "l10=fred+opex",
+        "capital(L4 未生效)",
+        "无 COINGLASS_API_KEY → Binance 代理口径"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "RANGE|ADX=24.1|RANGE",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_5_anchor": "UNKNOWN",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "down_side_heavy",
+        "layer_4_capital": "NO_FLOW",
+        "layer_5_alerts": "4",
+        "layer_5_odds": "408.325",
+        "layer_6_confirmation": "VOLUME_BELOW_THRESHOLD"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "仅候选（不下单）",
+        "coverage": 1,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 0.3,
+        "missing": [
+          "L4 资金面",
+          "L3 代理"
+        ],
+        "proxy_l3": true,
+        "rating": "SPECULATIVE"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "TREND_PULLBACK/SHORT",
+        "RSI2_REVERSION/SHORT"
+      ],
+      "symbol": "XRPUSDT",
+      "take_profit": null,
+      "tier": "WAIT"
+    },
+    {
+      "asset_class": "CRYPTO",
+      "confidence": 0.0,
+      "data_gaps": [
+        "capital"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "APPROVED",
+      "gate_status": "APPROVE",
+      "instrument": "sol",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L5_ODDS_BELOW_THRESHOLD",
+      "notes": [
+        "l3=volume_profile(proxy)",
+        "l0=fred",
+        "l10=fred+opex",
+        "capital(L4 未生效)",
+        "无 COINGLASS_API_KEY → Binance 代理口径"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "UP|ADX=39.8|TREND",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "down_side_heavy",
+        "layer_4_capital": "NO_FLOW",
+        "layer_5_alerts": "4"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "仅候选（不下单）",
+        "coverage": 1,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 0.3,
+        "missing": [
+          "L4 资金面",
+          "L3 代理"
+        ],
+        "proxy_l3": true,
+        "rating": "SPECULATIVE"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "TREND_PULLBACK/SHORT",
+        "RSI2_REVERSION/SHORT"
+      ],
+      "symbol": "SOLUSDT",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "CRYPTO",
+      "confidence": 0.0,
+      "data_gaps": [
+        "capital"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "APPROVED",
+      "gate_status": "APPROVE",
+      "instrument": "trx",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L0_DIRECTION_NOT_ALLOWED",
+      "notes": [
+        "l3=volume_profile(proxy)",
+        "l0=fred",
+        "l10=fred+opex",
+        "capital(L4 未生效)",
+        "无 COINGLASS_API_KEY → Binance 代理口径"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "RANGE|ADX=11.2|RANGE",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "up_side_heavy",
+        "layer_4_capital": "NO_FLOW",
+        "layer_5_alerts": "8"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "仅候选（不下单）",
+        "coverage": 1,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 0.3,
+        "missing": [
+          "L4 资金面",
+          "L3 代理"
+        ],
+        "proxy_l3": true,
+        "rating": "SPECULATIVE"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "RSI2_REVERSION/SHORT"
+      ],
+      "symbol": "TRXUSDT",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "CRYPTO",
+      "confidence": 0.0,
+      "data_gaps": [
+        "capital"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "APPROVED",
+      "gate_status": "APPROVE",
+      "instrument": "hype",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L0_DIRECTION_NOT_ALLOWED",
+      "notes": [
+        "l3=volume_profile(proxy)",
+        "l0=fred",
+        "l10=fred+opex",
+        "capital(L4 未生效)",
+        "无 COINGLASS_API_KEY → Binance 代理口径"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "UP|ADX=20.3|RANGE",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "up_side_heavy",
+        "layer_4_capital": "NO_FLOW",
+        "layer_5_alerts": "4"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "仅候选（不下单）",
+        "coverage": 1,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 0.3,
+        "missing": [
+          "L4 资金面",
+          "L3 代理"
+        ],
+        "proxy_l3": true,
+        "rating": "SPECULATIVE"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "HYPEUSDT",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "CRYPTO",
+      "confidence": 0.0,
+      "data_gaps": [
+        "capital"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "APPROVED",
+      "gate_status": "APPROVE",
+      "instrument": "zec",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L0_DIRECTION_NOT_ALLOWED",
+      "notes": [
+        "l3=volume_profile(proxy)",
+        "l0=fred",
+        "l10=fred+opex",
+        "capital(L4 未生效)",
+        "无 COINGLASS_API_KEY → Binance 代理口径"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "RANGE|ADX=35.6|TREND",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "up_side_heavy",
+        "layer_4_capital": "NO_FLOW",
+        "layer_5_alerts": "2"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "仅候选（不下单）",
+        "coverage": 1,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 0.3,
+        "missing": [
+          "L4 资金面",
+          "L3 代理"
+        ],
+        "proxy_l3": true,
+        "rating": "SPECULATIVE"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "TREND_PULLBACK/SHORT",
+        "RSI2_REVERSION/SHORT"
+      ],
+      "symbol": "ZECUSDT",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "CRYPTO",
+      "confidence": 0.0,
+      "data_gaps": [
+        "capital"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "APPROVED",
+      "gate_status": "APPROVE",
+      "instrument": "link",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L0_DIRECTION_NOT_ALLOWED",
+      "notes": [
+        "l3=volume_profile(proxy)",
+        "l0=fred",
+        "l10=fred+opex",
+        "capital(L4 未生效)",
+        "无 COINGLASS_API_KEY → Binance 代理口径"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "UP|ADX=23.4|RANGE",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "up_side_heavy",
+        "layer_4_capital": "NO_FLOW",
+        "layer_5_alerts": "5"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "仅候选（不下单）",
+        "coverage": 1,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 0.3,
+        "missing": [
+          "L4 资金面",
+          "L3 代理"
+        ],
+        "proxy_l3": true,
+        "rating": "SPECULATIVE"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "TREND_PULLBACK/SHORT",
+        "RSI2_REVERSION/SHORT"
+      ],
+      "symbol": "LINKUSDT",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "CRYPTO",
+      "confidence": 0.0,
+      "data_gaps": [
+        "capital"
+      ],
+      "decision": "WAIT_CONFIRMATION",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "APPROVED",
+      "gate_status": "APPROVE",
+      "instrument": "ada",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L6_NOT_CONFIRMED",
+      "notes": [
+        "l3=volume_profile(proxy)",
+        "l0=fred",
+        "l10=fred+opex",
+        "capital(L4 未生效)",
+        "无 COINGLASS_API_KEY → Binance 代理口径"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "RANGE|ADX=27.8|TREND",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_5_anchor": "UNKNOWN",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "down_side_heavy",
+        "layer_4_capital": "NO_FLOW",
+        "layer_5_alerts": "2",
+        "layer_5_odds": "3.734",
+        "layer_6_confirmation": "VOLUME_BELOW_THRESHOLD"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "仅候选（不下单）",
+        "coverage": 1,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 0.3,
+        "missing": [
+          "L4 资金面",
+          "L3 代理"
+        ],
+        "proxy_l3": true,
+        "rating": "SPECULATIVE"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "TREND_PULLBACK/SHORT"
+      ],
+      "symbol": "ADAUSDT",
+      "take_profit": null,
+      "tier": "WAIT"
+    },
+    {
+      "asset_class": "METAL",
+      "confidence": 0.0,
+      "data_gaps": [],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "OUTSIDE_TRADING_HOURS",
+      "gate_status": "REJECT",
+      "instrument": "gold",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [
+        "bars_source=binance:PAXGUSDT"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "DOWN|ADX=46.4|TREND",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "1"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "XAUUSD",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "METAL",
+      "confidence": 0.0,
+      "data_gaps": [],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "OUTSIDE_TRADING_HOURS",
+      "gate_status": "REJECT",
+      "instrument": "xag",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [
+        "bars_source=sina:AG0+fred:DEXCHUS"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "DOWN|ADX=29.1|TREND",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "1"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "XAGUSD",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "COMMODITY",
+      "confidence": 0.0,
+      "data_gaps": [],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "OUTSIDE_TRADING_HOURS",
+      "gate_status": "REJECT",
+      "instrument": "crude_oil",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [
+        "bars_source=yahoo:CL=F"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "UP|ADX=47.7|TREND",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "1"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "WTIUSD",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "COMMODITY",
+      "confidence": 0.0,
+      "data_gaps": [
+        "macro",
+        "events"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "PAPER_BYPASS_COMPLIANCE",
+      "gate_status": "APPROVE",
+      "instrument": "soybean_meal",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [
+        "bars_source=sina"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "DOWN|ADX=57.2|TREND",
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "1"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "M",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "COMMODITY",
+      "confidence": 0.0,
+      "data_gaps": [
+        "macro",
+        "events",
+        "capital"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "PAPER_BYPASS_COMPLIANCE",
+      "gate_status": "APPROVE",
+      "instrument": "rebar",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "DATA_QUALITY_BELOW_GATE",
+      "notes": [
+        "bars_source=push2his"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "DOWN|ADX=32.1|TREND",
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_2_event": "NO_EVENT"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划（注意缺口）",
+        "coverage": 2,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 0.7,
+        "missing": [
+          "L4 资金面"
+        ],
+        "proxy_l3": false,
+        "rating": "MEDIUM"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "RB",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "COMMODITY",
+      "confidence": 0.0,
+      "data_gaps": [
+        "macro",
+        "events",
+        "capital"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "PAPER_BYPASS_COMPLIANCE",
+      "gate_status": "APPROVE",
+      "instrument": "hot_rolled_coil",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "DATA_QUALITY_BELOW_GATE",
+      "notes": [
+        "bars_source=sina"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "DOWN|ADX=54.0|TREND",
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_2_event": "NO_EVENT"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划（注意缺口）",
+        "coverage": 2,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 0.7,
+        "missing": [
+          "L4 资金面"
+        ],
+        "proxy_l3": false,
+        "rating": "MEDIUM"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "HC",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "COMMODITY",
+      "confidence": 0.0,
+      "data_gaps": [
+        "macro",
+        "events",
+        "capital"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "PAPER_BYPASS_COMPLIANCE",
+      "gate_status": "APPROVE",
+      "instrument": "methanol",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "DATA_QUALITY_BELOW_GATE",
+      "notes": [
+        "bars_source=push2his"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "UP|ADX=35.3|TREND",
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_2_event": "NO_EVENT"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划（注意缺口）",
+        "coverage": 2,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 0.7,
+        "missing": [
+          "L4 资金面"
+        ],
+        "proxy_l3": false,
+        "rating": "MEDIUM"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "MA",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "COMMODITY",
+      "confidence": 0.0,
+      "data_gaps": [
+        "macro",
+        "events",
+        "capital"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "PAPER_BYPASS_COMPLIANCE",
+      "gate_status": "APPROVE",
+      "instrument": "pta",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "DATA_QUALITY_BELOW_GATE",
+      "notes": [
+        "bars_source=push2his"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "UP|ADX=16.1|RANGE",
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_2_event": "NO_EVENT"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划（注意缺口）",
+        "coverage": 2,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 0.7,
+        "missing": [
+          "L4 资金面"
+        ],
+        "proxy_l3": false,
+        "rating": "MEDIUM"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "TA",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "COMMODITY",
+      "confidence": 0.0,
+      "data_gaps": [
+        "macro",
+        "events",
+        "capital"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "PAPER_BYPASS_COMPLIANCE",
+      "gate_status": "APPROVE",
+      "instrument": "soda_ash",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "DATA_QUALITY_BELOW_GATE",
+      "notes": [
+        "bars_source=push2his"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "RANGE|ADX=29.9|TREND",
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_2_event": "NO_EVENT"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划（注意缺口）",
+        "coverage": 2,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 0.7,
+        "missing": [
+          "L4 资金面"
+        ],
+        "proxy_l3": false,
+        "rating": "MEDIUM"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "SA",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "COMMODITY",
+      "confidence": 0.0,
+      "data_gaps": [
+        "macro",
+        "events",
+        "capital"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "PAPER_BYPASS_COMPLIANCE",
+      "gate_status": "APPROVE",
+      "instrument": "glass",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "DATA_QUALITY_BELOW_GATE",
+      "notes": [
+        "bars_source=push2his"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "DOWN|ADX=40.1|TREND",
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_2_event": "NO_EVENT"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划（注意缺口）",
+        "coverage": 2,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 0.7,
+        "missing": [
+          "L4 资金面"
+        ],
+        "proxy_l3": false,
+        "rating": "MEDIUM"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "FG",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "COMMODITY",
+      "confidence": 0.0,
+      "data_gaps": [
+        "macro",
+        "events"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "PAPER_BYPASS_COMPLIANCE",
+      "gate_status": "APPROVE",
+      "instrument": "pvc",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [
+        "bars_source=sina"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "UP|ADX=35.7|TREND",
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "1"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "V",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "COMMODITY",
+      "confidence": 0.0,
+      "data_gaps": [
+        "macro",
+        "events"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "PAPER_BYPASS_COMPLIANCE",
+      "gate_status": "APPROVE",
+      "instrument": "cotton",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [
+        "bars_source=sina"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "DOWN|ADX=52.2|TREND",
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "0"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "DONCHIAN_BREAKOUT/SHORT"
+      ],
+      "symbol": "CF",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "COMMODITY",
+      "confidence": 0.0,
+      "data_gaps": [
+        "macro",
+        "events"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "PAPER_BYPASS_COMPLIANCE",
+      "gate_status": "APPROVE",
+      "instrument": "iron_ore",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [
+        "bars_source=sina"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "DOWN|ADX=8.5|RANGE",
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "0"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "I",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "COMMODITY",
+      "confidence": 0.0,
+      "data_gaps": [
+        "macro",
+        "events"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "PAPER_BYPASS_COMPLIANCE",
+      "gate_status": "APPROVE",
+      "instrument": "sugar",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [
+        "bars_source=sina"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "DOWN|ADX=53.6|TREND",
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "FRAGILE_TENSION x0.70|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "1"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "TREND_PULLBACK/SHORT"
+      ],
+      "symbol": "SR",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "COMMODITY",
+      "confidence": 0.0,
+      "data_gaps": [
+        "macro",
+        "events",
+        "capital"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "PAPER_BYPASS_COMPLIANCE",
+      "gate_status": "APPROVE",
+      "instrument": "polypropylene",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "DATA_QUALITY_BELOW_GATE",
+      "notes": [
+        "bars_source=sina"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "UP|ADX=17.0|RANGE",
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_2_event": "NO_EVENT"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划（注意缺口）",
+        "coverage": 2,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 0.7,
+        "missing": [
+          "L4 资金面"
+        ],
+        "proxy_l3": false,
+        "rating": "MEDIUM"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "RSI2_REVERSION/SHORT"
+      ],
+      "symbol": "PP",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "COMMODITY",
+      "confidence": 0.0,
+      "data_gaps": [
+        "macro",
+        "events"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "PAPER_BYPASS_COMPLIANCE",
+      "gate_status": "APPROVE",
+      "instrument": "ethylene_glycol",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [
+        "bars_source=sina"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "RANGE|ADX=28.3|TREND",
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "0"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "EG",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "COMMODITY",
+      "confidence": 0.0,
+      "data_gaps": [
+        "macro",
+        "events"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "PAPER_BYPASS_COMPLIANCE",
+      "gate_status": "APPROVE",
+      "instrument": "coking_coal",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [
+        "bars_source=sina"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "RANGE|ADX=80.0|TREND",
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "1"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "RSI2_REVERSION/LONG"
+      ],
+      "symbol": "JM",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "COMMODITY",
+      "confidence": 0.0,
+      "data_gaps": [
+        "macro",
+        "events"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "PAPER_BYPASS_COMPLIANCE",
+      "gate_status": "APPROVE",
+      "instrument": "hog",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [
+        "bars_source=sina"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "DOWN|ADX=32.5|TREND",
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "1"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "DONCHIAN_BREAKOUT/SHORT"
+      ],
+      "symbol": "LH",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "COMMODITY",
+      "confidence": 0.0,
+      "data_gaps": [
+        "macro",
+        "events"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "PAPER_BYPASS_COMPLIANCE",
+      "gate_status": "APPROVE",
+      "instrument": "silver",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [
+        "bars_source=sina"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "DOWN|ADX=29.1|TREND",
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "0"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "AG",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "COMMODITY",
+      "confidence": 0.0,
+      "data_gaps": [
+        "macro",
+        "events"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "PAPER_BYPASS_COMPLIANCE",
+      "gate_status": "APPROVE",
+      "instrument": "aluminum",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [
+        "bars_source=sina"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "DOWN|ADX=19.5|RANGE",
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "1"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "DONCHIAN_BREAKOUT/SHORT"
+      ],
+      "symbol": "AL",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "COMMODITY",
+      "confidence": 0.0,
+      "data_gaps": [
+        "macro",
+        "events"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "PAPER_BYPASS_COMPLIANCE",
+      "gate_status": "APPROVE",
+      "instrument": "rapeseed_oil",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [
+        "bars_source=sina"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "DOWN|ADX=30.6|TREND",
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "1"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "OI",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "COMMODITY",
+      "confidence": 0.0,
+      "data_gaps": [
+        "macro",
+        "events"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "PAPER_BYPASS_COMPLIANCE",
+      "gate_status": "APPROVE",
+      "instrument": "urea",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [
+        "bars_source=sina"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "UP|ADX=15.8|RANGE",
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "1"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "RSI2_REVERSION/LONG"
+      ],
+      "symbol": "UR",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "COMMODITY",
+      "confidence": 0.0,
+      "data_gaps": [
+        "macro",
+        "events"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "PAPER_BYPASS_COMPLIANCE",
+      "gate_status": "APPROVE",
+      "instrument": "copper",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [
+        "bars_source=sina"
+      ],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "DOWN|ADX=37.5|TREND",
+        "layer_0_trend": "RANGE|DEGRADED",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "1"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "TREND_PULLBACK/SHORT",
+        "RSI2_REVERSION/SHORT"
+      ],
+      "symbol": "CU",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "US_STOCK",
+      "confidence": 0.0,
+      "data_gaps": [],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "OUTSIDE_TRADING_HOURS",
+      "gate_status": "REJECT",
+      "instrument": "aapl",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "UP|ADX=20.3|RANGE",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "2"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "TREND_PULLBACK/SHORT"
+      ],
+      "symbol": "AAPL",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "US_STOCK",
+      "confidence": 0.0,
+      "data_gaps": [],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "OUTSIDE_TRADING_HOURS",
+      "gate_status": "REJECT",
+      "instrument": "googl",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "DOWN|ADX=20.5|RANGE",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "1"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "GOOGL",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "US_STOCK",
+      "confidence": 0.0,
+      "data_gaps": [],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "OUTSIDE_TRADING_HOURS",
+      "gate_status": "REJECT",
+      "instrument": "goog",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "DOWN|ADX=26.8|TREND",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "2"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "TREND_PULLBACK/SHORT"
+      ],
+      "symbol": "GOOG",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "US_STOCK",
+      "confidence": 0.0,
+      "data_gaps": [],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "OUTSIDE_TRADING_HOURS",
+      "gate_status": "REJECT",
+      "instrument": "msft",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "RANGE|ADX=18.5|RANGE",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "1"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "TREND_PULLBACK/SHORT"
+      ],
+      "symbol": "MSFT",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "US_STOCK",
+      "confidence": 0.0,
+      "data_gaps": [],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "OUTSIDE_TRADING_HOURS",
+      "gate_status": "REJECT",
+      "instrument": "nvda",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "DOWN|ADX=15.4|RANGE",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "1"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "TREND_PULLBACK/SHORT",
+        "RSI2_REVERSION/SHORT"
+      ],
+      "symbol": "NVDA",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "US_STOCK",
+      "confidence": 0.0,
+      "data_gaps": [],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "OUTSIDE_TRADING_HOURS",
+      "gate_status": "REJECT",
+      "instrument": "amzn",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L0_DIRECTION_NOT_ALLOWED",
+      "notes": [],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "DOWN|ADX=13.9|RANGE",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "up_side_heavy",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "2"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "DONCHIAN_BREAKOUT/LONG"
+      ],
+      "symbol": "AMZN",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "US_STOCK",
+      "confidence": 0.0,
+      "data_gaps": [],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "OUTSIDE_TRADING_HOURS",
+      "gate_status": "REJECT",
+      "instrument": "spcx",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "RANGE|ADX=50.7|TREND",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "2"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "SPCX",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "US_STOCK",
+      "confidence": 0.0,
+      "data_gaps": [
+        "fragility"
+      ],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "OUTSIDE_TRADING_HOURS",
+      "gate_status": "REJECT",
+      "instrument": "ant",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "SKIPPED",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "SKIPPED|NO_INPUT",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "1"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划（注意缺口）",
+        "coverage": 2,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 0.7,
+        "missing": [
+          "L3.6 脆弱性"
+        ],
+        "proxy_l3": false,
+        "rating": "MEDIUM"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "DONCHIAN_BREAKOUT/LONG"
+      ],
+      "symbol": "ANT",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "US_STOCK",
+      "confidence": 0.0,
+      "data_gaps": [],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "OUTSIDE_TRADING_HOURS",
+      "gate_status": "REJECT",
+      "instrument": "meta",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "RANGE|ADX=19.1|RANGE",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "1"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "META",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "US_STOCK",
+      "confidence": 0.0,
+      "data_gaps": [],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "OUTSIDE_TRADING_HOURS",
+      "gate_status": "REJECT",
+      "instrument": "avgo",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "DOWN|ADX=51.3|TREND",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "2"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "AVGO",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "US_STOCK",
+      "confidence": 0.0,
+      "data_gaps": [],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "OUTSIDE_TRADING_HOURS",
+      "gate_status": "REJECT",
+      "instrument": "tsm",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "DOWN|ADX=9.7|RANGE",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "1"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "TREND_PULLBACK/SHORT"
+      ],
+      "symbol": "TSM",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "US_STOCK",
+      "confidence": 0.0,
+      "data_gaps": [],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "OUTSIDE_TRADING_HOURS",
+      "gate_status": "REJECT",
+      "instrument": "tsla",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "UP|ADX=44.6|TREND",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "2"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "TSLA",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "US_STOCK",
+      "confidence": 0.0,
+      "data_gaps": [],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "OUTSIDE_TRADING_HOURS",
+      "gate_status": "REJECT",
+      "instrument": "lly",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L0_DIRECTION_NOT_ALLOWED",
+      "notes": [],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "UP|ADX=9.6|RANGE",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "up_side_heavy",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "0"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "LLY",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "US_STOCK",
+      "confidence": null,
+      "data_gaps": [],
+      "decision": "-",
+      "direction": "-",
+      "entry": null,
+      "error": "DataSourceError: HTTP 403：https://cdn-api.cboe.com/api/global/delayed_quotes/options/BRK.A.json",
+      "gate_reason": "-",
+      "gate_status": "-",
+      "instrument": "brk_a",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": null,
+      "notes": [],
+      "position_size_pct": null,
+      "reasoning": {},
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "无信号（ERROR）",
+        "coverage": 0,
+        "coverage_total": 3,
+        "discounted_confidence": null,
+        "factor": 0.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "N/A"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "BRK_A",
+      "take_profit": null,
+      "tier": "ERROR"
+    },
+    {
+      "asset_class": "US_STOCK",
+      "confidence": null,
+      "data_gaps": [],
+      "decision": "-",
+      "direction": "-",
+      "entry": null,
+      "error": "DataSourceError: gex.data.options 在 45 天窗口内没有可用合约",
+      "gate_reason": "-",
+      "gate_status": "-",
+      "instrument": "brk_b",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": null,
+      "notes": [],
+      "position_size_pct": null,
+      "reasoning": {},
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "无信号（ERROR）",
+        "coverage": 0,
+        "coverage_total": 3,
+        "discounted_confidence": null,
+        "factor": 0.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "N/A"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "BRK_B",
+      "take_profit": null,
+      "tier": "ERROR"
+    },
+    {
+      "asset_class": "US_STOCK",
+      "confidence": 0.0,
+      "data_gaps": [],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "OUTSIDE_TRADING_HOURS",
+      "gate_status": "REJECT",
+      "instrument": "wmt",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "UP|ADX=11.1|RANGE",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "0"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "TREND_PULLBACK/LONG"
+      ],
+      "symbol": "WMT",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "US_STOCK",
+      "confidence": 0.0,
+      "data_gaps": [],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "OUTSIDE_TRADING_HOURS",
+      "gate_status": "REJECT",
+      "instrument": "skhy",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "DOWN|ADX=19.7|RANGE",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "0"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [],
+      "symbol": "SKHY",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "US_STOCK",
+      "confidence": 0.0,
+      "data_gaps": [],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "OUTSIDE_TRADING_HOURS",
+      "gate_status": "REJECT",
+      "instrument": "mu",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "DOWN|ADX=11.3|RANGE",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "2"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "TREND_PULLBACK/SHORT"
+      ],
+      "symbol": "MU",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "US_STOCK",
+      "confidence": 0.0,
+      "data_gaps": [],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "OUTSIDE_TRADING_HOURS",
+      "gate_status": "REJECT",
+      "instrument": "jpm",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "DOWN|ADX=17.2|RANGE",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "1"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "RSI2_REVERSION/SHORT"
+      ],
+      "symbol": "JPM",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    },
+    {
+      "asset_class": "US_STOCK",
+      "confidence": 0.0,
+      "data_gaps": [],
+      "decision": "NO_TRADE",
+      "direction": "NONE",
+      "entry": null,
+      "error": null,
+      "gate_reason": "OUTSIDE_TRADING_HOURS",
+      "gate_status": "REJECT",
+      "instrument": "v",
+      "leverage": null,
+      "model": {
+        "breakeven_win_rate": null,
+        "expectancy_pct": null,
+        "expectancy_r": null,
+        "kelly_fraction": null,
+        "reward_risk": null,
+        "risk_probability": null,
+        "win_rate": null
+      },
+      "no_trade_reason": "L3_NO_DIRECTIONAL_BIAS",
+      "notes": [],
+      "position_size_pct": null,
+      "reasoning": {
+        "layer_0_5_state": "UP|ADX=16.8|RANGE",
+        "layer_0_trend": "DOWN",
+        "layer_2_event": "NO_EVENT",
+        "layer_3_6_fragility": "STABLE x1.00|PARTIAL",
+        "layer_3_fuel": "unknown",
+        "layer_4_capital": "conflict",
+        "layer_5_alerts": "1"
+      },
+      "reward_pct": null,
+      "reward_risk": null,
+      "risk_pct": null,
+      "signal_credibility": {
+        "action_hint": "可按计划",
+        "coverage": 3,
+        "coverage_total": 3,
+        "discounted_confidence": 0.0,
+        "factor": 1.0,
+        "missing": [],
+        "proxy_l3": false,
+        "rating": "HIGH"
+      },
+      "stop_loss": null,
+      "swing_hits": [
+        "DONCHIAN_BREAKOUT/LONG"
+      ],
+      "symbol": "V",
+      "take_profit": null,
+      "tier": "NO_TRADE"
+    }
+  ],
+  "meta": {
+    "generated_at": "2026-12-26T03:11:32Z",
+    "title": "全品种十层日报 · 2026-12-26"
+  },
+  "notes": [
+    "加密：funding=n/a、macro=n/a；L3 燃料 = volume_profile(proxy)（成交密集区代理，不是清算热图）。",
+    "美股：gex=n/a、etf=n/a、macro=n/a、funding=n/a；L3 燃料 = volume_profile(proxy)。",
+    "口径：默认阈值在 7-x 回测 FAIL（修正 R 基准后样本外最好 PF≈1.17）→ 本报告是待观察池 / 结构监控，不构成任何买卖建议。",
+    "商品期货：只认主力连续（RB0 / M0），不考虑换月，合约月份由人工处理。"
+  ]
+}
